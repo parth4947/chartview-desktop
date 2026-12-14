@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v4: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v5: India and US).
 
 What it does (in this order):
   1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -51,6 +51,10 @@ MAX_LISTS = 60        # custom watchlists (v3)
 NAME_MAX = 40         # longest watchlist name
 MAX_SYMS = 5000       # most symbols in one watchlist
 WORKERS = 4           # parallel downloads. Lower this if Yahoo blocks you
+BATCH = 60            # v5: symbols per yfinance batch call in the daily update (50 to 70 works well)
+VOL_SMAS = (10, 20, 50)   # v5: volume SMA lengths. The page picks one for the volume colors and the SMA line
+HI_LEN = 252          # v5: daily bars for the 52-week high
+PERF_LAGS = (5, 21, 63, 126, 252)   # v5: trading days for the 1W, 1M, 3M, 6M, 1Y change (sort menu)
 
 ROOT = Path(__file__).resolve().parent     # this version folder (code only)
 REPO = ROOT.parent                         # repo folder: shared by all versions
@@ -216,9 +220,60 @@ def adjusted_mismatch(tail, new):
     return bool(((a - b).abs() / a).max() > SPLIT_TOL)
 
 
+def batch_download(names, start):
+    """v5: ONE yfinance call for many Yahoo tickers. Returns {ticker: clean frame}.
+    Tickers with no data are left out, so the caller can fall back to a single download."""
+    import yfinance as yf
+    raw = yf.download(names, start=start.isoformat(), group_by="ticker", auto_adjust=False,
+                      actions=False, threads=True, progress=False)
+    out = {}
+    if raw is None or len(raw) == 0:
+        return out
+    if isinstance(raw.columns, pd.MultiIndex):
+        for t in raw.columns.get_level_values(0).unique():
+            try:
+                d = normalize(raw[t])
+            except Exception:
+                continue
+            if len(d):
+                out[t] = d
+    elif len(names) == 1:                 # older yfinance versions return flat columns for one ticker
+        d = normalize(raw)
+        if len(d):
+            out[names[0]] = d
+    return out
+
+
+def prefetch(jobs):
+    """v5: download the incremental updates in batches. A job that gets data receives job["pre"].
+    A job without "pre" (ticker not mapped yet, missing in the batch, or the whole batch failed)
+    uses the single download in process(). The split check in process() is unchanged."""
+    todo = [j for j in jobs if j["known"] and not j["full"] and j["tail"] is not None and len(j["tail"])]
+    if not todo:
+        return
+    todo.sort(key=lambda j: j["tail"].index[-1])    # similar cache dates together. The oldest one sets the batch start date
+    nb, got_n = (len(todo) + BATCH - 1) // BATCH, 0
+    for b in range(nb):
+        chunk = todo[b * BATCH:(b + 1) * BATCH]
+        start = chunk[0]["tail"].index[-1].date() - timedelta(days=OVERLAP_DAYS)
+        names = list(dict.fromkeys(j["known"] for j in chunk))
+        try:
+            got = retry(lambda: batch_download(names, start), tries=2)
+        except Exception as e:
+            print("Batch %d/%d failed (%s). These symbols use single downloads." % (b + 1, nb, str(e)[:80]))
+            continue
+        for j in chunk:
+            if j["known"] in got:
+                j["pre"] = got[j["known"]]
+                got_n += 1
+        print("Batch %d/%d: %d of %d tickers received" % (b + 1, nb, sum(1 for n in names if n in got), len(names)))
+    print("Batch download: %d of %d symbols done in %d calls. The rest use single downloads." % (got_n, len(todo), nb))
+
+
 def process(job):
     """Runs in a worker thread. No database access here."""
-    time.sleep(0.15)
+    if job.get("pre") is None:
+        time.sleep(0.15)                  # v5: no pause needed when the batch already delivered the data
     tv, tail, known = job["tv"], job["tail"], job["known"]
     start_full = date.today() - timedelta(days=365 * HISTORY_YEARS)
     have_cache = tail is not None and len(tail) > 0 and not job["full"]
@@ -229,8 +284,11 @@ def process(job):
     for yfs in cands:
         try:
             if have_cache:
-                start = tail.index[-1].date() - timedelta(days=OVERLAP_DAYS)
-                df = retry(lambda: fetch_yahoo(yfs, start))
+                if job.get("pre") is not None and yfs == known:
+                    df = job["pre"]                          # v5: from the batch download
+                else:
+                    start = tail.index[-1].date() - timedelta(days=OVERLAP_DAYS)
+                    df = retry(lambda: fetch_yahoo(yfs, start))
             else:
                 df = retry(lambda: fetch_yahoo(yfs, start_full))
         except Exception as e:
@@ -275,6 +333,8 @@ def update_cache(con, symbols, overrides, full, workers):
             tail = None
         jobs.append({"tv": tv, "tail": tail, "known": known, "cands": candidates(tv, overrides), "full": full})
 
+    if not full:
+        prefetch(jobs)                    # v5: one yfinance call per batch instead of one call per symbol
     issues, n_ok, n_fail = [], 0, 0
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for i, res in enumerate(ex.map(process, jobs), 1):
@@ -346,12 +406,12 @@ def heiken_ashi(o, h, l, c):
     return ho, hh, hl, hc
 
 
-def pack(frame, with_ha, cnt=CANDLES):
+def pack(frame, with_ha, cnt=CANDLES, ha=None):
     """Convert the last CANDLES+1 rows to compact lists. The extra row lets the viewer hide a forming candle."""
     f = frame.iloc[-(cnt + 1):]
     t = [d.strftime("%Y-%m-%d") for d in f.index]
     if with_ha:
-        a = np.round(np.column_stack(f_ha_cols(frame))[-(cnt + 1):], 2)
+        a = np.round(np.column_stack(ha if ha is not None else f_ha_cols(frame))[-(cnt + 1):], 2)
     else:
         a = np.round(f[["o", "h", "l", "c"]].values.astype(float), 2)
     return [[t[i]] + a[i].tolist() for i in range(len(t))]
@@ -414,6 +474,29 @@ def adr_by_bar(df, tf):
 def tail_list(a, nd=2, cnt=CANDLES):
     a = np.asarray(a, float)[-(cnt + 1):]
     return [None if np.isnan(x) else round(float(x), nd) for x in a]
+
+
+def inside_str(h, l, cnt):
+    """v5: inside bar = high <= previous high AND low >= previous low. Works on the full series.
+    Returns a string of 0 and 1, one char per row of the last cnt+1 rows (the same rows as pack).
+    The first bar of a history is never inside."""
+    h, l = np.asarray(h, float), np.asarray(l, float)
+    ib = np.zeros(len(h), dtype=bool)
+    ib[1:] = (h[1:] <= h[:-1]) & (l[1:] >= l[:-1])
+    return "".join("1" if x else "0" for x in ib[-(cnt + 1):])
+
+
+def hi52(df):
+    """v5: 52-week high = highest real daily High of the last HI_LEN bars (fewer bars for a young stock).
+    Returns (high, percent of the last real close against that high). The percent is 0 or negative."""
+    hi = float(df["h"].iloc[-HI_LEN:].max())
+    return round(hi, 2), round((float(df["c"].iloc[-1]) / hi - 1) * 100, 2)
+
+
+def perf_list(c):
+    """v5: % change of the real close over PERF_LAGS trading days (1W, 1M, 3M, 6M, 1Y). None if the history is too short."""
+    c = np.asarray(c, float)
+    return [round((c[-1] / c[-1 - n] - 1) * 100, 2) if len(c) > n else None for n in PERF_LAGS]
 
 
 # ----------------------------------------------------------------------------
@@ -656,6 +739,8 @@ def build(con, symbols, issues, source_name, today, listed):
         item = {"tv": tv, "ex": ex, "s": name, "yf": row[0] if row else "", "x": 0 if tv in listed else 1,
                 "last": round(float(df["c"].iloc[-1]), 2),
                 "chg": round(float(df["c"].iloc[-1] / df["c"].iloc[-2] - 1) * 100, 2) if len(df) > 1 else None}
+        item["h52"], item["pct_52wh"] = hi52(df)       # v5: 52-week high and distance of the last close to it (percent)
+        item["perf"] = perf_list(df["c"].values)       # v5: 1W, 1M, 3M, 6M, 1Y change (the sort menu). Today is "chg"
         timeframes = ("D", "W", "M", "Q")
         frames = {tf: resample(df, tf, today) for tf in timeframes}
         sp = {tf: spread(frames[tf][0]["c"].values.astype(float)) for tf in frames}
@@ -668,7 +753,11 @@ def build(con, symbols, issues, source_name, today, listed):
         for tf in timeframes:
             fr, forming = frames[tf]
             cnt = CANDLES_TF[tf]
-            item[tf] = {"c": pack(fr, False, cnt), "h": pack(fr, True, cnt),
+            ha = f_ha_cols(fr)            # v5: computed once. pack() and the Heiken Ashi inside bar flags both use it
+            item[tf] = {"c": pack(fr, False, cnt), "h": pack(fr, True, cnt, ha),
+                        "ib": inside_str(fr["h"].values, fr["l"].values, cnt),    # v5: inside bar flags on candles
+                        "ibh": inside_str(ha[1], ha[2], cnt),                     # v5: inside bar flags on Heiken Ashi
+                        "vs": {str(n): tail_list(fr["v"].rolling(n).mean().values, 0, cnt) for n in VOL_SMAS},   # v5: volume SMAs
                         "v": [float(x) for x in fr["v"].iloc[-(cnt + 1):].tolist()],
                         "e": pack_ema(fr, cnt),
                         "r": tail_list(sp[tf], 2, cnt),
@@ -682,7 +771,7 @@ def build(con, symbols, issues, source_name, today, listed):
             issues.append({"tv": tv, "kind": "stale", "msg": "last candle is %s, market data goes to %s" % (ld, market_last)})
 
     payload = {
-        "meta": {"market": MARKET, "candles": CANDLES_TF, "asof": str(market_last) if market_last else "",
+        "meta": {"market": MARKET, "candles": CANDLES_TF, "adr_len": ADR_LEN, "asof": str(market_last) if market_last else "",
                  "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "source": source_name,
                  "total": len(listed), "shown": len(items)},
         "symbols": items,
