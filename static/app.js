@@ -1,0 +1,1700 @@
+/* Chartview v12 - Fast Local Workstation UI (Lightweight Charts v5) */
+(function () {
+  const LW = window.LightweightCharts;
+  const MAXC = 9;
+  const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2], '3x3': [3, 3], '2x1': [2, 1], '1x1': [1, 1] };
+  const TYPES = ['c', 'ha', 'l'];
+  const EMAS = [10, 20, 50, 200];
+  const ECOL = { 10: '#000000', 20: '#2962ff', 50: '#e53935', 200: '#2e7d32' };
+  const EW = { 10: 1, 20: 1, 50: 1, 200: 1 };
+  const FC = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+  const FHEX = { red: '#f23645', orange: '#ff9800', yellow: '#fbc02d', green: '#089981', blue: '#2962ff', purple: '#9c27b0' };
+  const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
+  const VDRY = 0.5, VCLX = 2.0, VDRYC = 'rgba(148,163,184,0.4)', VCLXC = '#7c4dff';
+  const IB = {
+    up: { past: { fill: '#90caf9', edge: '#1e88e5' }, now: { fill: '#1e88e5', edge: '#0d47a1' } },
+    dn: { past: { fill: '#ffe082', edge: '#f9a825' }, now: { fill: '#ff9100', edge: '#e65100' } }
+  };
+  const TFNAME = { D: '1D', W: '1W', M: '1M', Q: '3M' };
+  const TFL = { D: 'Daily', W: 'Weekly', M: 'Monthly' };
+  const TFRANK = { D: 0, W: 1, M: 2, Q: 3 };
+  const FOCUS_TF = ['D', 'W', 'M', 'Q'];
+  // LINE CHART STYLE
+  const LN_COL = '#0097a7', LN_WIDTH = 3, CLEAR = 'rgba(0,0,0,0)';
+  // AVWAP STYLE
+  const AV_COL = '#b71c1c', AV_WIDTH = 3, AV_MAX = 3;
+  // LINE STYLE (Pivots & ATH)
+  const PV_WAIT = '#ff6d00', PV_UP = '#089981', PV_WIDTH = 2, PV_STYLE = LW.LineStyle.LargeDashed;
+  const ATH_COL = '#8e24aa', ATH_WIDTH = 1, ATH_STYLE = LW.LineStyle.Solid;
+  // RSI & haDelta STYLE
+  const LIME = '#00c853', RSIRED = '#f23645', RAIL_TOP = 0.93;
+  const RAILC = { '1': 'rgba(38,166,154,0.85)', '-1': 'rgba(239,83,80,0.85)', '0': 'rgba(150,155,165,0.4)' };
+  const RAILNAME = { D: 'Wk', W: 'Mo' };
+  const HD_LINE = 'rgba(0,0,0,0.5)', HD_SMA = 'rgba(255,82,82,0.5)';
+  const HD_ZERO_UP = 'rgba(8,153,129,0.9)', HD_ZERO_DN = 'rgba(242,54,69,0.9)', HD_ZERO_W = 4;
+  const HD_BLUE = 'rgba(41,98,255,0.30)', HD_RED = 'rgba(255,82,82,0.30)';
+  const TV_LAYOUT = 'CdG6RFvg';
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const ATHOPT = [
+    ['b35', '-35% to 0'], ['b30', '-30% to 0'], ['b25', '-25% to 0'], ['b20', '-20% to 0'],
+    ['b15', '-15% to 0'], ['b10', '-10% to 0'], ['b5', '-5% to 0'],
+    ['a5', '0 to +5% above old ATH'], ['a10', '0 to +10% above old ATH'], ['at', 'New ATH on latest candle']
+  ];
+
+  const newFlt = () => ({
+    rson: false, rsd: 'pos', rstf: 'W', rsrun: true,
+    hson: false, hsd: 'neg', hstf: 'W',
+    son: false, slen: [10, 20], stf: 'D', sdir: 'up',
+    aton: false, atr: 'b10', attf: 'W',
+    won: false, wr: 'b10',
+    ton: false, tmax: 0.6,
+    eon: false, etf: 'D', esrc: 'c', elen: [50],
+    aon: false, amin: 2.5, alen: 20,
+    ion: false, itf: 'D', ida: 0, isrc: 'ha',
+    hds: false, hdz: false, htf: 'W', hda: 0,
+    ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0
+  });
+
+  // Uses the same localStorage key ('chartview') so existing v11 settings carry over per port (8765 / 8766)
+  const state = {
+    tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2',
+    rsi: true, rh: 25, vals: true, dc: 'green',
+    ema: { 10: false, 20: false, 50: true, 200: false },
+    hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true,
+    flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, presets: {}
+  };
+
+  try {
+    const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
+    Object.assign(state, sv, {
+      page: 0, focus: null, forming: true,
+      ema: Object.assign({}, state.ema, sv.ema || {}),
+      flt: Object.assign(newFlt(), sv.flt || {}),
+      presets: sv.presets || {}
+    });
+    if (!LAYOUTS[state.layout]) state.layout = '2x2';
+    if (!TYPES.includes(state.type)) state.type = 'ha';
+  } catch (_) {}
+
+  function saveState() {
+    try {
+      const copy = Object.assign({}, state, { page: 0, focus: null });
+      localStorage.setItem('chartview', JSON.stringify(copy));
+    } catch (_) {}
+  }
+
+  // Runtime Data Stores
+  let NTF = { D: 80, W: 60, M: 52, Q: 52 };
+  let META = {}, INPUT_FILES = [], ISSUES = [];
+  let flags = {}, wls = [], alerts = [], aevents = [], astate = {}, pivots = [], avwaps = [];
+  let vers = { flags: '', watchlists: '', alerts: '', pivots: '', avwaps: '' };
+  let curSyms = [], symNames = {}, totalInView = 0, pages = 1, PER = 4;
+  const chartCache = new Map();
+  const avc = {}, avPend = new Set();
+  const focusSync = { on: false };
+  let hov = null, pvOpened = 0, syncTimer = null, querySeq = 0;
+
+  // Helpers (plain ASCII)
+  const $ = id => document.getElementById(id);
+  const esc = t => String(t ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const fmt = x => (x == null ? '-' : Number(x).toFixed(2));
+  const fmtD = v => Number(v).toFixed(2);
+  const pad = n => String(n).padStart(2, '0');
+  const fmtTime = t => (typeof t === 'string' ? t : t.year + '-' + pad(t.month) + '-' + pad(t.day));
+  const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+  const fpct = x => (x == null ? '-' : (x >= 0 ? '+' : '') + Number(x).toFixed(2) + '%');
+  const shortDate = s => { const p = String(s).split('-'); return p.length === 3 ? p[2] + ' ' + MON[+p[1] - 1] : s; };
+  const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()); };
+  const tfOf = c => (state.focus ? FOCUS_TF[c.i] : state.tf);
+
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.style.display = 'block';
+    clearTimeout(toast._h);
+    toast._h = setTimeout(() => { t.style.display = 'none'; }, 2800);
+  }
+
+  // Inline Modal (replaces browser prompt)
+  let modalCb = null;
+  function openModal({ title, desc = '', value = '', multiline = false, okText = 'Save', onOk }) {
+    $('modal-title').textContent = title;
+    $('modal-desc').textContent = desc;
+    const inp = $('modal-input'), ta = $('modal-textarea');
+    inp.style.display = multiline ? 'none' : 'block';
+    ta.style.display = multiline ? 'block' : 'none';
+    const fld = multiline ? ta : inp;
+    fld.value = value;
+    $('modal-ok').textContent = okText;
+    modalCb = () => onOk(fld.value);
+    $('modal-bg').style.display = 'flex';
+    setTimeout(() => { fld.focus(); fld.select(); }, 20);
+  }
+  function closeModal() { $('modal-bg').style.display = 'none'; modalCb = null; }
+  $('modal-cancel').onclick = closeModal;
+  $('modal-bg').onclick = e => { if (e.target === $('modal-bg')) closeModal(); };
+  $('modal-ok').onclick = () => { const fn = modalCb; closeModal(); if (fn) fn(); };
+  $('modal-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('modal-ok').click(); }
+    if (e.key === 'Escape') closeModal();
+    e.stopPropagation();
+  });
+  $('modal-textarea').addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeModal();
+    e.stopPropagation();
+  });
+
+  // Popovers (screen-fit above/below + internal scroll from v11.1)
+  const ALL_POPS = ['emp', 'vlp', 'pop-sync', 'pal', 'wlp', 'alp', 'pvp'];
+  const anyPopOpen = () => ALL_POPS.some(id => { const el = $(id); return el && el.style.display && el.style.display !== 'none'; });
+  function closePops(e) {
+    ALL_POPS.forEach(id => {
+      if (id === 'pvp' && e && e.type === 'click' && performance.now() - pvOpened < 350) return;
+      const el = $(id); if (el) el.style.display = 'none';
+    });
+  }
+  function placePop(p, rect, gap = 5) {
+    p.style.maxHeight = ''; p.style.overflowY = '';
+    const h = p.offsetHeight, below = innerHeight - rect.bottom - gap - 8, above = rect.top - gap - 8;
+    if (h <= below || below >= above) {
+      if (h > below) { p.style.maxHeight = Math.max(90, below) + 'px'; p.style.overflowY = 'auto'; }
+      p.style.top = (rect.bottom + gap) + 'px';
+    } else {
+      if (h > above) { p.style.maxHeight = Math.max(90, above) + 'px'; p.style.overflowY = 'auto'; }
+      p.style.top = Math.max(6, rect.top - gap - Math.min(h, above)) + 'px';
+    }
+    p.style.left = Math.max(6, Math.min(rect.left, innerWidth - p.offsetWidth - 8)) + 'px';
+  }
+  function togglePop(anchorEl, popId, builderFn) {
+    const p = $(popId);
+    const was = p.style.display && p.style.display !== 'none';
+    closePops();
+    if (was) return;
+    if (builderFn) builderFn(p);
+    p.style.display = popId === 'pal' ? 'flex' : 'block';
+    placePop(p, anchorEl.getBoundingClientRect());
+  }
+  document.addEventListener('click', closePops);
+
+  // Versioned Persistence API (409 stale-tab protection)
+  const busyPost = {}, againPost = {};
+  async function postStore(name, bodyFn, reloadFn, label) {
+    if (busyPost[name]) { againPost[name] = [bodyFn, reloadFn, label]; return; }
+    busyPost[name] = true;
+    try {
+      const r = await fetch('/api/' + name, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Chartview-Version': vers[name] || '' },
+        body: JSON.stringify(bodyFn())
+      });
+      if (r.status === 409) {
+        againPost[name] = null;
+        await reloadFn();
+        toast(label + ' changed in another tab or newer run. Reloaded saved data.');
+      } else if (r.ok) {
+        vers[name] = r.headers.get('X-Chartview-Version') || vers[name];
+      } else {
+        throw new Error('HTTP ' + r.status);
+      }
+    } catch (_) {
+      toast('Could not save ' + label + '. Is the Chartview window still open?');
+    } finally {
+      busyPost[name] = false;
+      const nx = againPost[name]; againPost[name] = null;
+      if (nx) postStore(name, nx[0], nx[1], nx[2]);
+    }
+  }
+
+  // Primitives: haDelta Fill & Pivot Line Segment
+  function fillPolys(rows, X, Y) {
+    const out = [];
+    for (let j = 1; j < rows.length; j++) {
+      const p = rows[j - 1], q = rows[j], x0 = X(p.t), x1 = X(q.t);
+      if (x0 == null || x1 == null) continue;
+      const d0 = p.a - p.b, d1 = q.a - q.b, c0 = d0 >= 0 ? HD_BLUE : HD_RED, c1 = d1 >= 0 ? HD_BLUE : HD_RED;
+      const ya0 = Y(p.a), yb0 = Y(p.b), ya1 = Y(q.a), yb1 = Y(q.b);
+      if (ya0 == null || yb0 == null || ya1 == null || yb1 == null) continue;
+      if (c0 === c1) { out.push({ color: c0, pts: [[x0, ya0], [x1, ya1], [x1, yb1], [x0, yb0]] }); continue; }
+      const t = d0 / (d0 - d1), xi = x0 + t * (x1 - x0), yi = Y(p.a + t * (q.a - p.a));
+      if (yi == null) continue;
+      out.push({ color: c0, pts: [[x0, ya0], [xi, yi], [x0, yb0]] });
+      out.push({ color: c1, pts: [[xi, yi], [x1, ya1], [x1, yb1]] });
+    }
+    return out;
+  }
+
+  class HdFill {
+    constructor() {
+      this._rows = []; this._chart = null; this._series = null; this._req = null;
+      this._view = { zOrder: () => 'bottom', renderer: () => ({ draw: target => this._draw(target) }) };
+    }
+    attached(p) { this._chart = p.chart; this._series = p.series; this._req = p.requestUpdate; }
+    detached() { this._chart = null; this._series = null; this._req = null; }
+    updateAllViews() {}
+    paneViews() { return [this._view]; }
+    setRows(r) { this._rows = r; if (this._req) this._req(); }
+    _draw(target) {
+      if (!this._chart || !this._series || !this._rows.length) return;
+      const ts = this._chart.timeScale(), se = this._series;
+      const polys = fillPolys(this._rows, t => ts.timeToCoordinate(t), v => se.priceToCoordinate(v));
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, hr = sc.horizontalPixelRatio, vr = sc.verticalPixelRatio;
+        [HD_BLUE, HD_RED].forEach(col => {
+          ctx.beginPath();
+          polys.filter(pg => pg.color === col).forEach(pg => {
+            pg.pts.forEach((q, k) => { if (k) ctx.lineTo(q[0] * hr, q[1] * vr); else ctx.moveTo(q[0] * hr, q[1] * vr); });
+            ctx.closePath();
+          });
+          ctx.fillStyle = col; ctx.fill();
+        });
+      });
+    }
+  }
+
+  const PV_DASH = { [LW.LineStyle.Solid]: [], [LW.LineStyle.Dotted]: [1, 1], [LW.LineStyle.Dashed]: [2, 2], [LW.LineStyle.LargeDashed]: [6, 6], [LW.LineStyle.SparseDotted]: [1, 4] };
+  function pvEnd(tf, d) {
+    if (tf === 'D') return d;
+    const t = new Date(d + 'T00:00:00Z');
+    if (tf === 'W') t.setUTCDate(t.getUTCDate() + (7 - t.getUTCDay()) % 7);
+    else t.setUTCFullYear(t.getUTCFullYear(), tf === 'M' ? t.getUTCMonth() + 1 : (Math.floor(t.getUTCMonth() / 3) + 1) * 3, 0);
+    return t.toISOString().slice(0, 10);
+  }
+
+  class PvSeg {
+    constructor() {
+      this._rows = []; this._chart = null; this._series = null; this._req = null;
+      this._view = { zOrder: () => 'top', renderer: () => ({ draw: target => this._draw(target) }) };
+    }
+    attached(p) { this._chart = p.chart; this._series = p.series; this._req = p.requestUpdate; }
+    detached() { this._chart = null; this._series = null; this._req = null; }
+    updateAllViews() {}
+    paneViews() { return [this._view]; }
+    setRows(r) { this._rows = r; if (this._req) this._req(); }
+    _draw(target) {
+      if (!this._chart || !this._series || !this._rows.length) return;
+      const ts = this._chart.timeScale(), se = this._series;
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, hr = sc.horizontalPixelRatio, vr = sc.verticalPixelRatio, W = sc.bitmapSize.width;
+        this._rows.forEach(r => {
+          const y = se.priceToCoordinate(r.lv), x = r.k < 0 ? 0 : ts.logicalToCoordinate(r.k);
+          if (y == null || x == null) return;
+          const lw = Math.max(1, Math.round(PV_WIDTH * vr)), yy = Math.round(y * vr) + (lw % 2 ? 0.5 : 0);
+          ctx.save(); ctx.strokeStyle = r.color; ctx.lineWidth = lw;
+          ctx.setLineDash((PV_DASH[PV_STYLE] || []).map(v => v * lw));
+          ctx.beginPath(); ctx.moveTo(Math.round(x * hr), yy); ctx.lineTo(W, yy); ctx.stroke(); ctx.restore();
+        });
+      });
+    }
+  }
+
+  // Reusable Chart Cells (MAXC = 9 for up to 3x3)
+  const gridEl = $('grid');
+  const cells = [];
+
+  function pivotScale(r, c) {
+    if (!r || !c || !c.pvl || !c.pvl.length) return r;
+    let lo = r.priceRange.minValue, hi = r.priceRange.maxValue;
+    c.pvl.forEach(v => { if (v <= hi * 1.15 && v >= lo * 0.85) { hi = Math.max(hi, v); lo = Math.min(lo, v); } });
+    r.priceRange.minValue = lo; r.priceRange.maxValue = hi; return r;
+  }
+
+  for (let i = 0; i < MAXC; i++) {
+    const cell = document.createElement('div'); cell.className = 'cell';
+    const el = document.createElement('div'); el.className = 'chart';
+    const legend = document.createElement('div'); legend.className = 'legend';
+    const h1 = document.createElement('div'); h1.className = 'legend-row1';
+    const h2 = document.createElement('div');
+    legend.appendChild(h1); legend.appendChild(h2);
+    cell.appendChild(el); cell.appendChild(legend);
+    gridEl.appendChild(cell);
+
+    const chart = LW.createChart(el, {
+      autoSize: true,
+      layout: { background: { type: LW.ColorType.Solid, color: '#ffffff' }, textColor: '#131722', fontSize: 11 },
+      grid: { vertLines: { color: '#f2f4fa' }, horzLines: { color: '#f2f4fa' } },
+      rightPriceScale: { borderColor: '#e4e7ef', scaleMargins: { top: 0.14, bottom: 0.18 } },
+      timeScale: { borderColor: '#e4e7ef', timeVisible: false, secondsVisible: false },
+      crosshair: { mode: LW.CrosshairMode.Normal },
+      localization: { locale: 'en-IN' },
+      handleScroll: false, handleScale: false
+    });
+
+    const candle = chart.addSeries(LW.CandlestickSeries, {
+      upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
+      autoscaleInfoProvider: orig => pivotScale(orig(), cells[i])
+    });
+    const ln = chart.addSeries(LW.LineSeries, {
+      color: LN_COL, lineWidth: LN_WIDTH, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4
+    });
+    const avS = Array.from({ length: AV_MAX }, () => chart.addSeries(LW.LineSeries, {
+      color: AV_COL, lineWidth: AV_WIDTH, priceLineVisible: false, lastValueVisible: true,
+      crosshairMarkerVisible: false, autoscaleInfoProvider: () => null
+    }));
+    const vol = chart.addSeries(LW.HistogramSeries, {
+      priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false
+    });
+    vol.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+    const vsma = chart.addSeries(LW.LineSeries, {
+      color: '#455a64', lineWidth: 1, priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+    });
+    const emaS = EMAS.map(n => chart.addSeries(LW.LineSeries, {
+      color: ECOL[n], lineWidth: EW[n], priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+    }));
+
+    const c = {
+      i, cell, el, h1, h2, chart, candle, ln, avS, vol, vsma, emaS,
+      rs: null, hd: null, ind: '', sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hdv: [], hsv: [], tr: [],
+      hi: null, pls: [], pvl: [], pvs: null
+    };
+
+    cell.addEventListener('mouseenter', () => { hov = c; });
+    cell.addEventListener('mouseleave', () => { if (hov === c) hov = null; });
+    chart.subscribeCrosshairMove(p => {
+      let idx = -1;
+      if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
+      paintRow(c, idx < 0 ? c.bars.length - 1 : idx);
+      if (state.focus && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);
+    });
+    cell.addEventListener('dblclick', e => {
+      if (e.altKey || !c.sym) return;
+      if (state.focus) exitFocus(); else enterFocus(c.sym.tv);
+    });
+    chart.subscribeClick(p => {
+      if (!p || !p.time || !p.sourceEvent || !p.sourceEvent.altKey) return;
+      const t = fmtTime(p.time), k = c.bars.findIndex(r => r[0] === t);
+      if (k >= 0) openPivotMenu(c, k);
+    });
+    new ResizeObserver(() => requestAnimationFrame(() => applyRange(c))).observe(el);
+    cells.push(c);
+  }
+
+  // Panes & Height Slider
+  const indN = () => (state.rsi ? 1 : 0) + (state.hd ? 1 : 0);
+  const rhMax = () => (indN() === 2 ? 35 : 50);
+
+  function syncRh() {
+    const v = Math.min(state.rh, rhMax());
+    const el = $('rh');
+    el.max = rhMax(); el.value = v;
+    $('rhv').textContent = v + '%';
+    $('rhw').style.display = (state.rsi || state.hd) ? '' : 'none';
+  }
+
+  function ensurePanes(c) {
+    const sig = (state.rsi ? 'r' : '') + (state.hd ? 'h' : '');
+    if (c.ind === sig) return;
+    if (c.rs) { c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null; }
+    if (c.hd) { c.chart.removeSeries(c.hd.line); c.chart.removeSeries(c.hd.sma); c.chart.removeSeries(c.hd.zero); c.hd = null; }
+    if (typeof c.chart.removePane === 'function') {
+      const p = c.chart.panes();
+      for (let k = p.length - 1; k >= 1; k--) if (typeof p[k].getSeries === 'function' && p[k].getSeries().length === 0) c.chart.removePane(k);
+    }
+    c.ind = sig;
+    let pane = 1;
+    if (state.rsi) {
+      const line = c.chart.addSeries(LW.LineSeries, {
+        color: LIME, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+        priceFormat: { type: 'price', precision: 2, minMove: 0.01 }
+      }, pane);
+      line.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 1 - RAIL_TOP + 0.08 } });
+      line.createPriceLine({ price: 0, color: '#9aa0ad', lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
+      const rail = c.chart.addSeries(LW.HistogramSeries, {
+        priceScaleId: 'rail', priceLineVisible: false, lastValueVisible: false,
+        autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } })
+      }, pane);
+      rail.priceScale().applyOptions({ scaleMargins: { top: RAIL_TOP, bottom: 0 } });
+      c.rs = { line, rail };
+      pane++;
+    }
+    if (state.hd) {
+      const fmt2 = { type: 'custom', formatter: fmtD, minMove: 0.01 };
+      const zero = c.chart.addSeries(LW.LineSeries, {
+        lineWidth: HD_ZERO_W, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt2
+      }, pane);
+      const line = c.chart.addSeries(LW.LineSeries, {
+        color: HD_LINE, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt2,
+        autoscaleInfoProvider: orig => {
+          const r = orig(); if (r === null) return r;
+          r.priceRange.minValue = Math.min(r.priceRange.minValue, 0);
+          r.priceRange.maxValue = Math.max(r.priceRange.maxValue, 0);
+          return r;
+        }
+      }, pane);
+      line.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.12 } });
+      const sma = c.chart.addSeries(LW.LineSeries, {
+        color: HD_SMA, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt2
+      }, pane);
+      let prim = null;
+      try { prim = new HdFill(); line.attachPrimitive(prim); } catch (_) { prim = null; }
+      c.hd = { line, sma, prim, zero };
+    }
+    applyPaneHeights(c);
+  }
+
+  function applyPaneHeights(c) {
+    const n = indN(); if (!n) return;
+    const p = c.chart.panes(); if (p.length < 2) return;
+    const h = Math.min(state.rh, rhMax());
+    p[0].setStretchFactor(100 - n * h);
+    for (let k = 1; k < p.length; k++) p[k].setStretchFactor(h);
+  }
+
+  function applyRange(c) {
+    const n = c.bars.length;
+    if (!n) return;
+    const N = NTF[tfOf(c)] || 52;
+    c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + 2 });
+  }
+
+  function applyLayout() {
+    const L = state.focus ? [2, 2] : (LAYOUTS[state.layout] || LAYOUTS['2x2']);
+    PER = L[0] * L[1];
+    gridEl.style.gridTemplateColumns = 'repeat(' + L[0] + ',1fr)';
+    gridEl.style.gridTemplateRows = 'repeat(' + L[1] + ',1fr)';
+    cells.forEach((c, i) => { c.cell.style.display = i < PER ? '' : 'none'; });
+  }
+
+  // Icons & Badges
+  const flagSvg = col => {
+    const c = col ? FHEX[col] : '#9aa0ad';
+    return '<svg width="14" height="14" viewBox="0 0 16 16"><path d="M3 1.5v13" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round" fill="none"/><path d="M3.8 2.5h9l-2.2 3.2 2.2 3.2h-9z" fill="' + (col ? c : 'none') + '" stroke="' + c + '" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+  };
+  const wlSvg = on => {
+    const c = on ? '#2962ff' : '#9aa0ad';
+    return '<svg width="13" height="14" viewBox="0 0 14 16"><path d="M2.5 1.5h9v13l-4.5-3.4-4.5 3.4z" fill="' + (on ? c : 'none') + '" stroke="' + c + '" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  };
+  const bellSvg = (col, fill) => '<svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 1.8c-2.4 0-4 1.8-4 4.2v2.4L2.8 10.6v.9h10.4v-.9L12 8.4V6c0-2.4-1.6-4.2-4-4.2z" fill="' + (fill ? col : 'none') + '" stroke="' + col + '" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 13.2a1.7 1.7 0 0 0 3.2 0" fill="none" stroke="' + col + '" stroke-width="1.3" stroke-linecap="round"/></svg>';
+
+  const inLists = tv => wls.filter(l => l.symbols.includes(tv)).map(l => l.name);
+  const alOf = tv => alerts.filter(a => a.tv === tv);
+  const evOf = tv => aevents.filter(e => e.tv === tv);
+  const isDone = a => !!(astate[a.id] && astate[a.id].done);
+  const pvOf = tv => pivots.filter(p => p.tv === tv);
+  const avOf = tv => avwaps.filter(a => a.tv === tv);
+
+  function ruleText(a) {
+    const tail = a.tf === 'D' ? '' : (a.live ? (a.type === 'price' ? ', any daily close' : ', running bar') : ', finished bar');
+    if (a.type === 'rsi') return TFL[a.tf] + ' RSI spread crosses ' + a.dir + ' 0' + tail;
+    if (a.type === 'hd') return TFL[a.tf] + ' haDelta crosses ' + a.dir + (a.ref === 'sma' ? ' SMA3' : ' 0') + tail;
+    if (a.type === 'av') return TFL[a.tf] + ' close ' + a.dir + ' AVWAP ' + a.ad + tail;
+    return TFL[a.tf] + ' close ' + a.dir + ' ' + a.level + tail;
+  }
+  const evTag = e => (e.type === 'price' || e.type === 'av' ? (e.dir === 'above' ? 'BREAKOUT' : 'BREAKDOWN') : (e.dir === 'above' ? 'BUY' : 'SELL'));
+  const evText = e => ruleText(e) + ' on ' + shortDate(e.date);
+
+  function athBadge(s) {
+    const f = state.flt;
+    if (!f.aton || s.ath == null) return '';
+    let v, lab;
+    if (f.atr[0] === 'b') { v = s.dath; lab = 'ATH'; }
+    else {
+      const p = s.path && s.path[f.attf];
+      if (!p) return '';
+      v = (s.last / p - 1) * 100; lab = 'old ATH';
+    }
+    if (v == null) return '';
+    return '<span class="bdg up"><span class="k">' + lab + '</span>' + (v > 0 ? '+' : '') + v.toFixed(1) + '%</span>';
+  }
+
+  function paintHead(c) {
+    const s = c.sym;
+    if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; return; }
+    const tf = tfOf(c);
+    const url = 'https://in.tradingview.com/chart/' + (TV_LAYOUT ? TV_LAYOUT + '/' : '') + '?symbol=' + encodeURIComponent(s.tv) + '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[tf];
+    const fl = flags[s.tv], il = inLists(s.tv), ix = s.k === 'idx';
+    const un = evOf(s.tv).filter(e => !e.seen), wait = alOf(s.tv).filter(a => !isDone(a));
+    let bCol = '#9aa0ad', bFill = false, bTip = 'Set alert (key A)';
+    if (un.length) { bCol = un[0].dir === 'above' ? UP : DOWN; bFill = true; bTip = un.length + ' new trigger(s)'; }
+    else if (wait.length) { bCol = '#2962ff'; bFill = true; bTip = wait.length + ' alert(s) waiting'; }
+
+    let whHtml = '';
+    if ((state.wh || state.flt.won) && s.pct_52wh != null) {
+      whHtml = '<span class="bdg' + (s.pct_52wh >= -5 ? ' up' : '') + '" title="Last close against 52-week high (' + fmt(s.h52) + ')"><span class="k">52WH</span>' + (s.pct_52wh > 0 ? '+' : '') + s.pct_52wh.toFixed(1) + '%</span>';
+    }
+    let brHtml = '';
+    if (ix && s.br) {
+      brHtml = '<span class="bdg' + (s.br[0] * 2 > s.br[1] ? ' up' : '') + '" title="Members above 10-week EMA">' + s.br[0] + '/' + s.br[1] + ' &gt;10W</span>';
+    }
+    let alRow = '';
+    if (state.view === 'alert') {
+      const list = (state.alv === 'all' ? evOf(s.tv) : un).slice(0, 2);
+      if (list.length) {
+        alRow = '<div class="alrow">' + list.map(e => '<span class="bdg ' + (e.dir === 'above' ? 'up' : 'dn') + '"><span class="k">' + evTag(e) + '</span>' + esc(evText(e)) + '</span>').join(' ') + '</div>';
+      }
+    }
+
+    c.h1.innerHTML =
+      (ix
+        ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (s.g === 'ind' ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
+        : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
+      '<span class="meta">' + (ix ? s.n + ' stocks' : esc(s.ex)) + ' | ' + TFNAME[tf] + '</span>' +
+      '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml +
+      '<span class="act-icon flag" data-cell="' + c.i + '" title="' + (fl ? 'Flag: ' + fl + ' (click to change)' : 'Quick flag ' + state.dc + ' (key X). Right-click: palette') + '">' + flagSvg(fl) + '</span>' +
+      (ix ? '' : '<span class="act-icon wl" data-cell="' + c.i + '" title="' + (il.length ? 'Watchlists: ' + esc(il.join(', ')) : 'Add to watchlist') + '">' + wlSvg(il.length > 0) + '</span>') +
+      '<span class="act-icon bell" data-cell="' + c.i + '" title="' + bTip + '">' + bellSvg(bCol, bFill) + '</span>' +
+      alRow;
+    paintHv(c, c.hi);
+  }
+
+  function paintHv(c, i) {
+    const el = c.h1.querySelector('.hv'); if (!el) return;
+    const pc = c.pc[i], ad = c.ad[i], tr = c.tr && c.tr[i];
+    el.innerHTML =
+      '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of real close vs previous bar"><span class="k">Chg</span>' + fpct(pc) + '</span>' +
+      '<span title="Daily ADR(20)%' + (tr != null ? '. Tightness ADR(5)/ADR(20) = ' + tr.toFixed(2) : '') + '"><span class="k">ADR</span>' + (ad == null ? '-' : ad.toFixed(2) + '%') + '</span>';
+  }
+
+  function paintRow(c, i) {
+    c.hi = i; paintHv(c, i);
+    const b = c.bars[i];
+    if (!b || !state.vals) { c.h2.innerHTML = ''; return; }
+    const cls = b[4] >= b[1] ? 'up' : 'down';
+    let h = '<div class="row2 ' + cls + '"><span class="k">' + b[0] + '</span>' +
+      '<span><span class="k">O</span>' + fmt(b[1]) + '</span><span><span class="k">H</span>' + fmt(b[2]) + '</span>' +
+      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span></div>';
+    const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
+      .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
+    if (ev) h += '<div class="row2">' + ev + '</div>';
+    let indRow = '';
+    if (state.rsi && c.r[i] != null) {
+      const rl = c.rl[i], nm = RAILNAME[tfOf(c)];
+      indRow += '<span><span class="k">RSI spread</span><span class="' + (c.r[i] > 0 ? 'up' : 'down') + '">' + (c.r[i] > 0 ? '+' : '') + fmt(c.r[i]) + '</span>' +
+        (nm && rl ? ' <span class="k">' + nm + '</span><span class="' + (rl > 0 ? 'up' : 'down') + '">' + (rl > 0 ? 'up' : 'down') + '</span>' : '') + '</span>';
+    }
+    if (state.hd && c.hdv && c.hdv[i] != null) {
+      const dv = c.hdv[i], sv = c.hsv[i];
+      indRow += '<span><span class="k">haDelta</span><span class="' + (dv > 0 ? 'up' : 'down') + '">' + (dv > 0 ? '+' : '') + fmtD(dv) + '</span>' +
+        (sv != null ? ' <span class="k">SMA3</span><span class="' + (sv > 0 ? 'up' : 'down') + '">' + (sv > 0 ? '+' : '') + fmtD(sv) + '</span>' : '') + '</span>';
+    }
+    if (indRow) h += '<div class="row2">' + indRow + '</div>';
+    c.h2.innerHTML = h;
+  }
+
+  function sliceSeries(s, tf) {
+    const N = NTF[tf] || 52;
+    const x = s[tf];
+    const key = state.type === 'ha' ? 'h' : 'c';
+    const rc = x.c.map(q => q[4]);
+    const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));
+    const e = {};
+    EMAS.forEach(n => { e[n] = (x.e[n] || []).slice(-N); });
+    return {
+      b: x[key].slice(-N),
+      v: x.v.slice(-N),
+      r: x.r.slice(-N),
+      rl: (x.rail || []).slice(-N),
+      pc: pcAll.slice(-N),
+      ad: x.a.slice(-N),
+      ib: (x[state.type === 'ha' ? 'ibh' : 'ib'] || '').slice(-N),
+      vs: (x.vs[state.vl] || x.vs['20'] || []).slice(-N),
+      hd: x.hd.slice(-N),
+      hs: x.hs.slice(-N),
+      t: (x.t || []).slice(-N),
+      fm: !!x.f,
+      e
+    };
+  }
+
+  function drawPivotsAndAvwap(c, s) {
+    (c.pls || []).forEach(pl => c.candle.removePriceLine(pl));
+    c.pls = []; c.pvl = [];
+    if (!c.pvs) { c.pvs = new PvSeg(); try { c.candle.attachPrimitive(c.pvs); } catch (_) {} }
+    if (!s) {
+      c.pvs.setRows([]);
+      c.avS.forEach(ser => ser.setData([]));
+      return;
+    }
+    const lc = s.D.c[s.D.c.length - 1][4];
+    const rows = [];
+    pvOf(s.tv).forEach(p => {
+      c.pvl.push(p.lv);
+      const e = pvEnd(p.tf, p.d);
+      let k = -1;
+      for (let j = c.bars.length - 1; j >= 0; j--) if (c.bars[j][0] <= e) { k = j; break; }
+      rows.push({ lv: p.lv, k, color: lc > p.lv ? PV_UP : PV_WAIT });
+    });
+    c.pvs.setRows(rows);
+    if (state.athl && s.ath) {
+      c.pvl.push(s.ath);
+      c.pls.push(c.candle.createPriceLine({ price: s.ath, color: ATH_COL, lineWidth: ATH_WIDTH, lineStyle: ATH_STYLE, axisLabelVisible: false, title: '' }));
+    }
+    const list = state.av ? avOf(s.tv).slice(0, AV_MAX) : [];
+    const tf = tfOf(c), have = new Set(c.bars.map(b => b[0]));
+    c.avS.forEach((ser, k) => {
+      const a = list[k], key = a ? a.tv + '|' + a.d : '';
+      if (a && s.av && s.av[a.d] && !avc[key]) avc[key] = s.av[a.d];
+      const avRows = a ? avc[key] : null;
+      if (a && !avRows && !avPend.has(key)) {
+        avPend.add(key);
+        fetchAv(a.tv, 'D', a.d, 'day').then(() => renderVisible()).catch(() => {}).finally(() => avPend.delete(key));
+      }
+      const pts = avRows ? (avRows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] })) : [];
+      ser.setData(pts);
+      pts.forEach(p => c.pvl.push(p.value));
+    });
+  }
+
+  function renderCell(c, s) {
+    ensurePanes(c);
+    c.cell.style.visibility = s ? 'visible' : 'hidden';
+    c.sym = s || null;
+    if (!s) {
+      c.bars = []; c.ema = {}; c.pc = []; c.ad = [];
+      drawPivotsAndAvwap(c, null);
+      paintHead(c);
+      return;
+    }
+    const tf = tfOf(c);
+    const d = sliceSeries(s, tf);
+    c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
+    const last = d.b.length - 1, isLn = state.type === 'l';
+
+    c.candle.setData(d.b.map((r, k) => {
+      const p = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] };
+      if (isLn) { p.color = CLEAR; p.borderColor = CLEAR; p.wickColor = CLEAR; return p; }
+      if (state.ib && d.ib[k] === '1') {
+        const z = (r[4] >= r[1] ? IB.up : IB.dn)[k === last ? 'now' : 'past'];
+        p.color = z.fill; p.borderColor = z.edge; p.wickColor = z.edge;
+      }
+      return p;
+    }));
+    c.ln.setData(isLn ? d.b.map(r => ({ time: r[0], value: r[4] })) : []);
+    c.candle.applyOptions({ lastValueVisible: !isLn, priceLineVisible: !isLn });
+    c.ln.applyOptions({ lastValueVisible: isLn, priceLineVisible: isLn });
+
+    c.vol.setData(d.b.map((r, k) => {
+      const v = d.v[k], m = d.vs[k], up = r[4] >= r[1];
+      let col = up ? UPV : DOWNV;
+      if (m && state.vc) {
+        if (up && v >= VCLX * m) col = VCLXC;
+        else if (v < VDRY * m && !(d.fm && k === last)) col = VDRYC;
+      }
+      return { time: r[0], value: v, color: col };
+    }));
+    c.vsma.setData(state.vln ? d.b.map((r, k) => (d.vs[k] == null ? { time: r[0] } : { time: r[0], value: d.vs[k] })) : []);
+    EMAS.forEach((n, k) => c.emaS[k].setData(state.ema[n] ? d.b.map((r, j) => (d.e[n][j] == null ? { time: r[0] } : { time: r[0], value: d.e[n][j] })) : []));
+
+    if (c.rs) {
+      c.rs.line.setData(d.b.map((row, j) => {
+        const v = d.r[j]; if (v == null) return { time: row[0] };
+        const ref = d.r[j + 1] == null ? v : d.r[j + 1];
+        return { time: row[0], value: v, color: ref > 0 ? LIME : RSIRED };
+      }));
+      c.rs.rail.setData(d.rl.length ? d.b.map((row, j) => ({ time: row[0], value: 1, color: RAILC[d.rl[j]] })) : []);
+    }
+    if (c.hd) {
+      c.hd.line.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
+      c.hd.sma.setData(d.b.map((r, j) => (d.hs[j] == null ? { time: r[0] } : { time: r[0], value: d.hs[j] })));
+      c.hd.zero.setData(d.b.map((r, j) => {
+        const v = d.hd[j + 1] != null ? d.hd[j + 1] : d.hd[j];
+        return v == null ? { time: r[0] } : { time: r[0], value: 0, color: v > 0 ? HD_ZERO_UP : HD_ZERO_DN };
+      }));
+      if (c.hd.prim) c.hd.prim.setRows(d.b.map((r, j) => ({ t: r[0], a: d.hd[j], b: d.hs[j] })).filter(q => q.a != null && q.b != null));
+    }
+
+    drawPivotsAndAvwap(c, s);
+    applyRange(c);
+    paintHead(c);
+    paintRow(c, d.b.length - 1);
+  }
+
+  // Local-Only Page Fetching (ZERO Yahoo downloads on page flips!) + Silent Prefetch
+  async function loadPageFromLocal(syms) {
+    const missing = syms.filter(tv => tv && !chartCache.has(tv));
+    if (!missing.length) return;
+    const r = await fetch('/api/page', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbols: missing })
+    });
+    if (!r.ok) return;
+    const data = await r.json();
+    Object.entries(data.charts || {}).forEach(([tv, obj]) => {
+      chartCache.set(tv, obj);
+      if (obj.av) Object.entries(obj.av).forEach(([d, rows]) => { avc[tv + '|' + d] = rows; });
+    });
+  }
+
+  function prefetchAdjacent() {
+    let want = [];
+    if (state.focus) {
+      const idx = curSyms.indexOf(state.focus);
+      want = [curSyms[idx + 1], curSyms[idx - 1], curSyms[idx + 2]].filter(tv => tv && !chartCache.has(tv));
+    } else {
+      const next1 = curSyms.slice((state.page + 1) * PER, (state.page + 2) * PER);
+      const prev1 = state.page > 0 ? curSyms.slice((state.page - 1) * PER, state.page * PER) : [];
+      want = [...next1, ...prev1].filter(tv => tv && !chartCache.has(tv));
+    }
+    if (!want.length) return;
+    fetch('/api/page', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbols: want.slice(0, 12) })
+    }).then(r => r.json()).then(d => {
+      Object.entries(d.charts || {}).forEach(([tv, obj]) => chartCache.set(tv, obj));
+    }).catch(() => {});
+  }
+
+  async function renderVisible() {
+    applyLayout();
+    const targetSyms = state.focus ? [state.focus] : curSyms.slice(state.page * PER, (state.page + 1) * PER);
+    await loadPageFromLocal(targetSyms);
+
+    for (let i = 0; i < PER; i++) {
+      const tv = state.focus ? state.focus : targetSyms[i];
+      const obj = tv ? chartCache.get(tv) : null;
+      renderCell(cells[i], obj);
+    }
+
+    const emp = $('empty');
+    const hasContent = state.focus ? chartCache.has(state.focus) : curSyms.length > 0;
+    emp.style.display = hasContent ? 'none' : 'flex';
+    if (!hasContent) {
+      let msg = 'No symbols with data in this view.';
+      if (activeFilterCount() > 0) msg = 'No stocks match the active filter rules. Change or clear them in the Filter drawer.';
+      else if (state.view === 'flag') msg = 'No flagged stocks here yet. Click a flag icon (or press X) on a chart.';
+      else if (state.view === 'wl') msg = 'This watchlist has no stocks with data. Use the bookmark icon on a chart to add one.';
+      else if (state.view === 'alert') msg = 'No alert triggers here. Set one with the bell icon (key A).';
+      else if (state.view === 'idx') msg = 'No indices yet. Put an "IDX Name.csv" file in ' + (META.lists_dir || 'data/lists') + ' and click Sync EOD.';
+      else if (state.view === 'ind') msg = 'No industries yet. Put industries.xlsx in the data folder and click Sync EOD.';
+      emp.textContent = msg;
+    }
+
+    updateToolbarUI();
+    saveState();
+    prefetchAdjacent();
+  }
+
+  async function runQuery(keepPage = false) {
+    const seq = ++querySeq;
+    if (!keepPage) state.page = 0;
+    const r = await fetch('/api/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        view: state.view, wl: state.wl, fc: state.fc, alv: state.alv, mem: state.mem,
+        flt: state.flt, sort: state.sort, per_page: PER, page: state.page, focus: state.focus,
+        include_charts: true
+      })
+    });
+    if (!r.ok || seq !== querySeq) return;
+    const data = await r.json();
+    curSyms = data.symbols || [];
+    symNames = data.names || {};
+    totalInView = data.total || 0;
+    if (data.asof) META.asof = data.asof;
+    Object.entries(data.charts || {}).forEach(([tv, obj]) => {
+      chartCache.set(tv, obj);
+      if (obj.av) Object.entries(obj.av).forEach(([d, rows]) => { avc[tv + '|' + d] = rows; });
+    });
+    pages = Math.max(1, Math.ceil(curSyms.length / PER));
+    state.page = Math.min(state.page, pages - 1);
+
+    $('symlist').innerHTML = curSyms.map(tv => '<option value="' + esc(symNames[tv] || tv.split(':')[1] || tv) + '">').join('');
+    await renderVisible();
+  }
+
+  // Focus View (F or double-click)
+  function enterFocus(tv) {
+    if (!tv) { toast('Point at a chart first (or double-click it).'); return; }
+    closePops();
+    cells.forEach(c => c.chart.clearCrosshairPosition());
+    state.focus = tv;
+    renderVisible();
+  }
+  function exitFocus() {
+    if (!state.focus) return;
+    const i = curSyms.indexOf(state.focus);
+    state.focus = null;
+    cells.forEach(c => c.chart.clearCrosshairPosition());
+    applyLayout();
+    pages = Math.max(1, Math.ceil(curSyms.length / PER));
+    if (i >= 0) state.page = Math.floor(i / PER);
+    renderVisible();
+  }
+  function syncFocus(src, t) {
+    focusSync.on = true;
+    try {
+      for (let i = 0; i < 4; i++) {
+        const o = cells[i]; if (o === src || !o.sym || !o.bars.length) continue;
+        if (!t) { o.chart.clearCrosshairPosition(); paintRow(o, o.bars.length - 1); continue; }
+        const finer = TFRANK[tfOf(o)] < TFRANK[tfOf(src)];
+        const end = finer ? pvEnd(tfOf(src), t) : t;
+        let k = -1;
+        for (let j = o.bars.length - 1; j >= 0; j--) if (o.bars[j][0] <= end) { k = j; break; }
+        if (k < 0 || (finer && o.bars[k][0] < t)) { o.chart.clearCrosshairPosition(); paintRow(o, o.bars.length - 1); continue; }
+        const b = o.bars[k];
+        o.chart.setCrosshairPosition(b[4], b[0], o.candle);
+        paintRow(o, k);
+      }
+    } finally { focusSync.on = false; }
+  }
+  function focusStep(delta, absIdx = null) {
+    if (!curSyms.length) return;
+    const i = curSyms.indexOf(state.focus);
+    const j = absIdx != null ? absIdx : (i < 0 ? 0 : Math.min(curSyms.length - 1, Math.max(0, i + delta)));
+    if (curSyms[j] === state.focus) return;
+    state.focus = curSyms[j];
+    renderVisible();
+  }
+
+  // Separate EMA Menu Popover (#emp)
+  function buildEmp(p) {
+    p.innerHTML = '<div class="pop-h">EMAs (keys 1 to 4)</div>' + EMAS.map(n =>
+      '<label><input type="checkbox" data-n="' + n + '"' + (state.ema[n] ? ' checked' : '') + '><i class="dot" style="background:' + ECOL[n] + '"></i>EMA ' + n + '</label>'
+    ).join('');
+  }
+  $('b-ema').onclick = e => { e.stopPropagation(); togglePop(e.currentTarget, 'emp', buildEmp); };
+  $('emp').addEventListener('click', e => {
+    e.stopPropagation();
+    const cb = e.target.closest('input[data-n]'); if (!cb) return;
+    state.ema[+cb.dataset.n] = cb.checked;
+    renderVisible();
+  });
+
+  // Separate Volume Menu Popover (#vlp)
+  function buildVlp(p) {
+    p.innerHTML = '<div class="pop-h">Volume</div>' +
+      '<label><input type="checkbox" data-v="vc"' + (state.vc ? ' checked' : '') + '>Color bars: dry-up (grey) &amp; climax (purple)</label>' +
+      '<div class="pop-row">Volume SMA <select data-v="vl">' + ['10', '20', '50'].map(v => '<option value="' + v + '"' + (state.vl === v ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></div>' +
+      '<label><input type="checkbox" data-v="vln"' + (state.vln ? ' checked' : '') + '>Show SMA line</label>' +
+      '<div class="muted" style="padding:3px 4px">Grey: below ' + VDRY + ' x SMA ' + state.vl + '. Purple: bullish bar at ' + VCLX + ' x SMA ' + state.vl + ' or more.</div>';
+  }
+  $('b-vol').onclick = e => { e.stopPropagation(); togglePop(e.currentTarget, 'vlp', buildVlp); };
+  $('vlp').addEventListener('click', e => e.stopPropagation());
+  $('vlp').addEventListener('change', e => {
+    const k = e.target.dataset.v; if (!k) return;
+    state[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    renderVisible();
+    buildVlp($('vlp'));
+  });
+
+  // Filter Drawer & Saved Presets
+  function activeFilterCount() {
+    const f = state.flt;
+    let n = 0;
+    if (f.eon && f.elen.length) n++;
+    if (f.son && f.slen.length > 1) n++;
+    if (f.aton) n++;
+    if (f.won) n++;
+    if (f.aon) n++;
+    if (f.ton) n++;
+    if (f.ion) n++;
+    if (f.rson) n++;
+    if (f.hson) n++;
+    if (f.ron) n++;
+    if (f.hds || f.hdz) n++;
+    return n;
+  }
+
+  function paintFilterDrawer() {
+    const f = state.flt;
+    const tfOpts = v => ['D', 'W', 'M', 'Q'].map(t => '<option value="' + t + '"' + (t === v ? ' selected' : '') + '>' + TFNAME[t] + '</option>').join('');
+    const fSel = (k, v, opts) => '<select data-f="' + k + '">' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+    const fTf = k => '<select data-f="' + k + '">' + tfOpts(f[k]) + '</select>';
+    const fNum = (k, attrs) => '<input type="number" data-f="' + k + '" ' + attrs + ' value="' + f[k] + '">';
+    const fEmas = (attr, list) => EMAS.map(n => '<label><input type="checkbox" data-' + attr + '="' + n + '"' + (list.includes(n) ? ' checked' : '') + '>' + n + '</label>').join('');
+    const card = (on, key, title, ctl, hint = '') =>
+      '<div class="flt-card' + (on ? ' on' : '') + '">' +
+      '<div class="flt-card-head"><label>' + (key ? '<input type="checkbox" data-f="' + key + '"' + (on ? ' checked' : '') + '>' : '') + title + '</label></div>' +
+      '<div class="flt-ctl">' + ctl + '</div>' + (hint ? '<div class="flt-hint">' + hint + '</div>' : '') + '</div>';
+
+    $('flt-body').innerHTML =
+      '<div class="flt-sec">Trend</div>' +
+      card(f.eon && f.elen.length > 0, 'eon', 'Price above EMA', fEmas('fe', f.elen) + fTf('etf') + fSel('esrc', f.esrc, [['c', 'Close'], ['ha', 'HA close']])) +
+      card(f.son && f.slen.length > 1, 'son', 'EMAs stacked', fEmas('fs', f.slen) + fTf('stf') + fSel('sdir', f.sdir, [['up', 'short above long'], ['dn', 'short below long']]), 'Tick 2 or more EMAs.') +
+      card(f.aton, 'aton', 'All-time high', fSel('atr', f.atr, ATHOPT) + (f.atr[0] === 'b' ? '' : fTf('attf'))) +
+      card(f.won, 'won', '52-week high', fSel('wr', f.wr, ATHOPT.filter(o => o[0][0] === 'b'))) +
+      '<div class="flt-sec">Range</div>' +
+      card(f.aon, 'aon', 'ADR% at least', fNum('amin', 'step="0.1" min="0"') + '% over ' + fNum('alen', 'min="2" max="80"') + ' days', 'Daily real prices.') +
+      card(f.ton, 'ton', 'Tight ADR5/ADR20', 'at most ' + fNum('tmax', 'step="0.05" min="0"'), 'Below 1: last 5 days calmer than last 20.') +
+      card(f.ion, 'ion', 'Inside bar', fSel('isrc', f.isrc, [['ha', 'Heiken Ashi'], ['c', 'Candles']]) + fTf('itf') + fNum('ida', 'min="0" max="5"') + ' ago', '0 = latest candle. Chart type does not change it.') +
+      '<div class="flt-sec">Momentum</div>' +
+      card(f.rson, 'rson', 'RSI spread is', fSel('rsd', f.rsd, [['pos', 'above 0 (green)'], ['neg', 'at or below 0 (red)']]) + fTf('rstf') + '<label><input type="checkbox" data-f="rsrun"' + (f.rsrun ? ' checked' : '') + '>running candle</label>') +
+      card(f.hson, 'hson', 'haDelta is', fSel('hsd', f.hsd, [['pos', 'above 0'], ['neg', 'at or below 0'], ['asma', 'above SMA 3'], ['bsma', 'at or below SMA 3']]) + fTf('hstf')) +
+      card(f.ron, 'ron', 'RSI spread crossed', fSel('rdir', f.rdir, [['above', 'above 0 (buy)'], ['below', 'below 0 (sell)']]) + fTf('rtf') + fNum('rda', 'min="0" max="5"') + ' ago <label><input type="checkbox" data-f="rrun"' + (f.rrun ? ' checked' : '') + '>running candle</label>') +
+      card(f.hds || f.hdz, null, 'haDelta crossed', '<label><input type="checkbox" data-f="hds"' + (f.hds ? ' checked' : '') + '>above SMA 3</label><label><input type="checkbox" data-f="hdz"' + (f.hdz ? ' checked' : '') + '>above 0</label>' + fTf('htf') + fNum('hda', 'min="0" max="5"') + ' ago', 'Heiken Ashi values only. Both ticked = same candle.');
+
+    const names = Object.keys(state.presets || {}).sort();
+    $('s-presets').innerHTML = '<option value="">Saved presets (' + names.length + ')</option>' +
+      names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+    $('flt-summary').textContent = activeFilterCount() ? (curSyms.length + ' of ' + totalInView + ' match') : ('All ' + totalInView + ' stocks in view');
+  }
+
+  $('flt-body').addEventListener('change', e => {
+    const t = e.target, f = state.flt;
+    if (t.dataset.fe) {
+      const n = +t.dataset.fe;
+      f.elen = t.checked ? [...new Set([...f.elen, n])] : f.elen.filter(x => x !== n);
+    } else if (t.dataset.fs) {
+      const n = +t.dataset.fs;
+      f.slen = t.checked ? [...new Set([...f.slen, n])] : f.slen.filter(x => x !== n);
+    } else if (t.dataset.f) {
+      const k = t.dataset.f;
+      if (t.type === 'checkbox') f[k] = t.checked;
+      else if (t.type === 'number') {
+        let v = parseFloat(t.value); if (!(v >= 0)) v = newFlt()[k];
+        f[k] = k === 'alen' ? Math.max(2, Math.min(81, Math.round(v))) : ((k === 'hda' || k === 'rda' || k === 'ida') ? Math.max(0, Math.min(5, Math.round(v))) : v);
+        t.value = f[k];
+      } else f[k] = t.value;
+    } else return;
+    runQuery(false).then(paintFilterDrawer);
+  });
+
+  $('b-flt-clear').onclick = () => { state.flt = newFlt(); runQuery(false).then(paintFilterDrawer); };
+  $('b-flt-close').onclick = () => $('filter-drawer').classList.remove('open');
+  $('b-filter').onclick = () => {
+    $('ops-drawer').classList.remove('open');
+    const dr = $('filter-drawer');
+    dr.classList.toggle('open');
+    if (dr.classList.contains('open')) paintFilterDrawer();
+  };
+  $('b-preset-save').onclick = () => {
+    openModal({
+      title: 'Save Filter Preset', desc: 'Save current filter rules under a name.', okText: 'Save',
+      onOk: name => {
+        const clean = name.trim().slice(0, 36);
+        if (!clean) return;
+        state.presets[clean] = JSON.parse(JSON.stringify(state.flt));
+        saveState(); paintFilterDrawer(); $('s-presets').value = clean;
+        toast('Saved preset "' + clean + '"');
+      }
+    });
+  };
+  $('s-presets').onchange = e => {
+    const n = e.target.value; e.target.blur();
+    if (!n || !state.presets[n]) return;
+    state.flt = Object.assign(newFlt(), JSON.parse(JSON.stringify(state.presets[n])));
+    runQuery(false).then(() => { paintFilterDrawer(); $('s-presets').value = n; });
+  };
+  $('b-preset-del').onclick = () => {
+    const n = $('s-presets').value;
+    if (!n || !state.presets[n]) return;
+    delete state.presets[n]; saveState(); paintFilterDrawer();
+    toast('Deleted preset "' + n + '"');
+  };
+
+  // Sync EOD, File Switch/Upload & Issues/Cliffs Ops Drawer
+  function paintOpsDrawer(syncObj) {
+    if (syncObj) {
+      const pct = syncObj.total > 0 ? Math.min(100, Math.round((syncObj.done / syncObj.total) * 100)) : (syncObj.running ? 15 : 0);
+      $('sync-progress-fill').style.width = pct + '%';
+      $('sync-msg').textContent = syncObj.message || (syncObj.running ? 'Syncing...' : 'Ready');
+      $('sync-logs').textContent = (syncObj.logs || []).join('\n') || 'No sync run yet.';
+      $('sync-logs').scrollTop = $('sync-logs').scrollHeight;
+      $('sync-dot').classList.toggle('busy', !!syncObj.running);
+      $('sync-label').textContent = syncObj.running ? (syncObj.total ? 'Sync ' + syncObj.done + '/' + syncObj.total : 'Syncing...') : 'Sync EOD';
+    }
+    const realIssues = ISSUES.filter(i => i.kind !== 'note');
+    $('b-issues').style.display = ISSUES.length ? '' : 'none';
+    $('issues-count').textContent = realIssues.length;
+    $('ops-iss-cnt').textContent = '(' + ISSUES.length + ')';
+    const listEl = $('issues-list');
+    if (!ISSUES.length) {
+      listEl.innerHTML = '<div class="muted">No data issues or unadjusted cliffs.</div>';
+      return;
+    }
+    listEl.innerHTML = ISSUES.map((it, idx) => {
+      let acts = '';
+      if (it.cliff && it.tv_sym && it.ex && it.fac) {
+        acts = '<div class="issue-acts">' +
+          '<button class="btn btn-sm btn-primary" data-adj="apply" data-i="' + idx + '">Apply x' + it.fac + '</button>' +
+          '<button class="btn btn-sm" data-adj="real" data-i="' + idx + '">Mark Real (1)</button>' +
+          '<button class="btn btn-sm" data-adj="audit" data-i="' + idx + '">Audit RSI</button></div>';
+      }
+      return '<div class="issue-item"><div class="issue-top"><span class="tag t-' + esc(it.kind) + '">' + esc(it.kind) + '</span><b>' + esc(it.tv) + '</b></div>' +
+        '<div>' + esc(it.msg) + '</div>' + acts + '</div>';
+    }).join('');
+  }
+
+  $('issues-list').addEventListener('click', async e => {
+    const b = e.target.closest('[data-adj]'); if (!b) return;
+    const it = ISSUES[+b.dataset.i]; if (!it) return;
+    if (b.dataset.adj === 'audit') {
+      toast('Auditing ' + it.tv_sym + '...');
+      const r = await fetch('/api/audit?tv=' + encodeURIComponent(it.tv_sym));
+      const d = await r.json();
+      if (d.error) { toast(d.error); return; }
+      const txt = d.rows.map(x => x.variant + ':  D=' + x.D + ', W=' + x.W + ', M=' + x.M).join('\n');
+      openModal({ title: 'RSI Spread Audit: ' + d.tv, desc: 'Yahoo ' + d.yf + ' (' + d.bars + ' bars, last ' + d.last_date + ')', value: txt, multiline: true, okText: 'Close', onOk: () => {} });
+      return;
+    }
+    const fac = b.dataset.adj === 'real' ? 1 : it.fac;
+    const r = await fetch('/api/adjust', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tv: it.tv_sym, ex: it.ex, fac })
+    });
+    const d = await r.json();
+    if (!r.ok) { toast(d.error || 'Adjustment failed'); return; }
+    ISSUES = d.issues || [];
+    chartCache.delete(it.tv_sym);
+    paintOpsDrawer();
+    toast(it.tv_sym + (fac === 1 ? ' marked as real move.' : ' adjusted x' + fac + '.'));
+    runQuery(true);
+  });
+
+  async function triggerSync(full = false) {
+    const r = await fetch('/api/sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ full, backup: true })
+    });
+    const d = await r.json();
+    paintOpsDrawer(d.sync);
+    toast(d.started ? (full ? 'Full 30-year sync started.' : 'Sync EOD started (downloads latest data + Drive backup).') : 'Sync already running.');
+    startSyncPoll();
+  }
+
+  function startSyncPoll() {
+    clearInterval(syncTimer);
+    syncTimer = setInterval(async () => {
+      try {
+        const r = await fetch('/api/sync/status');
+        const d = await r.json();
+        ISSUES = d.issues || ISSUES;
+        if (d.asof) META.asof = d.asof;
+        if (d.shown != null) META.shown = d.shown;
+        if (d.idx_count != null) META.idx_count = d.idx_count;
+        if (d.ind_count != null) META.ind_count = d.ind_count;
+        if (d.alerts) { alerts = d.alerts.alerts || alerts; aevents = d.alerts.events || aevents; astate = d.alerts.state || astate; }
+        paintOpsDrawer(d.sync);
+        updateToolbarUI();
+        if (!d.sync.running) {
+          clearInterval(syncTimer);
+          chartCache.clear();
+          await runQuery(true);
+          toast(d.sync.message || 'Sync complete.');
+        }
+      } catch (_) { clearInterval(syncTimer); }
+    }, 800);
+  }
+
+  $('b-sync').onclick = () => triggerSync(false);
+  $('b-ops-sync').onclick = () => triggerSync(false);
+  $('b-ops-full').onclick = () => triggerSync(true);
+  $('b-ops-backup').onclick = async () => {
+    toast('Backing up to Google Drive...');
+    const r = await fetch('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    toast(r.ok ? 'Backup saved in ' + d.path : (d.error || 'Backup failed'));
+  };
+  $('b-issues').onclick = () => { $('filter-drawer').classList.remove('open'); $('ops-drawer').classList.toggle('open'); paintOpsDrawer(); };
+  $('b-ops-close').onclick = () => $('ops-drawer').classList.remove('open');
+
+  $('b-sync-menu').onclick = e => {
+    e.stopPropagation();
+    togglePop(e.currentTarget, 'pop-sync', p => {
+      let h = '<div class="pop-h">Sync &amp; Backup</div>' +
+        '<div class="pop-item" data-sm="inc"><b>Sync EOD + Drive Backup</b><span class="muted">60-batch</span></div>' +
+        '<div class="pop-item" data-sm="full"><b>Force Full 30Y Download</b><span class="muted">rebuild</span></div>' +
+        '<div class="pop-item" data-sm="bak"><b>Backup to Drive Now</b><span class="muted">' + (META.backup_configured ? 'ready' : 'no config') + '</span></div>' +
+        '<div class="pop-item" data-sm="ops"><b>Open Sync Logs &amp; Issues</b></div>' +
+        '<hr><div class="pop-h">Input Export (' + esc(META.source || 'none') + ')</div>' +
+        '<div class="pop-item" data-sm="upload"><b>Upload Excel / CSV...</b><span class="muted">or drag-drop</span></div>';
+      if (INPUT_FILES.length) {
+        h += INPUT_FILES.slice(0, 8).map(f =>
+          '<div class="pop-item" data-infile="' + esc(f.name) + '"><span>' + esc(f.name) + '</span><span class="muted">' + f.mtime.slice(5) + '</span></div>'
+        ).join('');
+      }
+      p.innerHTML = h;
+    });
+  };
+  $('pop-sync').addEventListener('click', async e => {
+    e.stopPropagation();
+    const it = e.target.closest('.pop-item'); if (!it) return;
+    closePops();
+    if (it.dataset.sm === 'inc') triggerSync(false);
+    else if (it.dataset.sm === 'full') triggerSync(true);
+    else if (it.dataset.sm === 'bak') $('b-ops-backup').click();
+    else if (it.dataset.sm === 'ops') { $('filter-drawer').classList.remove('open'); $('ops-drawer').classList.add('open'); paintOpsDrawer(); }
+    else if (it.dataset.sm === 'upload') $('file-input').click();
+    else if (it.dataset.infile) {
+      const r = await fetch('/api/select_input', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: it.dataset.infile })
+      });
+      const d = await r.json();
+      if (!r.ok) { toast(d.error || 'Could not load file'); return; }
+      META.source = d.source; state.view = 'list'; state.focus = null;
+      if (d.missing > 0) {
+        toast('Switched to ' + d.source + '. Downloading ' + d.missing + ' new symbols...');
+        $('ops-drawer').classList.add('open');
+        startSyncPoll();
+      } else {
+        toast('Switched to ' + d.source + ' (' + d.count + ' symbols)');
+        runQuery(false);
+      }
+    }
+  });
+
+  async function handleFileUpload(file) {
+    if (!file) return;
+    toast('Reading ' + file.name + '...');
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    const r = await fetch('/api/upload', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: file.name, content_b64: btoa(bin) })
+    });
+    const d = await r.json();
+    if (!r.ok) { toast(d.error || 'Upload failed'); return; }
+    META.source = d.source;
+    INPUT_FILES = d.input_files || INPUT_FILES;
+    state.view = 'list'; state.focus = null;
+    if (d.missing > 0) {
+      toast('Loaded ' + file.name + ' (' + d.count + ' symbols). Downloading ' + d.missing + ' missing symbols...');
+      $('ops-drawer').classList.add('open');
+      startSyncPoll();
+    } else {
+      toast('Loaded ' + file.name + ' (' + d.count + ' symbols, all cached)');
+      runQuery(false);
+    }
+  }
+  $('file-input').onchange = e => { if (e.target.files[0]) handleFileUpload(e.target.files[0]); e.target.value = ''; };
+
+  const dropEl = $('drop-overlay');
+  window.addEventListener('dragover', e => { e.preventDefault(); dropEl.classList.add('on'); });
+  window.addEventListener('dragleave', e => { if (e.relatedTarget === null) dropEl.classList.remove('on'); });
+  window.addEventListener('drop', e => {
+    e.preventDefault(); dropEl.classList.remove('on');
+    if (e.dataTransfer.files[0]) handleFileUpload(e.dataTransfer.files[0]);
+  });
+
+  // Flags, Watchlists, Alerts, Pivots & AVWAP
+  function saveFlags() { postStore('flags', () => flags, () => bootstrap(), 'Flags'); }
+  function saveWls() { postStore('watchlists', () => ({ lists: wls }), () => bootstrap(), 'Watchlists'); }
+  function saveAlerts() { postStore('alerts', () => ({ alerts }), () => bootstrap(), 'Alerts'); }
+  function savePivots() { postStore('pivots', () => ({ pivots }), () => bootstrap(), 'Pivots'); }
+  function saveAvwaps() { postStore('avwaps', () => ({ avwaps }), () => bootstrap(), 'AVWAP lines'); }
+
+  function openFlagPalette(anchor, cellIdx) {
+    togglePop(anchor, 'pal', p => {
+      p.dataset.cell = cellIdx;
+      p.innerHTML = FC.map(c => '<button class="swatch" data-c="' + c + '" title="' + cap(c) + '" style="background:' + FHEX[c] + '"></button>').join('') +
+        '<button class="btn btn-sm" data-c="">Clear</button>';
+    });
+  }
+  $('pal').addEventListener('click', e => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-c]'); if (!b) return;
+    const c = cells[+$('pal').dataset.cell]; if (!c || !c.sym) return;
+    if (b.dataset.c) { flags[c.sym.tv] = b.dataset.c; state.dc = b.dataset.c; saveState(); }
+    else delete flags[c.sym.tv];
+    closePops(); saveFlags(); paintHead(c); updateToolbarUI();
+    if (state.view === 'flag') runQuery(true);
+  });
+
+  function quickFlagHovered() {
+    const c = hov; if (!c || !c.sym) return;
+    if (flags[c.sym.tv]) { delete flags[c.sym.tv]; toast(c.sym.s + ' unflagged'); }
+    else { flags[c.sym.tv] = state.dc; toast(c.sym.s + ' flagged ' + state.dc); }
+    saveFlags(); paintHead(c); updateToolbarUI();
+    if (state.view === 'flag') runQuery(true);
+  }
+
+  function openWlPop(anchor, cellIdx) {
+    const c = cells[cellIdx]; if (!c || !c.sym) return;
+    const tv = c.sym.tv;
+    togglePop(anchor, 'wlp', p => {
+      p.dataset.cell = cellIdx;
+      p.innerHTML = '<div class="pop-h">' + esc(c.sym.s) + ' in watchlists</div>' +
+        wls.map((l, k) => '<label><input type="checkbox" data-k="' + k + '"' + (l.symbols.includes(tv) ? ' checked' : '') + '>' + esc(l.name) + '</label>').join('') +
+        '<hr><div class="pop-item" data-new="1" style="color:var(--accent);font-weight:600">+ New watchlist with this stock</div>';
+    });
+  }
+  $('wlp').addEventListener('click', e => {
+    e.stopPropagation();
+    const c = cells[+$('wlp').dataset.cell]; if (!c || !c.sym) return;
+    const tv = c.sym.tv;
+    if (e.target.closest('[data-new]')) {
+      closePops();
+      openModal({
+        title: 'New Watchlist', desc: 'Adds ' + c.sym.s + ' to the new watchlist.', okText: 'Create',
+        onOk: name => {
+          const clean = name.trim().slice(0, 40);
+          if (!clean || wls.some(l => l.name.toLowerCase() === clean.toLowerCase())) { toast('Invalid or duplicate name'); return; }
+          wls.push({ name: clean, symbols: [tv] }); saveWls(); paintHead(c); updateToolbarUI();
+          toast(c.sym.s + ' added to "' + clean + '"');
+        }
+      });
+      return;
+    }
+    const cb = e.target.closest('input[data-k]'); if (!cb) return;
+    const l = wls[+cb.dataset.k], at = l.symbols.indexOf(tv);
+    if (cb.checked && at < 0) l.symbols.push(tv);
+    else if (!cb.checked && at >= 0) l.symbols.splice(at, 1);
+    saveWls(); paintHead(c); updateToolbarUI();
+    if (state.view === 'wl' && l.name === state.wl && !cb.checked) { closePops(); runQuery(true); }
+  });
+
+  // Alerts Popover
+  let alf = { type: 'rsi', tf: 'W', dir: 'above', level: '', live: true, repeat: false, ref: 'sma' };
+  function paintAlertPop(p) {
+    const s = chartCache.get(p.dataset.tv); if (!s) return;
+    const f = alf, un = evOf(s.tv).filter(e => !e.seen), mine = alOf(s.tv);
+    const opt = (v, t, cur) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>';
+    let h = '<div class="pop-h">Alerts for ' + esc(s.s) + '</div>';
+    if (un.length) h += un.slice(0, 5).map(e => '<div class="pop-row"><span class="' + (e.dir === 'above' ? 'up' : 'down') + '" style="font-weight:700">' + evTag(e) + '</span><span>' + esc(evText(e)) + '</span><button class="pop-x" data-seen="' + esc(e.id) + '">x</button></div>').join('') + '<hr>';
+    if (mine.length) h += mine.map(a => '<div class="pop-row" style="justify-content:space-between"><span>' + esc(ruleText(a)) + '</span><button class="pop-x" data-del="' + esc(a.id) + '">x</button></div>').join('') + '<hr>';
+    h += '<div class="pop-h">New alert</div>' +
+      '<div class="pop-row"><select data-a="type">' + opt('rsi', 'RSI spread', f.type) + opt('hd', 'haDelta', f.type) + opt('price', 'Price close', f.type) + '</select>' +
+      '<select data-a="tf">' + opt('D', 'Daily', f.tf) + opt('W', 'Weekly', f.tf) + opt('M', 'Monthly', f.tf) + '</select>' +
+      '<select data-a="dir">' + opt('above', 'Above', f.dir) + opt('below', 'Below', f.dir) + '</select></div>';
+    if (f.type === 'hd') h += '<div class="pop-row"><select data-a="ref">' + opt('sma', 'against SMA 3', f.ref) + opt('zero', 'against zero line', f.ref) + '</select></div>';
+    if (f.type === 'price') h += '<div class="pop-row">Level <input type="number" step="any" min="0" data-a="level" value="' + esc(f.level) + '"></div>';
+    if (f.tf !== 'D') h += '<label><input type="checkbox" data-a="live"' + (f.live ? ' checked' : '') + '>Count running candle</label>';
+    h += '<label><input type="checkbox" data-a="repeat"' + (f.repeat ? ' checked' : '') + '>Keep watching after it fires</label>' +
+      '<div class="pop-foot"><span class="muted">Checked on Sync/Run</span><button class="btn btn-sm btn-primary" data-a="add">Create alert</button></div>';
+    p.innerHTML = h;
+  }
+  function openAlertPop(c) {
+    if (!c || !c.sym) return;
+    const bell = c.h1.querySelector('.bell') || c.h1;
+    alf.level = String(c.sym.last);
+    togglePop(bell, 'alp', p => { p.dataset.tv = c.sym.tv; paintAlertPop(p); });
+  }
+  $('alp').addEventListener('click', e => {
+    e.stopPropagation();
+    const p = $('alp'), s = chartCache.get(p.dataset.tv); if (!s) return;
+    const t = e.target.closest('[data-del],[data-seen],[data-a="add"]'); if (!t) return;
+    if (t.dataset.del) {
+      alerts = alerts.filter(a => a.id !== t.dataset.del); saveAlerts(); paintAlertPop(p); cells.forEach(c => { if (c.sym) paintHead(c); }); updateToolbarUI();
+    } else if (t.dataset.seen) {
+      const ev = aevents.find(x => x.id === t.dataset.seen); if (ev) ev.seen = true;
+      fetch('/api/alertlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seen: [t.dataset.seen] }) });
+      paintAlertPop(p); cells.forEach(c => { if (c.sym) paintHead(c); }); updateToolbarUI();
+      if (state.view === 'alert') runQuery(true);
+    } else {
+      if (alf.type === 'price' && !(+alf.level > 0)) { toast('Enter a price level above 0'); return; }
+      const a = {
+        id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        tv: s.tv, type: alf.type, tf: alf.tf, dir: alf.dir,
+        level: alf.type === 'price' ? +alf.level : null,
+        ref: alf.type === 'hd' ? alf.ref : null,
+        live: alf.tf !== 'D' && !!alf.live, repeat: !!alf.repeat,
+        from: s.last_day || todayIso(), created: todayIso()
+      };
+      alerts.push(a); saveAlerts(); paintAlertPop(p); cells.forEach(c => { if (c.sym) paintHead(c); }); updateToolbarUI();
+      toast('Alert set: ' + ruleText(a));
+    }
+  });
+  $('alp').addEventListener('change', e => {
+    const k = e.target.dataset.a; if (!k || k === 'add' || k === 'level') return;
+    alf[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    if (k === 'type') alf.live = alf.type !== 'price';
+    paintAlertPop($('alp'));
+  });
+  $('alp').addEventListener('input', e => { if (e.target.dataset.a === 'level') alf.level = e.target.value; });
+
+  // Pivots & AVWAP Menu (key P or Alt+click)
+  async function fetchAv(tv, tf, d, how) {
+    const r = await fetch('/api/avwap?' + new URLSearchParams({ tv, tf, d, how }).toString());
+    if (!r.ok) throw new Error('AVWAP failed');
+    const obj = await r.json();
+    avc[tv + '|' + obj.d] = obj.rows;
+    return obj;
+  }
+
+  function paintPivotPop(p) {
+    const s = chartCache.get(p.dataset.tv); if (!s) return;
+    const tf = p.dataset.tf, d = p.dataset.d, lv = +p.dataset.lv;
+    const mine = pvOf(s.tv), here = mine.find(x => x.tf === tf && x.d === d);
+    const avMine = avOf(s.tv);
+    let h = '<div class="pop-h">Pivot line for ' + esc(s.s) + '</div>';
+    if (here) {
+      h += '<div class="pop-row">Pivot at <b>' + fmt(here.lv) + '</b> (' + TFNAME[here.tf] + ' ' + here.d + ')</div>' +
+        '<div class="pop-foot"><span></span><button class="btn btn-sm" data-pv="del" data-id="' + here.id + '">Remove pivot</button></div>';
+    } else if (mine.length >= 3) {
+      h += '<div class="muted">This stock has 3 pivot lines. Remove one first.</div>';
+    } else {
+      h += '<div class="pop-row">Real close <b>' + fmt(lv) + '</b> (' + TFNAME[tf] + ' ' + d + ')</div>' +
+        '<div class="pop-foot"><button class="btn btn-sm" data-pv="line">Pivot only</button><button class="btn btn-sm btn-primary" data-pv="alert">Pivot + daily alert</button></div>';
+    }
+    if (mine.length) {
+      h += '<hr>' + mine.map(x => '<div class="pop-row" style="justify-content:space-between"><span>' + TFNAME[x.tf] + ' ' + x.d + ' | <b>' + fmt(x.lv) + '</b></span><button class="pop-x" data-pv="del" data-id="' + x.id + '">x</button></div>').join('');
+    }
+    h += '<hr><div class="pop-h">AVWAP (anchored VWAP)</div>';
+    if (avMine.length >= AV_MAX) {
+      h += '<div class="muted">This stock has ' + AV_MAX + ' AVWAP lines. Remove one first.</div>';
+    } else {
+      h += '<div class="pop-foot">' + (tf === 'D'
+        ? '<button class="btn btn-sm" data-av="day">AVWAP from this day</button>'
+        : '<button class="btn btn-sm" data-av="hi">AVWAP from peak day</button><button class="btn btn-sm" data-av="lo">from low day</button>') + '</div>';
+    }
+    h += avMine.map(a => {
+      const bt = (t, lbl) => alerts.some(x => x.vid === a.id && x.tf === t)
+        ? '<span class="muted">' + lbl + ' alert set</span>'
+        : '<button class="pop-lk" data-av="al" data-tf="' + t + '" data-id="' + a.id + '">' + lbl + ' close above</button>';
+      return '<div class="pop-row" style="justify-content:space-between"><span>AVWAP ' + a.d + '</span><span>' + bt('D', 'D') + ' ' + bt('W', 'W') + '<button class="pop-x" data-av="del" data-id="' + a.id + '">x</button></span></div>';
+    }).join('');
+    p.innerHTML = h;
+  }
+
+  function openPivotMenu(c, k) {
+    if (!c || !c.sym) return;
+    const b = c.bars[k]; if (!b) return;
+    const tf = tfOf(c), raw = c.sym[tf].c.find(r => r[0] === b[0]); if (!raw) return;
+    const anchor = c.h1.querySelector('.bell') || c.h1;
+    togglePop(anchor, 'pvp', p => {
+      Object.assign(p.dataset, { tv: c.sym.tv, tf, d: b[0], lv: raw[4] });
+      paintPivotPop(p);
+    });
+    pvOpened = performance.now();
+  }
+
+  $('pvp').addEventListener('click', async e => {
+    e.stopPropagation();
+    const p = $('pvp'), s = chartCache.get(p.dataset.tv); if (!s) return;
+    const av = e.target.closest('[data-av]');
+    if (av) {
+      if (av.dataset.av === 'del') {
+        const n = alerts.length;
+        avwaps = avwaps.filter(a => a.id !== av.dataset.id);
+        alerts = alerts.filter(a => a.vid !== av.dataset.id);
+        saveAvwaps(); if (alerts.length !== n) saveAlerts();
+        closePops(); renderVisible(); toast('AVWAP removed'); return;
+      }
+      if (av.dataset.av === 'al') {
+        const a = avwaps.find(x => x.id === av.dataset.id); if (!a) return;
+        alerts.push({
+          id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+          tv: s.tv, type: 'av', tf: av.dataset.tf, dir: 'above', level: null, ref: null,
+          live: false, repeat: false, from: s.last_day || todayIso(), created: todayIso(), ad: a.d, vid: a.id
+        });
+        saveAlerts(); closePops(); renderVisible(); toast((av.dataset.tf === 'D' ? 'Daily' : 'Weekly') + ' close above AVWAP alert set.'); return;
+      }
+      closePops();
+      try {
+        const r = await fetchAv(s.tv, p.dataset.tf, p.dataset.d, av.dataset.av);
+        if (avOf(s.tv).some(a => a.d === r.d)) { toast('An AVWAP from ' + r.d + ' already exists.'); return; }
+        avwaps.push({ id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, d: r.d, created: todayIso() });
+        saveAvwaps(); state.av = true; renderVisible(); toast('AVWAP from ' + r.d + ' (start ' + fmt(r.src) + ').');
+      } catch (_) { toast('Could not compute AVWAP.'); }
+      return;
+    }
+    const pv = e.target.closest('[data-pv]'); if (!pv) return;
+    if (pv.dataset.pv === 'del') {
+      const id = pv.dataset.id, n = alerts.length;
+      pivots = pivots.filter(x => x.id !== id); alerts = alerts.filter(a => a.pid !== id);
+      savePivots(); if (alerts.length !== n) saveAlerts();
+      closePops(); renderVisible(); toast('Pivot removed'); return;
+    }
+    const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const obj = { id, tv: s.tv, tf: p.dataset.tf, d: p.dataset.d, lv: +p.dataset.lv, created: todayIso() };
+    pivots.push(obj); savePivots();
+    if (pv.dataset.pv === 'alert') {
+      alerts.push({
+        id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        tv: s.tv, type: 'price', tf: 'D', dir: 'above', level: obj.lv, ref: null,
+        live: false, repeat: false, from: s.last_day || todayIso(), created: todayIso(), pid: id
+      });
+      saveAlerts(); toast('Pivot and daily alert set at ' + fmt(obj.lv));
+    } else toast('Pivot set at ' + fmt(obj.lv));
+    closePops(); renderVisible();
+  });
+
+  // Grid Click & Contextmenu
+  gridEl.addEventListener('click', e => {
+    const a = e.target.closest('.legend a[data-tv]');
+    if (a && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault(); e.stopPropagation();
+      navigator.clipboard.writeText(a.dataset.tv).then(() => toast(a.dataset.tv + ' copied for TradingView.')).catch(() => window.open(a.href, '_blank'));
+      return;
+    }
+    const ix = e.target.closest('.idxn');
+    if (ix) {
+      e.stopPropagation();
+      if (ix.dataset.mem) { state.view = 'mem'; state.mem = ix.dataset.mem; state.focus = null; runQuery(false); return; }
+      if (ix.dataset.list) { state.view = 'wl'; state.wl = ix.dataset.list; state.focus = null; runQuery(false); return; }
+    }
+    const fl = e.target.closest('.flag');
+    if (fl) {
+      e.stopPropagation();
+      const c = cells[+fl.dataset.cell]; if (!c || !c.sym) return;
+      if (e.shiftKey || flags[c.sym.tv]) openFlagPalette(fl, c.i);
+      else { flags[c.sym.tv] = state.dc; saveFlags(); paintHead(c); updateToolbarUI(); toast(c.sym.s + ' flagged ' + state.dc); }
+      return;
+    }
+    const wl = e.target.closest('.wl');
+    if (wl) { e.stopPropagation(); openWlPop(wl, +wl.dataset.cell); return; }
+    const bl = e.target.closest('.bell');
+    if (bl) { e.stopPropagation(); openAlertPop(cells[+bl.dataset.cell]); return; }
+  });
+  gridEl.addEventListener('contextmenu', e => {
+    const fl = e.target.closest('.flag');
+    if (fl) { e.preventDefault(); e.stopPropagation(); openFlagPalette(fl, +fl.dataset.cell); }
+  });
+
+  // Toolbar UI Sync
+  function updateToolbarUI() {
+    if (META.market) document.title = 'Chartview ' + META.market.toUpperCase();
+    document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', !state.focus && b.dataset.tf === state.tf));
+    document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
+    document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
+
+    $('s-layout').value = state.layout;
+    $('s-sort').value = state.sort;
+
+    // Separate Indicator & Overlay Toggles
+    const onEmas = EMAS.filter(n => state.ema[n]);
+    $('b-ema').textContent = 'EMA ' + (onEmas.length ? onEmas.join(' ') : 'off');
+    $('b-ema').classList.toggle('on', onEmas.length > 0);
+    $('b-rsi').classList.toggle('on', state.rsi);
+    $('b-hd').classList.toggle('on', state.hd);
+    syncRh();
+    $('b-ib').classList.toggle('on', state.ib);
+    $('b-av').classList.toggle('on', state.av);
+    $('b-52').classList.toggle('on', state.wh);
+    $('b-athl').classList.toggle('on', state.athl);
+    $('b-vol').classList.toggle('on', state.vc || state.vln);
+    $('b-vals').classList.toggle('on', state.vals);
+    $('b-focus').classList.toggle('on', !!state.focus);
+    $('app').classList.toggle('focus', !!state.focus);
+
+    // Filter badge
+    const fc = activeFilterCount();
+    $('b-filter').classList.toggle('on', fc > 0);
+    $('flt-badge').style.display = fc > 0 ? '' : 'none';
+    $('flt-badge').textContent = fc;
+
+    // Alert badge
+    const unseen = aevents.filter(e => !e.seen).length;
+    $('b-alview').textContent = 'Alerts' + (unseen ? ' (' + unseen + ')' : '');
+    $('b-alview').classList.toggle('hot', unseen > 0);
+
+    // Indices / Industries select
+    const idxSel = $('s-idx');
+    const inMem = state.view === 'mem';
+    idxSel.innerHTML = '<option value="">Indices / Industries</option>' +
+      '<option value="idx">Indices (' + (META.idx_count || 0) + ')</option>' +
+      '<option value="ind">Industries (' + (META.ind_count || 0) + ')</option>' +
+      (inMem ? '<option value="mem">' + esc(state.mem.replace('IDX:IND_', '')) + ' (' + totalInView + ')</option>' : '');
+    idxSel.value = inMem ? 'mem' : ((state.view === 'idx' || state.view === 'ind') ? state.view : '');
+    idxSel.classList.toggle('on', !!idxSel.value);
+
+    // Watchlists select
+    const wlSel = $('s-wl');
+    wlSel.innerHTML = '<option value="">Watchlists (' + wls.length + ')</option>' +
+      wls.map((l, k) => '<option value="' + k + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('') +
+      '<option value="+">+ New watchlist...</option>';
+    const wk = state.view === 'wl' ? wls.findIndex(l => l.name === state.wl) : -1;
+    wlSel.value = wk >= 0 ? String(wk) : '';
+    wlSel.classList.toggle('on', wk >= 0);
+
+    // Context strips
+    $('g-wl').style.display = state.view === 'wl' ? 'inline-flex' : 'none';
+    $('g-al').style.display = state.view === 'alert' ? 'inline-flex' : 'none';
+    $('s-alv').value = state.alv;
+    const inFlag = state.view === 'flag';
+    $('g-fc').style.display = inFlag ? 'inline-flex' : 'none';
+    $('b-export').style.display = inFlag ? '' : 'none';
+    if (inFlag) {
+      const cnt = {}; Object.values(flags).forEach(c => { cnt[c] = (cnt[c] || 0) + 1; });
+      $('g-fc').innerHTML = '<button data-fc="all" class="' + (state.fc === 'all' ? 'on' : '') + '">All ' + Object.keys(flags).length + '</button>' +
+        FC.map(c => '<button data-fc="' + c + '" title="' + cap(c) + '" class="' + (state.fc === c ? 'on' : '') + '"><i class="dot" style="background:' + FHEX[c] + '"></i>' + (cnt[c] || 0) + '</button>').join('');
+    }
+
+    // Status & Pager
+    $('status').textContent = (META.asof ? 'Data ' + META.asof + ' | ' : '') +
+      (fc > 0 ? curSyms.length + '/' + totalInView : (META.shown || curSyms.length) + ' charts') +
+      ' | ' + Object.keys(flags).length + ' flagged' +
+      (alerts.length ? ' | ' + alerts.length + ' al' : '');
+
+    const fi = state.focus ? curSyms.indexOf(state.focus) : -1;
+    $('page').textContent = state.focus
+      ? (fi >= 0 ? 'Stock ' + (fi + 1) + ' / ' + curSyms.length : 'Focus')
+      : (curSyms.length ? 'Page ' + (state.page + 1) + ' / ' + pages : 'No charts');
+    $('b-prev').disabled = state.focus ? fi <= 0 : state.page <= 0;
+    $('b-next').disabled = state.focus ? fi >= curSyms.length - 1 : state.page >= pages - 1;
+  }
+
+  // Toolbar Event Wiring
+  document.querySelectorAll('#g-tf button').forEach(b => b.onclick = () => { if (state.focus) exitFocus(); state.tf = b.dataset.tf; renderVisible(); });
+  document.querySelectorAll('#g-type button').forEach(b => b.onclick = () => { state.type = b.dataset.type; renderVisible(); });
+  document.querySelectorAll('#g-view button').forEach(b => b.onclick = () => { state.view = b.dataset.view; state.focus = null; runQuery(false); });
+  $('s-layout').onchange = e => {
+    const first = state.focus ? Math.max(0, curSyms.indexOf(state.focus)) : state.page * PER;
+    state.focus = null; state.layout = e.target.value; e.target.blur();
+    applyLayout(); pages = Math.max(1, Math.ceil(curSyms.length / PER));
+    state.page = Math.min(pages - 1, Math.floor(first / PER));
+    renderVisible();
+  };
+  $('b-rsi').onclick = () => { state.rsi = !state.rsi; renderVisible(); };
+  $('b-hd').onclick = () => { state.hd = !state.hd; renderVisible(); };
+  $('rh').oninput = e => { state.rh = Math.max(10, Math.min(50, +e.target.value)); cells.forEach(applyPaneHeights); syncRh(); saveState(); };
+  $('rh').onchange = e => e.target.blur();
+  $('s-sort').onchange = e => { state.sort = e.target.value; e.target.blur(); runQuery(false); };
+  $('b-ib').onclick = () => { state.ib = !state.ib; renderVisible(); };
+  $('b-av').onclick = () => { state.av = !state.av; renderVisible(); };
+  $('b-52').onclick = () => { state.wh = !state.wh; renderVisible(); };
+  $('b-athl').onclick = () => { state.athl = !state.athl; renderVisible(); };
+  $('b-vals').onclick = () => { state.vals = !state.vals; renderVisible(); };
+  $('b-focus').onclick = () => { if (state.focus) exitFocus(); else enterFocus(hov && hov.sym ? hov.sym.tv : curSyms[state.page * PER]); };
+  $('b-prev').onclick = () => { if (state.focus) focusStep(-1); else if (state.page > 0) { state.page--; renderVisible(); } };
+  $('b-next').onclick = () => { if (state.focus) focusStep(1); else if (state.page < pages - 1) { state.page++; renderVisible(); } };
+
+  $('s-idx').onchange = e => {
+    const v = e.target.value; e.target.blur();
+    if (v === 'idx' || v === 'ind') { state.view = v; state.focus = null; runQuery(false); }
+    else if (v === '') { state.view = 'list'; state.focus = null; runQuery(false); }
+  };
+  $('g-fc').onclick = e => { const b = e.target.closest('button'); if (!b) return; state.fc = b.dataset.fc; runQuery(false); };
+  $('s-alv').onchange = e => { state.alv = e.target.value; e.target.blur(); runQuery(false); };
+  $('b-al-seen').onclick = () => {
+    aevents.forEach(e => { e.seen = true; });
+    fetch('/api/alertlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seen: 'all' }) });
+    runQuery(false); toast('All triggers marked as seen');
+  };
+
+  $('s-wl').onchange = e => {
+    const v = e.target.value; e.target.blur();
+    if (v === '+') {
+      openModal({
+        title: 'New Watchlist', okText: 'Create',
+        onOk: name => {
+          const clean = name.trim().slice(0, 40);
+          if (!clean || wls.some(l => l.name.toLowerCase() === clean.toLowerCase())) { toast('Invalid or duplicate name'); updateToolbarUI(); return; }
+          wls.push({ name: clean, symbols: [] }); saveWls();
+          state.view = 'wl'; state.wl = clean; state.focus = null; runQuery(false);
+        }
+      });
+    } else if (v === '') { state.view = 'list'; state.focus = null; runQuery(false); }
+    else { state.view = 'wl'; state.wl = wls[+v].name; state.focus = null; runQuery(false); }
+  };
+  $('b-wl-ren').onclick = () => {
+    const l = wls.find(x => x.name === state.wl); if (!l) return;
+    openModal({
+      title: 'Rename Watchlist', value: l.name, okText: 'Rename',
+      onOk: name => { const clean = name.trim().slice(0, 40); if (!clean) return; l.name = clean; state.wl = clean; saveWls(); updateToolbarUI(); }
+    });
+  };
+  $('b-wl-del').onclick = () => {
+    const k = wls.findIndex(x => x.name === state.wl); if (k < 0) return;
+    wls.splice(k, 1); saveWls(); state.view = 'list'; runQuery(false); toast('Watchlist deleted');
+  };
+
+  function downloadTxt(filename, content) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' }));
+    a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+  $('b-wl-exp').onclick = () => {
+    const l = wls.find(x => x.name === state.wl); if (!l || !l.symbols.length) return toast('Nothing to export');
+    downloadTxt('chartview_list_' + l.name.replace(/[^A-Za-z0-9_-]+/g, '_') + '_' + todayIso() + '.txt', ['###' + l.name, ...l.symbols].join(','));
+    toast(l.symbols.length + ' symbols exported for TradingView.');
+  };
+  $('b-export').onclick = () => {
+    const parts = []; let n = 0;
+    FC.forEach(c => {
+      if (state.fc !== 'all' && state.fc !== c) return;
+      const l = Object.keys(flags).filter(k => flags[k] === c);
+      if (l.length) { parts.push('###' + cap(c) + ' flag', ...l); n += l.length; }
+    });
+    if (!n) return toast('Nothing to export');
+    downloadTxt('chartview_' + state.fc + '_' + todayIso() + '.txt', parts.join(','));
+    toast(n + ' flagged symbols exported for TradingView.');
+  };
+
+  // Symbol Search (fixed U4 double-toast bug: Enter blurs instead of firing both change + keydown)
+  const qEl = $('q');
+  function doSearch() {
+    const v = qEl.value.trim().toUpperCase(); if (!v) return;
+    let i = curSyms.findIndex(tv => tv.toUpperCase() === v || (symNames[tv] || '').toUpperCase() === v);
+    if (i < 0) i = curSyms.findIndex(tv => (symNames[tv] || tv).toUpperCase().startsWith(v));
+    if (i >= 0) {
+      if (state.focus) focusStep(0, i);
+      else { state.page = Math.floor(i / PER); renderVisible(); }
+    } else toast(v + ' is not in this view');
+  }
+  qEl.addEventListener('change', () => { doSearch(); qEl.blur(); });
+  qEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); doSearch(); qEl.blur(); }
+    if (e.key === 'Escape') qEl.blur();
+    e.stopPropagation();
+  });
+
+  // Full v11.1 Keyboard Shortcuts (100% preserved)
+  document.addEventListener('keydown', e => {
+    if ($('modal-bg').style.display !== 'none') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = e.target && e.target.tagName;
+    if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
+    const k = e.key;
+    if (state.focus && (k === 'ArrowRight' || k === 'PageDown')) focusStep(1);
+    else if (state.focus && (k === 'ArrowLeft' || k === 'PageUp')) focusStep(-1);
+    else if (state.focus && k === 'Home') focusStep(0, 0);
+    else if (state.focus && k === 'End') focusStep(0, curSyms.length - 1);
+    else if (k === 'ArrowRight' || k === 'PageDown') { if (state.page < pages - 1) { state.page++; renderVisible(); } }
+    else if (k === 'ArrowLeft' || k === 'PageUp') { if (state.page > 0) { state.page--; renderVisible(); } }
+    else if (k === 'Home') { state.page = 0; renderVisible(); }
+    else if (k === 'End') { state.page = pages - 1; renderVisible(); }
+    else if (k === 'f' || k === 'F') $('b-focus').click();
+    else if (k === 'Escape') {
+      if (anyPopOpen()) closePops();
+      else if ($('filter-drawer').classList.contains('open')) $('filter-drawer').classList.remove('open');
+      else if ($('ops-drawer').classList.contains('open')) $('ops-drawer').classList.remove('open');
+      else if (state.focus) exitFocus();
+    }
+    else if ('dDwWmMqQ'.includes(k)) { if (state.focus) exitFocus(); state.tf = k.toUpperCase(); renderVisible(); }
+    else if (k === 'c' || k === 'C') { state.type = 'c'; renderVisible(); }
+    else if (k === 'h' || k === 'H') { state.type = 'ha'; renderVisible(); }
+    else if (k === 'l' || k === 'L') { state.type = 'l'; renderVisible(); }
+    else if (k === 'ArrowDown' || k === 'ArrowUp') {
+      e.preventDefault();
+      state.type = TYPES[(TYPES.indexOf(state.type) + (k === 'ArrowDown' ? 1 : -1) + TYPES.length) % TYPES.length];
+      renderVisible();
+    }
+    else if (k === 'v' || k === 'V') {
+      const seq = [['list'], ['flag'], ['alert'], ['idx'], ['ind'], ...wls.map(l => ['wl', l.name])];
+      const vw = state.view === 'mem' ? 'ind' : state.view;
+      const idx = seq.findIndex(q => q[0] === vw && (q[0] !== 'wl' || q[1] === state.wl));
+      const nx = seq[(idx + 1) % seq.length];
+      state.view = nx[0]; if (nx[0] === 'wl') state.wl = nx[1]; state.focus = null; runQuery(false);
+    }
+    else if (k === 's' || k === 'S') { state.vals = !state.vals; renderVisible(); }
+    else if (k === 'i' || k === 'I') { state.ib = !state.ib; renderVisible(); }
+    else if (k === 'y' || k === 'Y') { state.wh = !state.wh; renderVisible(); }
+    else if (k === 'x' || k === 'X') quickFlagHovered();
+    else if (k === 'a' || k === 'A') openAlertPop(hov);
+    else if (k === 'p' || k === 'P') openPivotMenu(hov, hov ? hov.hi : -1);
+    else if (k === '[' || k === ']') { state.rh = Math.max(10, Math.min(rhMax(), state.rh + (k === ']' ? 5 : -5))); cells.forEach(applyPaneHeights); syncRh(); saveState(); }
+    else if (k >= '1' && k <= '4') { const n = EMAS[+k - 1]; state.ema[n] = !state.ema[n]; renderVisible(); }
+    else if (k === 'r' || k === 'R') { state.rsi = !state.rsi; renderVisible(); }
+    else if (k === 't' || k === 'T') { state.hd = !state.hd; renderVisible(); }
+    else if (k === 'g' || k === 'G') {
+      const ks = Object.keys(LAYOUTS);
+      state.layout = ks[(ks.indexOf(state.layout) + 1) % ks.length];
+      state.focus = null; applyLayout(); pages = Math.max(1, Math.ceil(curSyms.length / PER));
+      state.page = Math.min(pages - 1, state.page); renderVisible();
+    }
+    else if (k === '/') { e.preventDefault(); qEl.focus(); qEl.select(); }
+    else return;
+    if (k.startsWith('Arrow') || k.startsWith('Page')) e.preventDefault();
+  });
+
+  // Boot
+  async function bootstrap() {
+    const r = await fetch('/api/bootstrap');
+    const d = await r.json();
+    META = d.meta || {};
+    NTF = META.candles || NTF;
+    INPUT_FILES = d.input_files || [];
+    ISSUES = d.issues || [];
+    flags = d.flags || {};
+    wls = d.watchlists || [];
+    alerts = d.alerts || [];
+    aevents = d.events || [];
+    astate = d.astate || {};
+    pivots = d.pivots || [];
+    avwaps = d.avwaps || [];
+    vers = d.versions || vers;
+    paintOpsDrawer(d.sync);
+    if (d.sync && d.sync.running) startSyncPoll();
+    await runQuery(false);
+    const nu = aevents.filter(e => !e.seen).length;
+    if (nu) toast(nu + ' new alert trigger' + (nu === 1 ? '' : 's') + '. Open Alerts (key V).');
+  }
+
+  bootstrap();
+})();

@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chartview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/lib/lw.js" onerror="this.onerror=null;this.src='https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js'"></script>
+</head>
+<body>
+<div id="app">
+  <!-- Row 1: Timeframe, Chart Type, Grid, Indicator Toggles, Height, Sort, Filter, Inside Bar, AVWAP, Sync EOD & Status -->
+  <header class="bar bar-top">
+    <div class="bar-left">
+      <div class="seg" id="g-tf">
+        <button data-tf="D" title="Daily (key D)">D</button>
+        <button data-tf="W" title="Weekly (key W)">W</button>
+        <button data-tf="M" title="Monthly (key M)">M</button>
+        <button data-tf="Q" title="Quarterly (key Q)">Q</button>
+      </div>
+
+      <div class="seg" id="g-type">
+        <button data-type="c" title="Candlestick (key C; Up/Down cycles)">Cand</button>
+        <button data-type="ha" title="Heiken Ashi (key H; Up/Down cycles)">HA</button>
+        <button data-type="l" title="Line chart on real closes (key L; Up/Down cycles)">Line</button>
+      </div>
+
+      <span class="lbl">Grid</span>
+      <select class="sel sel-compact" id="s-layout" title="Charts per page (key G cycles)">
+        <option value="2x2">2x2</option>
+        <option value="3x2">3x2</option>
+        <option value="3x3">3x3</option>
+        <option value="2x1">2x1</option>
+        <option value="1x1">1x1</option>
+      </select>
+
+      <div class="vdiv"></div>
+
+      <button class="btn" id="b-ema" title="Choose EMAs to draw (keys 1 to 4)">EMA 50</button>
+      <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
+      <button class="btn" id="b-hd" title="haDelta (Dan Valcu) pane, Heiken Ashi values only (key T)">haDelta</button>
+
+      <span id="rhw" class="rh-pill" title="Height of each indicator pane (keys [ and ])">
+        <span class="lbl">Height</span>
+        <input type="range" id="rh" min="10" max="50" step="5">
+        <span id="rhv">25%</span>
+      </span>
+
+      <div class="vdiv"></div>
+
+      <select class="sel" id="s-sort" title="Sort charts in this view">
+        <option value="">Sort: export order</option>
+        <option value="az:1">Name: A to Z</option>
+        <option value="az:-1">Name: Z to A</option>
+        <option value="p1d:-1">Today %: high to low</option>
+        <option value="p1d:1">Today %: low to high</option>
+        <option value="p1w:-1">1 week %: high to low</option>
+        <option value="p1w:1">1 week %: low to high</option>
+        <option value="p1m:-1">1 month %: high to low</option>
+        <option value="p1m:1">1 month %: low to high</option>
+        <option value="p3m:-1">3 month %: high to low</option>
+        <option value="p3m:1">3 month %: low to high</option>
+        <option value="p6m:-1">6 month %: high to low</option>
+        <option value="p6m:1">6 month %: low to high</option>
+        <option value="p1y:-1">1 year %: high to low</option>
+        <option value="p1y:1">1 year %: low to high</option>
+        <option value="h52:-1">52WH: closest first</option>
+        <option value="ath:-1">ATH: closest first</option>
+        <option value="adr:-1">ADR%: high to low</option>
+        <option value="tr:1">Tight: ADR5/ADR20 low to high</option>
+      </select>
+
+      <button class="btn" id="b-filter" title="Open slide-over Filter & Scanner drawer">
+        Filter <span class="badge-pill" id="flt-badge" style="display:none">0</span>
+      </button>
+      <button class="btn" id="b-ib" title="Highlight inside bars (key I)">Inside Bar</button>
+      <button class="btn" id="b-av" title="Toggle AVWAP lines (set via P or Alt+click on a bar)">AVWAP</button>
+    </div>
+
+    <div class="bar-right">
+      <span id="status" class="status-pill" title="Data date, chart count, flags, filter and alerts"></span>
+      <input type="file" id="file-input" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden>
+      <div class="sync-group">
+        <button class="btn btn-sync" id="b-sync" title="Download latest EOD data, update charts and alerts, and back up to Google Drive">
+          <span class="sync-dot" id="sync-dot"></span>
+          <span id="sync-label">Sync EOD</span>
+        </button>
+        <button class="btn btn-icon" id="b-sync-menu" title="Sync options, Upload Export, Pick Input File, Backup & Logs">v</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Row 2: Views, Indices/Industries, Watchlists, Overlays & Badges, Focus, Pager, Search & Issues -->
+  <nav class="bar bar-sub">
+    <div class="bar-left">
+      <div class="seg" id="g-view">
+        <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
+        <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
+        <button data-view="alert" id="b-alview" title="Alert triggers (key V)">Alerts</button>
+      </div>
+
+      <select class="sel" id="s-idx" title="Equal-weight indices or industries. Click a name on a chart to open its members (key V)"></select>
+
+      <select class="sel" id="s-wl" title="Permanent custom watchlists"></select>
+      <span id="g-wl" class="ctx-group" style="display:none">
+        <button class="btn btn-sm" id="b-wl-ren" title="Rename this watchlist">Rename</button>
+        <button class="btn btn-sm" id="b-wl-del" title="Delete this watchlist">Delete</button>
+        <button class="btn btn-sm" id="b-wl-exp" title="Export as TradingView watchlist">Export</button>
+      </span>
+
+      <span id="g-fc" class="seg seg-sm" style="display:none"></span>
+      <button class="btn btn-sm" id="b-export" style="display:none" title="Download flagged stocks as TradingView watchlist">Export flags</button>
+
+      <span id="g-al" class="ctx-group" style="display:none">
+        <select class="sel sel-sm" id="s-alv">
+          <option value="new">New triggers</option>
+          <option value="all">All alerts</option>
+        </select>
+        <button class="btn btn-sm" id="b-al-seen">Mark all seen</button>
+      </span>
+
+      <div class="vdiv"></div>
+
+      <button class="btn" id="b-52" title="Show distance to 52-week high in chart header (key Y)">52WH</button>
+      <button class="btn" id="b-athl" title="Draw all-time high line on every chart (visible within 15%)">ATH line</button>
+      <button class="btn" id="b-vol" title="Volume coloring, SMA length and SMA line">Volume</button>
+      <button class="btn" id="b-vals" title="Show or hide OHLC, EMA and indicator legend rows (key S)">Values</button>
+      <button class="btn btn-focus" id="b-focus" title="Focus view: D, W, M and Q of one stock with linked crosshair (key F or double-click)">Focus</button>
+    </div>
+
+    <div class="bar-right">
+      <div class="seg seg-pager">
+        <button id="b-prev" title="Previous page (Left arrow / PageUp)">Prev</button>
+        <button id="b-next" title="Next page (Right arrow / PageDown)">Next</button>
+      </div>
+      <span id="page" class="page-label">Page 1 / 1</span>
+      <input id="q" list="symlist" placeholder="Find symbol ( / )" autocomplete="off">
+      <datalist id="symlist"></datalist>
+      <button class="btn" id="b-issues" style="display:none" title="Data issues, Sync logs and one-click corporate action fixes">
+        Issues <span class="badge-pill warn" id="issues-count">0</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Workspace: Chart Grid + Non-Blocking Slide-Over Drawers -->
+  <div id="workspace">
+    <main id="wrap">
+      <div id="grid"></div>
+      <div id="empty" style="display:none"></div>
+    </main>
+
+    <!-- Slide-Over Filter & Scanner Drawer -->
+    <aside id="filter-drawer" class="drawer">
+      <div class="drawer-head">
+        <div>
+          <h3>Filter &amp; Scanner</h3>
+          <span class="muted" id="flt-summary">All stocks in view</span>
+        </div>
+        <div class="drawer-head-act">
+          <button class="btn btn-sm" id="b-flt-clear">Clear all</button>
+          <button class="btn btn-icon" id="b-flt-close" title="Close (Esc)">x</button>
+        </div>
+      </div>
+      <div class="drawer-presets">
+        <select class="sel sel-sm" id="s-presets" style="flex:1"><option value="">Saved presets (0)</option></select>
+        <button class="btn btn-sm" id="b-preset-save" title="Save current filter rules as a preset">Save</button>
+        <button class="btn btn-sm" id="b-preset-del" title="Delete selected preset">Del</button>
+      </div>
+      <div class="drawer-body" id="flt-body"></div>
+    </aside>
+
+    <!-- Slide-Over Sync EOD, Issues & Adjustments Drawer -->
+    <aside id="ops-drawer" class="drawer">
+      <div class="drawer-head">
+        <div>
+          <h3>Sync EOD, Issues &amp; Adjustments</h3>
+          <span class="muted" id="ops-subtitle">Local SQLite WAL</span>
+        </div>
+        <button class="btn btn-icon" id="b-ops-close" title="Close (Esc)">x</button>
+      </div>
+      <div class="drawer-body">
+        <div class="ops-section">
+          <div class="ops-title">Sync &amp; Backup Status</div>
+          <div class="progress-bar"><div id="sync-progress-fill"></div></div>
+          <div id="sync-msg" class="muted" style="margin:6px 0">Ready</div>
+          <div class="ops-btn-row">
+            <button class="btn btn-sm btn-primary" id="b-ops-sync">Sync EOD + Backup</button>
+            <button class="btn btn-sm" id="b-ops-full">Force Full 30Y</button>
+            <button class="btn btn-sm" id="b-ops-backup">Backup Now</button>
+          </div>
+          <pre id="sync-logs" class="log-box"></pre>
+        </div>
+        <div class="ops-section">
+          <div class="ops-title">Issues &amp; Corporate Action Cliffs <span id="ops-iss-cnt" class="muted"></span></div>
+          <div id="issues-list"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- Popovers -->
+<div id="emp" class="pop"></div>
+<div id="vlp" class="pop"></div>
+<div id="pop-sync" class="pop"></div>
+<div id="pal" class="pop pop-pal"></div>
+<div id="wlp" class="pop"></div>
+<div id="alp" class="pop"></div>
+<div id="pvp" class="pop"></div>
+
+<!-- Inline Modal (replaces browser prompt) -->
+<div id="modal-bg" class="modal-bg" style="display:none">
+  <div class="modal-card">
+    <h4 id="modal-title">Title</h4>
+    <p id="modal-desc" class="muted"></p>
+    <input type="text" id="modal-input" class="modal-field" style="display:none">
+    <textarea id="modal-textarea" class="modal-field" rows="6" style="display:none"></textarea>
+    <div class="modal-foot">
+      <button class="btn" id="modal-cancel">Cancel</button>
+      <button class="btn btn-primary" id="modal-ok">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Drag & Drop Overlay -->
+<div id="drop-overlay">
+  <div class="drop-box">Drop TradingView Excel (.xlsx), CSV or TXT export here</div>
+</div>
+
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
