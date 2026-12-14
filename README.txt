@@ -1,4 +1,73 @@
-CHARTVIEW v15
+CHARTVIEW v16
+
+  Close the previous server for that market. Use india_open.bat or
+  us_open.bat from v16. Markets, Rotation and Strength work offline with
+  the installed history. The open launchers skip downloads.
+
+Follow a moving sector
+  Open Markets and choose Major, Broad market, Sectors or Themes. My IDX
+  and Industries keep your equal-weight series separate. Use the star on
+  a series and Pinned to narrow a group. Search accepts names and tickers.
+  Bars rank strongest on the left. Each series keeps its color across
+  sessions and groups. Color by > Gain / loss restores green and red.
+  Hover to isolate one bar. Click to lock it. Use Left / Right for single
+  trading sessions, drag the slider or press Play. At the latest date,
+  Play starts up to 60 sessions back. Click the locked bar again or press
+  Esc to release. A star saves a favorite independently of the lock.
+  Rank compares the visible series with prices at both endpoints. The
+  arrow shows the rank change from the preceding rolling window. Dates,
+  signed returns and the zero line show the direction. Performance uses
+  real closes. A 10-session return compares the end close with the close
+  10 sessions earlier. A non-trading date resolves to the prior session.
+  Relative performance subtracts the Nifty 50 or S&P 500 return in
+  percentage points. The side chart always shows the actual price path.
+  Table sorts by name, close, selected window and standard intervals.
+  Chart opens the local chart. The exchange ticker opens TradingView.
+  View all lists the current constituents and flags missing prices.
+  Local charts, Member RRG and Setups use the priced subset. Membership
+  is a current snapshot, including when you move back in time. Historical
+  constituent changes are not reconstructed.
+
+Pockets of strength
+  Choose Strength on Radar, Setups or a filtered stock grid. Click a
+  sector or industry to inspect its matching stocks, then open or export
+  the matches. You can also group by market memberships or custom IDX.
+  Pass rate divides matches by the stocks screened in that group. Share
+  of hits divides by all matches. The tick shows the overall pass rate.
+  Membership can overlap. Min screened defaults to five for scopes over
+  150 stocks. Lower it to see smaller groups. The footer reports coverage.
+  Sector names come from Nifty constituent files or the Nasdaq screener.
+  Industry names use local lists first. Infer gaps is optional. It assigns
+  a missing sector only with at least three classified industry peers
+  and at least 60 percent agreement. It does not change your data.
+  The Radar inspector shows Active setups below the chart and alert
+  controls. Momentum readings remain available to filters and charts.
+
+Market data and maintenance
+  The bundled market library has 36 Indian indices, seven US indices,
+  eleven US sector ETFs and eleven thematic ETFs. ETF returns are fund
+  returns. AIQ covers AI and big data, BKCH holds blockchain companies,
+  DRAM tracks memory companies, and SOX is the semiconductor index.
+  BKCH does not chart cryptocurrency spot prices.
+  India uses NSE daily index reports and Nifty Indices constituent files.
+  US history uses Yahoo Finance OHLC for the listed index or fund. The
+  TradingView links identify the corresponding instrument. Feeds, close
+  conventions and adjustments can differ from TradingView.
+  US members use public S&P lists, Nasdaq files and fund holdings. Dow
+  membership uses DIA, Russell 2000 uses IWM and the Nasdaq Composite
+  uses classified Nasdaq listings as proxies. Other exchanges and
+  unpriced names can appear in View all without a local chart.
+  Sync EOD updates stock and market prices. Check the price end dates
+  after sync. The initial index histories end on 11 Dec 2026, and local
+  US stocks initially end on 10 Dec. To refresh memberships close the
+  app, run india_members.bat or us_members.bat, then reopen it. These
+  scripts only update membership and classification files. Add missing
+  listings to a tracked list and sync to request their price history.
+  The v16/markets folder stores the market library and 416 supplemental
+  US price histories. Retain it with your workspace. US RS rankings use
+  all stored, priced stocks before filtering, including the supplemental
+  names. The full-universe scan still uses the chosen export. Journals
+  were copied from v15 and now evolve independently in each version.
 
 A first pass through Radar
   Start in Charts as usual. Select Radar, then Load screen and HA coils
@@ -67,12 +136,12 @@ Journal
   These describe the selected observations, without simulated executions.
 
 Local files
-  v15/workspace/india.sqlite and us.sqlite hold local journal entries and
+  v16/workspace/india.sqlite and us.sqlite hold local journal entries and
   up to 60 market-date snapshots. Opening or syncing the same date updates
-  that date. Preserve this folder when moving v15. The shared v14 backup
-  routine does not upload the v15 workspace. Use CSV for a portable record.
+  that date. Preserve this folder when moving v16. The shared v14 backup
+  routine does not upload the v16 workspace. Use CSV for a portable record.
   Saved screens and Compare selections are local to the current browser.
-  v15/.cache is disposable. Removing it does not delete the Journal.
+  v16/.cache is disposable. Removing it does not delete the Journal.
 
 Open the existing database
   Close the previous Chartview server for that market first.
@@ -84,7 +153,7 @@ Open the existing database
   local Lightweight Charts v5 library as v14. Keep it beside that folder.
   Opening the app can refresh caches and alert state. Changes you make to
   flags, lists, alerts, drawings and dismissed setups are shared across versions.
-  v15 imports your browser settings from v14 or v13 on first use, then saves separately.
+  v16 imports your browser settings from v15, v14 or v13 on first use, then saves separately.
 
 Daily review
   Space     Mark visible symbols reviewed and go to the next unchecked symbol.
@@ -115,9 +184,9 @@ Charts
 Fast paging
   Left and Right load nearby grids in the direction you are moving. Holding
   a key skips requests for intermediate pages. Paging uses local prices only.
-  When Sync EOD recalculates a symbol, v15 saves the chart in its own .cache
+  When Sync EOD recalculates a symbol, v16 saves the chart in its own .cache
   folder for future sessions. A missing chart is built on first view.
-  India and US have separate chart caches. You can remove .cache with v15
+  India and US have separate chart caches. You can remove .cache with v16
   closed if you manually edit or replace the price database. Your prices,
   drawings and watchlists live outside this folder.
 
@@ -143,7 +212,7 @@ HA Coil screens
   box depth, prior run and RSI spread sign when available.
 
 Compatibility
-  v15 shares the v13_5 metrics and index cache format with v13_7. If the
+  v16 reads the shared stock price database. If the
   current cache is older, the first open rebuilds it from local prices.
   Python dependencies are listed in requirements.txt.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py - Local Chartview v15:
+chartview.py - Local Chartview v16:
   - Full 1,400-1,500+ stock universe support (SQLite WAL + incremental metrics_cache v13)
   - Overview / Market Pulse (breadth gauges, adv/dec, 52W highs/lows, top rotating sectors, setup counts)
   - Sector Rotation RRG (Julius de Kempenaer Relative Rotation Graph with trailing tails & drill-down)
@@ -38,6 +38,7 @@ import pandas as pd
 
 from chart_cache import ChartCache
 from research import Research
+from market_library import MarketLibrary, in_set
 from indicators import (
     ADR_LEN,
     AV_SRC,
@@ -369,7 +370,7 @@ def _clean_fresh(con: sqlite3.Connection, fresh: list[str], syms: list[str]) -> 
 
 
 # ----------------------------------------------------------------------------
-# Chartview v15 Engine
+# Chartview v16 Engine
 # ----------------------------------------------------------------------------
 class ChartviewEngine:
     def __init__(self, market: str = "", backup_dir_cli: str = None, workers: int = WORKERS):
@@ -423,6 +424,9 @@ class ChartviewEngine:
 
         self._init_db()
         self.research = Research(self, ROOT)
+        self.library = MarketLibrary(self)
+        self.supplement = None
+        self.extra_symbols = set()
 
     def bat(self, kind: str) -> str:
         return "%s_%s.bat" % (self.market or "india", kind)
@@ -858,6 +862,9 @@ class ChartviewEngine:
 
     # ---------- Fast SQLite reading ----------
     def load_prices_df(self, con: sqlite3.Connection, tv: str, adj: dict = None, auto: bool = None, log=None, through=None):
+        if tv in self.extra_symbols:
+            with closing(self.supplement.open_db()) as other:
+                return self.supplement.load_prices_df(other,tv,adj,auto,log,through)
         if tv == "IDX:UNIVERSE" and self.universe_df is not None:
             return self.universe_df.copy(), []
         if tv in self.idx_data:
@@ -891,6 +898,8 @@ class ChartviewEngine:
             con.close()
 
     def invalidate_all_charts(self):
+        if self.supplement:
+            self.supplement.invalidate_all_charts()
         with self.lock:
             self.chart_generation += 1
             self.chart_lru.clear()
@@ -1090,6 +1099,9 @@ class ChartviewEngine:
             self._log("Industry import failed: %s" % ex, console)
 
         allsyms, extra_counts = self.all_tracked_symbols(inds=inds)
+        if self.market=="us":
+            extra=self.library.coverage_symbols()
+            allsyms=[s for s in allsyms if s not in extra]
         if len(allsyms) > len(self.export_symbols):
             self._log(
                 "Tracked stocks outside export: %d (flags %d, watchlists %d, alerts %d, pivots %d, ind/AVWAP %d)."
@@ -1129,6 +1141,8 @@ class ChartviewEngine:
         metric_issues = self._refresh_metrics(allsyms, console=console)
         issues.extend(metric_issues)
 
+        if self.market=="us":
+            issues.extend(self.library.load_coverage(fetch,full,console))
         # Rank 1-99 RS Rating across the entire universe in < 2ms
         self._compute_universe_rs_ratings()
 
@@ -1136,10 +1150,19 @@ class ChartviewEngine:
             self.research.capture()
         except (sqlite3.Error, OSError) as exc:
             self._log("Could not save Radar snapshot: %s" % exc, console)
+        if fetch:
+            self._log("Updating exchange index and fund prices...", console, "indices")
+            try:
+                with closing(self.open_db()) as db:
+                    failures=self.library.sync(db)
+                for msg in failures[:10]:
+                    issues.append({"tv":"Markets","kind":"note","msg":"Kept cached data for "+msg})
+            except Exception as exc:
+                issues.append({"tv":"Markets","kind":"note","msg":"Check index dates. "+str(exc)})
         self._log("Building equal-weight indices, industries & RRG benchmark...", console, "indices")
         idx_notes = self.rebuild_indices(inds=inds)
         issues.extend(idx_notes)
-        ni = sum(1 for v in self.idx_data.values() if v.get("g") != "ind")
+        ni = sum(1 for v in self.idx_data.values() if v.get("g") == "idx")
         nd = sum(1 for v in self.idx_data.values() if v.get("g") == "ind")
         if ni or nd:
             self._log("Indices ready: %d IDX, %d industries." % (ni, nd), console, "indices")
@@ -1253,6 +1276,21 @@ class ChartviewEngine:
             db_max = dict(con.execute("SELECT sym, MAX(d) FROM daily GROUP BY sym").fetchall())
             yf_map = dict(con.execute("SELECT tv, yf FROM symbols").fetchall())
 
+            # A v15/v16 US snapshot may predate this scanner schema. Only use
+            # prepared rows when their complete revision still matches.
+            seed=ROOT/".cache"/"starter.gz"
+            if self.market=="us" and self.db_path.parent==self.data_dir and seed.is_file():
+                missing=[t for t in symbols if t in db_max and t in cached and cached[t][1]!=self._adj_sig(t,adj)]
+                if missing:
+                    try:
+                        with gzip.open(seed,"rt") as f:
+                            prepared=json.load(f)
+                        for tv in missing:
+                            sig=self._adj_sig(tv,adj)
+                            if tv in prepared and prepared[tv][0]==self.prepared.revision(con,tv,sig):
+                                cached[tv]=(db_max[tv],sig,prepared[tv][1])
+                    except (OSError,ValueError,KeyError,TypeError,IndexError):
+                        pass
             market_last = max((d for d in db_max.values() if d), default="")
             if market_last:
                 self.market_asof = market_last
@@ -1343,6 +1381,8 @@ class ChartviewEngine:
 
     def get_chart_local(self, tv: str, con: sqlite3.Connection = None, extra_anchor_d: str = None):
         """Return a local chart with current ranks, setup markers and anchors."""
+        if tv in self.extra_symbols:
+            return self.supplement.get_chart_local(tv,extra_anchor_d=extra_anchor_d)
         cache_key = "%s|%s" % (tv, extra_anchor_d or "")
         with self.lock:
             generation = self.chart_generation
@@ -1381,6 +1421,8 @@ class ChartviewEngine:
                 chart[tf]["f"] = is_bar_forming(chart["last_day"], tf)
             summary = None
 
+        if idx_meta and idx_meta.get("g")=="ref":
+            chart.update(g="ref",link=idx_meta["link"],kind=idx_meta["kind"],available=len(idx_meta["covered"]))
         if old_s:
             for field in ("rs", "rs3m", "rs_chg", "setups"):
                 chart[field] = old_s.get(field)
@@ -1454,10 +1496,12 @@ class ChartviewEngine:
         """Build equal-weight IDX, Industry, and Universe indices with persistent SQLite index_cache."""
         con = self.open_db()
         notes, out = [], {}
+        local=self.library.cache()
         try:
             adj, auto, today = self.read_adjustments(), self.auto_adjust_on(), date.today()
             if inds is None:
                 inds, _ = self.read_industries()
+            inds = self.library.classifications(inds)
             up = 1.0 / (1.0 - CLIFF_DROP) - 1.0
             todo = [
                 (l, l["name"][len(IDX_PREFIX):].strip() or l["name"], "IDX:", "idx")
@@ -1475,8 +1519,10 @@ class ChartviewEngine:
 
             # Fast signature check against SQLite index_cache
             db_max = dict(con.execute("SELECT sym, MAX(d) FROM daily GROUP BY sym").fetchall())
+            for s in self.extra_symbols:
+                if s in self.summaries:db_max[s]=self.summaries[s]["last_day"]
             cached_idx = {}
-            for k_tv, k_sig, m_json, blob in con.execute("SELECT idx_tv, sig, meta_json, ohlcv_blob FROM index_cache"):
+            for k_tv, k_sig, m_json, blob in local.execute("SELECT idx_tv, sig, meta_json, ohlcv_blob FROM index_cache"):
                 cached_idx[k_tv] = (k_sig, m_json, blob)
 
             def _group_sig(syms_list):
@@ -1507,7 +1553,7 @@ class ChartviewEngine:
                         rs_vals = [self.summaries[s]["rs"] for s in meta.get("mem", []) if s in self.summaries and self.summaries[s].get("rs") is not None]
                         meta["med_rs"] = int(round(float(np.median(rs_vals)))) if rs_vals else meta.get("med_rs")
                         out[tv] = meta
-                        _, summary = compute_symbol(df, tv, "", today, idx_meta=meta, need_chart=False)
+                        summary = self.library.summary(local,tv,meta,today)
                         summary["rs"] = meta["med_rs"]
                         with self.lock:
                             self.summaries[tv] = summary
@@ -1576,7 +1622,7 @@ class ChartviewEngine:
                 meta = dict(meta_disk)
                 meta["df"] = df
                 out[tv] = meta
-                _, summary = compute_symbol(df, tv, "", today, idx_meta=meta, need_chart=False)
+                summary = self.library.summary(local,tv,meta,today)
                 summary["rs"] = med_rs
                 with self.lock:
                     self.summaries[tv] = summary
@@ -1601,13 +1647,15 @@ class ChartviewEngine:
                             self.universe_df = udf
 
             if cache_writes:
-                con.executemany("INSERT OR REPLACE INTO index_cache VALUES (?,?,?,?)", cache_writes)
-                con.commit()
-
+                local.executemany("INSERT OR REPLACE INTO index_cache VALUES (?,?,?,?)", cache_writes)
+            self.library.populate(out,local)
+            local.commit()
             with self.lock:
                 self.idx_data = out
+                self.invalidate_all_charts()
             return notes
         finally:
+            local.close()
             con.close()
 
     def has_market_bench(self) -> bool:
@@ -1645,6 +1693,7 @@ class ChartviewEngine:
         parent: str = "",
         bench: str = "auto",
         history_bars: int = 52,
+        member_page: int = 0,
     ) -> dict:
         """
         Compute StockCharts-calibrated JdK RRG (RS-Ratio, RS-Momentum) with historical playback timeline.
@@ -1664,7 +1713,7 @@ class ChartviewEngine:
             univ_df = self.universe_df.copy() if self.universe_df is not None else None
             idx_map = dict(self.idx_data)
 
-        market_df = self.load_market_bench_df()
+        market_df = idx_map[self.library.benchmark]["df"] if self.library.benchmark in idx_map else self.load_market_bench_df()
         has_mkt = market_df is not None and len(market_df) >= 60
 
         mode = "members" if parent else "groups"
@@ -1726,9 +1775,7 @@ class ChartviewEngine:
         raw_series_items = []
         if mode == "groups":
             for tv, meta in idx_map.items():
-                if group == "idx" and meta.get("g") == "ind":
-                    continue
-                if group == "ind" and meta.get("g") != "ind":
+                if not in_set(meta,group):
                     continue
                 g_close = resample_ohlcv(meta["df"], tf, today)[0]["c"]
                 raw_series_items.append((
@@ -1741,7 +1788,9 @@ class ChartviewEngine:
             con = self.open_db()
             try:
                 adj, auto = self.read_adjustments(), self.auto_adjust_on()
-                for s_tv in mem_syms[:120]:
+                mem_syms=[t for t in mem_syms if t in self.summaries]
+                member_page=max(0,min(member_page,(len(mem_syms)-1)//60))
+                for s_tv in mem_syms[member_page*60:(member_page+1)*60]:
                     df_s, _ = self.load_prices_df(con, s_tv, adj, auto)
                     if df_s is None or len(df_s) < 60:
                         continue
@@ -1794,6 +1843,7 @@ class ChartviewEngine:
         return {
             "mode": mode,
             "parent": parent_info,
+            "member_page": member_page, "available":len(mem_syms),
             "bench": eff_bench,
             "bench_label": bench_label,
             "market_bench_name": self.bench_name,
@@ -2130,8 +2180,8 @@ class ChartviewEngine:
             wls = self.read_watchlists()["lists"]
             match = next((l for l in wls if l["name"] == wl_name), None)
             return [tv for tv in (match["symbols"] if match else []) if tv in self.summaries]
-        if view in ("idx", "ind"):
-            return [tv for tv, meta in self.idx_data.items() if (meta.get("g") == "ind") == (view == "ind")]
+        if view in ("idx", "ind", "ref", "major", "Sector", "Broad", "Theme"):
+            return [tv for tv,meta in self.idx_data.items() if in_set(meta,view)]
         if view == "mem":
             meta = self.idx_data.get(mem_tv)
             return [tv for tv in (meta["mem"] if meta and "mem" in meta else []) if tv in self.summaries]
@@ -2395,6 +2445,7 @@ class ChartviewEngine:
 
         return {
             "symbols": matched,
+            "base": raw_syms if f_on else None,
             "total": tot,
             "matched": len(matched),
             "filter_on": f_on,
@@ -2652,7 +2703,7 @@ class Handler(BaseHTTPRequestHandler):
                 pivs = eng.read_pivots()["pivots"]
                 avs = eng.read_avwaps()["avwaps"]
                 vers = {k: eng.api_version(k) for k in ("flags", "watchlists", "alerts", "pivots", "avwaps")}
-            ni = sum(1 for v in eng.idx_data.values() if v.get("g") != "ind")
+            ni = sum(1 for v in eng.idx_data.values() if v.get("g") == "idx")
             nd = sum(1 for v in eng.idx_data.values() if v.get("g") == "ind")
             return self._send_json(200, {
                 "meta": {
@@ -2666,6 +2717,7 @@ class Handler(BaseHTTPRequestHandler):
                     "backup_configured": bool(eng.backup_dir),
                     "lists_dir": str(eng.lists_dir),
                     "idx_count": ni,
+                    "refs":len(eng.library.book["items"]),
                     "ind_count": nd,
                     "bench_name": eng.bench_name,
                     "has_market_bench": eng.has_market_bench(),
@@ -2688,6 +2740,14 @@ class Handler(BaseHTTPRequestHandler):
                 "sync": eng.sync_state,
             })
 
+        if path == "/api/performance":
+            return self._send_json(200,eng.library.performance(qs.get("group","major")))
+        if path == "/api/components":
+            tv=qs.get("tv","")
+            if tv not in eng.idx_data:
+                return self._send_json(404,{"error":"Unknown group"})
+            return self._send_json(200,eng.library.members(tv))
+
         if path == "/api/overview":
             return self._send_json(200, eng.compute_overview(count_only=qs.get("count") == "1"))
 
@@ -2702,6 +2762,7 @@ class Handler(BaseHTTPRequestHandler):
                     parent=qs.get("parent", ""),
                     bench=qs.get("bench", "auto"),
                     history_bars=int(qs.get("history", 52)),
+                    member_page=int(qs.get("mp",0)),
                 ),
             )
 
@@ -2723,7 +2784,7 @@ class Handler(BaseHTTPRequestHandler):
                 "shown": len(eng.summaries),
                 "issues": eng.issues,
                 "alerts": eng.alerts_payload(),
-                "idx_count": sum(1 for v in eng.idx_data.values() if v.get("g") != "ind"),
+                "idx_count": sum(1 for v in eng.idx_data.values() if v.get("g") == "idx"),
                 "ind_count": sum(1 for v in eng.idx_data.values() if v.get("g") == "ind"),
             })
 
@@ -2760,6 +2821,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send_json(400, {"error": str(e)})
 
+        if path == "/api/pockets":
+            return self._send_json(200,eng.library.pockets(body))
         if path.startswith("/api/study/"):
             action = path.split("/")[-1]
             if action not in {"radar", "journal", "record", "compare", "replay"}:
@@ -2964,7 +3027,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
         print("Close the other black window (or press Ctrl+C in it), then run again.")
         print("!" * 70)
         return
-    print("\nChartview v15 is running at %s" % url)
+    print("\nChartview v16 is running at %s" % url)
     print("Keep this window open while you work. Close it to stop. Fast open later: %s" % eng.bat("open"))
     if open_browser:
         webbrowser.open(url)
@@ -2976,7 +3039,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
 
 def main():
     global ENGINE
-    ap = argparse.ArgumentParser(description="Local Chartview v15: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
+    ap = argparse.ArgumentParser(description="Local Chartview v16: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
     ap.add_argument("--input", help="input file (default: newest file in input/)")
     ap.add_argument("--no-fetch", action="store_true", help="skip download and backup, open fast from cache")
     ap.add_argument("--full", action="store_true", help="download full 30-year history again for every symbol")

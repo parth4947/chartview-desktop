@@ -75,7 +75,7 @@ class Research:
             tv = s["tv"]
             row = {k: s.get(k) for k in ("tv", "s", "last", "last_day", "chg", "rs", "rs3m",
                                          "rs_chg", "adr20", "tight", "pct_52wh")}
-            row["group"] = industries.get(tv, "")
+            row["group"] = industries.get(tv) or eng.library.industries.get(tv, "")
             row["tf"] = signals(s, body.get("closed"))
             active = {k: v for k, v in hits(s).items() if tv not in muted.get(k, ())}
             row["hits"] = active
@@ -101,7 +101,8 @@ class Research:
     def replay(self, body):
         tv = body["tv"]
         day = date.fromisoformat(body["day"]).isoformat() if body.get("day") else None
-        with closing(self.engine.open_db()) as db:
+        owner=self.engine.supplement if tv in self.engine.extra_symbols else self.engine
+        with closing(owner.open_db()) as db:
             dates = [r[0] for r in db.execute("SELECT d FROM daily WHERE sym=? ORDER BY d", (tv,))]
             if not dates:
                 raise ValueError("No stored sessions.")

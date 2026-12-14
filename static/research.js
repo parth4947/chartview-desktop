@@ -19,9 +19,9 @@ window.createResearch = function createResearch(host) {
   const money = n => n == null ? '-' : px(n);
   const symbol = tv => tv.split(':').slice(1).join(':');
 
-  const memory = k => 'chartview.v15.'+(context().meta.market||'in')+'.'+k;
+  const memory = k => 'chartview.v16.'+(context().meta.market||'in')+'.'+k;
   function read(k, def) {
-    try { return JSON.parse(localStorage.getItem(memory(k)) || 'null') ?? def; } catch { return def; }
+    try { return JSON.parse(localStorage.getItem(memory(k)) || localStorage.getItem(memory(k).replace('v16','v15')) || 'null') ?? def; } catch { return def; }
   }
   function write(k, obj) {
     try { localStorage.setItem(memory(k),JSON.stringify(obj)); }
@@ -102,7 +102,7 @@ window.createResearch = function createResearch(host) {
       '<div class="lab-spacer"></div><select class="sel" id="saved-scan" aria-label="Saved screens">'+options([['','Load screen']],'')+'<optgroup label="Starter screens">'+
       options(examples.map(([title],i)=>['starter'+i,title]))+'</optgroup><optgroup label="Saved screens">'+
       options(scans.map((s,i)=>[i,s.title]))+'</optgroup>'+'</select>'+
-      btn('rad-save','Save screen')+btn('rad-list','+ Watchlist','','Create a permanent list from the filtered results')+btn('rad-export','Export TXT')+btn('rad-open','Open charts','btn-primary')+'</div>'+
+      btn('rad-strength','Strength','pocket-btn','Which sectors and industries passed this screen?')+btn('rad-save','Save screen')+btn('rad-list','+ Watchlist','','Create a permanent list from the filtered results')+btn('rad-export','Export TXT')+btn('rad-open','Open charts','btn-primary')+'</div>'+
       '<div id="lenses"></div><div class="lab-tools"><label class="find">'+icon('search')+'<input id="rad-find" placeholder="Stock or industry" value="'+esc(f.q)+'"></label>'+
       btn('rad-rules',icon('sliders')+' Filters')+btn('rad-reset','Reset')+
       '<label title="The matrix and momentum rules use the last completed bar on each timeframe. Setup definitions stay unchanged."><input type="checkbox" id="rad-closed" '+(f.closed?'checked':'')+'> Closed bars</label>'+
@@ -197,7 +197,7 @@ window.createResearch = function createResearch(host) {
     $('rad-total').textContent=rows.length?(offset+1)+' - '+Math.min(offset+limit,rows.length)+' of '+rows.length:'No results';
     $('rad-prev').disabled=offset===0;
     $('rad-next').disabled=offset+limit>=rows.length;
-    $('rad-list').disabled=$('rad-open').disabled=$('rad-export').disabled=!rows.length;
+    $('rad-strength').disabled=$('rad-list').disabled=$('rad-open').disabled=$('rad-export').disabled=!rows.length;
     $('rad-body').closest('.table-scroll').scrollTop=0;
     radar.querySelector('.chosen')?.scrollIntoView({block:'nearest'});
     updateSelection();
@@ -296,11 +296,7 @@ window.createResearch = function createResearch(host) {
       '<div id="peek-chart"></div><div class="lab-stats">'+stat('ADR 20',r.adr20==null?'-':fmt(r.adr20)+'%')+stat('vs 52W high',fpct(r.pct_52wh))+
       stat('To pivot',pivot && r.adr20>0?fmt((pivot/r.last-1)*100/r.adr20)+' ADR':'-')+'</div>'+
       (pivot>=r.last ? '<div id="rad-alert-row">'+btn('rad-alert','Alert on daily close above '+money(pivot),'','Create a one-time price crossing alert for this pivot')+'</div>' : '')+
-      '<div class="detail-body"><div class="eyebrow">Momentum &nbsp; / &nbsp; '+(filters.closed?'Closed bars':'Latest bars')+'</div>'+
-      '<table class="mom"><thead><tr><th>TF</th><th>haDelta</th><th>SMA 3</th><th>RSI spread</th></tr></thead><tbody>'+tfs.map(tf=>{
-        const [hd,hs,rs,,open]=r.tf[tf];
-        return '<tr><td>'+tf+(open?'*':'')+'</td><td class="'+color(hd)+'">'+fmt(hd)+'</td><td>'+fmt(hs)+'</td><td class="'+color(rs)+'">'+fmt(rs)+'</td></tr>';
-      }).join('')+'</tbody></table><div class="eyebrow">Active setups &nbsp; / &nbsp; '+r.count+'</div>'+hitList(h?[h,...r.all.filter(x=>x!==h)]:r.all)+'</div>';
+      '<div class="detail-body"><div class="eyebrow">Active setups &nbsp; / &nbsp; '+r.count+'</div>'+hitList(h?[h,...r.all.filter(x=>x!==h)]:r.all)+'</div>';
     el.scrollTop=0;
     try {
       await new Promise(done=>setTimeout(done,65));
@@ -355,6 +351,7 @@ window.createResearch = function createResearch(host) {
     }
     if(d.clear) {selected=[];updateSelection();return;}
     switch(el.id) {
+      case 'rad-strength': host.strength(rows,{scope:filters.scope},'Radar / '+lenses.find(l=>l[0]===filters.lens)[1]);break;
       case 'rad-save': saveScan();break;
       case 'rad-rules': $('rad-filter').hidden=!$('rad-filter').hidden;el.classList.toggle('on',!$('rad-filter').hidden || el.textContent.includes('('));break;
       case 'rad-reset': filters=empty();current='';loadRadar();break;
@@ -370,7 +367,7 @@ window.createResearch = function createResearch(host) {
     }
   };
   function openRadarCharts(focus) {
-    if(rows.length) charts(rows,focus?current:null,lenses.find(l=>l[0]===filters.lens)[1]+' / '+$('rad-scope').selectedOptions[0].textContent);
+    if(rows.length) charts(rows,focus?current:null,lenses.find(l=>l[0]===filters.lens)[1]+' / '+$('rad-scope').selectedOptions[0].textContent,{scope:filters.scope});
   }
   function key(e) {
     const r=focusRow();
@@ -634,6 +631,6 @@ window.createResearch = function createResearch(host) {
     if(tab==='radar') {previews.clear();loadRadar();}
     if(tab==='journal') loadJournal();
   }
-  return {show,key,note,replay};
+  return {show,key,note,replay,charts};
 };
 

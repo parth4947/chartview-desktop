@@ -1,0 +1,111 @@
+/* Market performance and screen breadth */
+.nav-tabs button{padding:0 10px}
+.pocket-btn{color:#006c5e;border-color:#a8d8d2;background:#effbf8}
+.cell-head a.ref-link{font-size:11px;color:#215cb0;font-weight:600}
+#tab-markets{min-height:0}
+.m-families,.m-time,.m-actions,.m-roster,.m-dates,.m-kicker,.m-spread,.market-summary,.m-price,.m-preview{display:flex;align-items:center;gap:9px}
+.m-families{padding:0 16px;border-bottom:1px solid var(--border);overflow:auto;flex-shrink:0}
+.m-families>button[data-family]{color:#506481;background:none;font:600 13px "Segoe UI",sans-serif;border:0;padding:13px 10px 11px;white-space:nowrap;border-bottom:3px solid transparent;cursor:pointer}
+.m-families>button[data-family]:hover,.m-families>button.active[data-family]{color:var(--accent);border-color:var(--accent)}
+#perf-find{width:166px;min-width:108px}
+#perf-span{width:72px}
+#perf-favs.on{color:#924b00;background:#fff5db}
+#tab-markets .m-period{padding:10px 18px}
+.market-main{display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,23vw,355px);min-height:0;flex:1}
+.market-left{display:flex;flex-direction:column;min-height:0;min-width:0}
+.market-summary{padding:14px 20px;gap:20px;flex-wrap:wrap;font-size:12px;color:#4d617b}
+.market-summary b{font-size:14px}
+#market-viz{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#aabfd4 #e9f0f6}
+.bar-space{padding:17px 15px 65px 62px;min-width:calc(var(--col,74px) * var(--num) + 77px);height:100%;min-height:285px}
+.p-field{display:flex;height:100%;position:relative;isolation:isolate;background:linear-gradient(#f7fcfd,#fff 47%,#fdf9fb)}
+.p-grid{border-top:1px solid #dee7ef;position:absolute;width:100%;pointer-events:none}
+.p-grid.zero{border-color:#7f95ae;border-width:2px}
+.p-grid span{font:11.5px "Segoe UI",sans-serif;position:absolute;right:calc(100% + 9px);transform:translateY(-55%);white-space:nowrap;color:#61758a}
+.p-col{flex:1;position:relative;border:0;background:transparent;min-width:0;cursor:pointer;color:#057965;font:600 12px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;--bar:#0c9d88}
+.p-col.loss{color:#be3450;--bar:#e45a71}
+.p-col.selected{background:#1d68ca0c;box-shadow:inset 0 0 0 1px #39659d24;border-radius:5px}
+.p-col i{position:absolute;left:17%;width:66%;background:linear-gradient(180deg,var(--bar),color-mix(in srgb,var(--bar) 84%,#fff));border-radius:4px 4px 0 0;min-height:2px}
+.p-col.loss i{border-radius:0 0 4px 4px}
+.p-col b{position:absolute;left:0;width:100%;transform:translateY(-126%);white-space:nowrap;font-size:12px}
+.p-col.loss b{transform:translateY(28%)}
+.p-col span{position:absolute;top:calc(100% + 9px);left:2%;width:96%;color:#3b4e65;line-height:1.18;overflow-wrap:anywhere}
+.p-col.selected span{color:var(--accent);font-weight:750}
+.m-time{padding:10px 16px;border-top:1px solid var(--border);background:#f6f9fd}
+#perf-slider{flex:1;cursor:ew-resize}
+#perf-play{min-width:72px}
+#market-detail{min-height:0;overflow:auto;border-left:1px solid var(--border);box-shadow:-3px 0 10px #17375908}
+.m-sheet{padding:15px 17px}
+.m-kicker,.m-dates,.m-caption{color:#5d728d;font-size:11.5px}
+.m-kicker a{color:#225eb1;text-decoration:none;font-weight:650}
+.m-kicker a:hover{text-decoration:underline}
+#pin-series{color:#cf8308;border:0;background:none;font-size:24px;cursor:pointer;margin-left:auto}
+.m-price{font-size:23px;letter-spacing:-.4px;font-weight:600;margin:6px 0}
+.m-price strong{font-size:15px;letter-spacing:0}
+.spark{display:block;width:100%;max-height:160px}
+.m-roster,.m-dates,.m-spread{justify-content:space-between}
+.m-spread{background:#f0f5fb;border-radius:6px;padding:8px 11px;margin:14px 0}
+.m-actions{margin:12px 0;gap:5px}
+.m-actions .btn{flex:1;min-width:0;font-size:12px;padding-inline:6px}
+.m-roster{border-top:1px solid var(--border);padding:14px 0 4px;flex-wrap:wrap}
+.m-roster span{font-size:12px;color:#445b77}
+.m-preview{flex-wrap:wrap;gap:5px;margin:10px 0 15px}
+.m-preview button,#m-members button{cursor:pointer;background:#f2f6fc;color:#2d517d;border:1px solid #dfe8f5;border-radius:5px;font:600 11px "Segoe UI",sans-serif;padding:5px 7px}
+.m-preview button:hover,#m-members button:hover:not(:disabled){color:#135bcd;background:#e4f0ff;border-color:#84b0ed}
+.perf-table :is(th,td):first-child,.p-table :is(th,td):first-child{text-align:left}
+.perf-table tbody tr,.p-table tbody tr,.perf-table thead th,.p-table thead th{cursor:pointer}
+.perf-table tr.selected,.p-table tr.selected{background:#eaf3ff;box-shadow:inset 3px 0 var(--accent)}
+.perf-table tbody tr:hover,.p-table tbody tr:hover{background:#f0f6ff}
+.perf-table td:nth-child(3){font-weight:700}
+#pockets{width:min(1180px,94vw);height:min(735px,89vh);overflow:hidden}
+#pockets[open]{display:flex;flex-direction:column}
+#pockets.roster{width:min(820px,94vw)}
+#p-min{width:65px}
+.p-layout{min-height:0;flex:1;display:grid;grid-template-columns:minmax(0,1fr) 268px}
+#p-side{padding:20px 16px;border-left:1px solid var(--border);overflow-y:auto}
+#p-side>strong{display:block;color:#007963;font-size:32px;padding:9px 0 0;letter-spacing:-.9px}
+#p-side>p{color:#4e637f}
+#p-side>.eyebrow{border-top:1px solid var(--border);padding-top:15px}
+.p-rate{position:relative;display:inline-block;vertical-align:middle;width:clamp(85px,11vw,175px);height:11px;border-radius:3px;background:#e8eef5;margin-right:9px}
+.p-rate i{position:absolute;inset:0 auto 0 0;background:linear-gradient(90deg,#37bba1,#128c82);border-radius:3px}
+.p-rate em{width:1px;background:#293f57;position:absolute;top:-3px;bottom:-3px}
+.p-table td:nth-child(2) b{display:inline-block;width:48px}
+#m-members{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:7px;padding:16px;align-content:start}
+#m-members button{text-align:left;font-size:13px;overflow-wrap:anywhere}
+#m-members small{display:block}
+#m-members button:disabled{opacity:.75;cursor:default;color:#566477;background:#f8f9fa}
+@media(max-width:1350px){.nav-tabs .ico,#status span{display:none}.nav-tabs button{padding:0 9px}.m-families{gap:4px}.m-families>button[data-family]{padding-inline:7px}.market-summary{gap:12px;padding:10px 15px}.m-sheet{padding:10px 12px}.m-sheet .btn{font-size:11.5px}}
+@media(max-width:1100px){.p-layout{grid-template-columns:minmax(0,1fr) 210px}.m-period{gap:5px}.m-period .seg button{padding-inline:6px}.market-summary{gap:7px}.m-period input[type=date]{max-width:120px}.m-sheet{padding-inline:10px}}
+@media(max-width:850px){.market-main{grid-template-columns:1fr;overflow:auto;display:block}.market-left{height:64vh}#market-detail{overflow:visible}.p-layout{display:block;overflow:auto}.p-layout .table-scroll{max-height:46vh}#p-side{padding:10px}.p-rate{display:none}}
+
+
+#focus-line:not([hidden]){display:flex;align-items:center;gap:14px;flex:1;min-width:0;color:#60768e;font-size:12px;white-space:nowrap}
+#focus-line strong{overflow:hidden;text-overflow:ellipsis;color:#145fbc;font-size:13px}
+#focus-line b{color:#153857;font-variant-numeric:tabular-nums}
+#clear-focus{font-size:12px;height:26px;padding:2px 10px;color:#155db4}
+.p-col>*{pointer-events:none}
+.p-col span{pointer-events:auto}
+#market-viz.isolating .p-col:not(.selected){opacity:.22}
+#market-viz.isolating .p-col.selected{background:#186ccb0d;box-shadow:inset 0 0 0 1px #447dbc52;z-index:1}
+#market-viz.isolating .p-col.selected i{box-shadow:0 2px 9px #1536571f}
+#market-viz.isolating .p-col.selected b{font-weight:800}
+
+#bar-tools:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:34px;padding:0 20px 5px}
+#bar-tools label{display:flex;align-items:center;gap:7px;font-size:12px;color:#60738b;white-space:nowrap}
+#perf-colors{font:600 12px "Segoe UI",sans-serif;padding:3px 5px;color:#284366;height:26px}
+.series-dot{display:inline-block;width:.72em;height:.72em;background:var(--ink);border-radius:3px;margin-right:.5em;vertical-align:.04em}
+#focus-line span{overflow:hidden;text-overflow:ellipsis}
+#market-viz.isolating .p-col.selected span{color:inherit}
+#market-viz .p-col i{background:linear-gradient(0deg,color-mix(in srgb,var(--bar) 86%,white),var(--bar))}
+#market-viz .p-col.loss i{background:linear-gradient(180deg,color-mix(in srgb,var(--bar) 86%,white),var(--bar))}
+
+.bar-space.compact{--col:60px}
+.bar-space.compact .p-col b,.bar-space.compact .p-col span{font-size:11px}
+.bar-space.compact .p-col span{width:100%;left:0}
+@media(max-height:720px){
+  .market-summary{padding-block:8px}
+  #tab-markets .m-period{padding-block:6px}
+  .m-time{padding-block:6px}
+  .m-sheet{padding:9px 12px}
+  #market-detail .spark{max-height:88px}
+  #market-detail .m-actions,#market-detail .m-spread{margin-block:7px}
+}

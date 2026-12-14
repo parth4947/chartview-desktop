@@ -1,4 +1,4 @@
-/* Chartview v15 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
+/* Chartview v16 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
 (function () {
   const LW = window.LightweightCharts;
   const MAXC = 9;
@@ -60,11 +60,12 @@
     hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, rsb: true,
     flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, pat: true, presets: {},
     setupId: 'rising_cup', setupStage: 'all', setupScope: 'all', setupSortKey: 'stage', setupSortDir: 1, showDismissed: false,
-    rrgGroup: 'all', rrgTf: 'W', rrgTail: 6, rrgQuad: 'all', rrgParent: '', rrgBench: 'auto', rrgSize: 'std', rrgSortKey: 'x', rrgSortDir: -1, issKind: 'all'
+    rrgGroup: 'major', rrgTf: 'W', rrgTail: 6, rrgQuad: 'all', rrgParent: '', rrgBench: 'auto', rrgSize: 'std', rrgSortKey: 'x', rrgSortDir: -1, issKind: 'all'
   };
 
   try {
-    const sv = JSON.parse(localStorage.getItem('chartview.v15') || localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
+    const sv = JSON.parse(localStorage.getItem('chartview.v16') || localStorage.getItem('chartview.v15') || localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
+    if (!localStorage.getItem('chartview.v16')) {sv.rrgGroup='major';sv.rrgParent='';}
     Object.assign(state, sv, {
       page: 0, focus: null, forming: true,
       ema: Object.assign({}, state.ema, sv.ema || {}),
@@ -73,7 +74,7 @@
     });
     if (!LAYOUTS[state.layout]) state.layout = '2x2';
     if (!TYPES.includes(state.type)) state.type = 'ha';
-    if (!['chartview', 'overview', 'rrg', 'setups', 'radar', 'journal'].includes(state.tab)) state.tab = 'chartview';
+    if (!['chartview', 'overview', 'rrg', 'setups', 'radar', 'journal','markets'].includes(state.tab)) state.tab = 'chartview';
   } catch (_) {}
 
   function saveState() {
@@ -81,7 +82,7 @@
       const copy = Object.assign({}, state, { page: 0, focus: null });
       delete copy.setupOrder;
       if (copy.view === 'queue') copy.view = 'list';
-      localStorage.setItem('chartview.v15', JSON.stringify(copy));
+      localStorage.setItem('chartview.v16', JSON.stringify(copy));
     } catch (_) {}
   }
 
@@ -130,6 +131,7 @@
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
     saveState();
     lab.show(tabName);
+    markets.show(tabName);
     if (tabName === 'overview') loadOverview();
     else if (tabName === 'rrg') loadRrg();
     else if (tabName === 'setups') loadSetups(true);
@@ -808,9 +810,10 @@
 
     c.h1.innerHTML =
       (ix
-        ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (s.g === 'ind' ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
+        ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (['ind','ref'].includes(s.g) ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
         : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
-      '<span class="meta">' + (ix ? s.n + ' stocks' : esc(s.ex)) + '</span>' +
+      (s.link ? '<a class="ref-link" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(s.link)+'" target="_blank" rel="noopener" title="TradingView / '+esc(s.link)+'">'+esc(s.link.split(':')[1])+' &#8599;</a>' : '') +
+      '<span class="meta">' + (s.g==='ref' ? s.available+'/'+s.n+' local' : ix ? s.n + ' stocks' : esc(s.ex)) + '</span>' +
       '<span class="tf-tag">' + TFNAME[tf] + '</span>' +
       '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml + rsHtml + '<span class="actions">' +
       '<span class="act-icon flag" data-cell="' + c.i + '" title="' + (fl ? 'Flag: ' + fl + ' (click to change)' : 'Quick flag ' + state.dc + ' (key X). Right-click: palette') + '">' + flagSvg(fl) + '</span>' +
@@ -1249,6 +1252,7 @@
     if (seq !== querySeq) return;
     lastScreen = state.view === 'setup' ? screenKey() : null;
     curSyms = data.symbols || [];
+    gridBase=data.base || curSyms;
     symNames = data.names || {};
     totalInView = data.total || 0;
     if (data.asof) META.asof = data.asof;
@@ -1356,7 +1360,7 @@
 
   function openGroupInChartView(tv, gtype, listName) {
     state.focus = null;
-    if (gtype === 'ind') { state.view = 'mem'; state.mem = tv; }
+    if (gtype === 'ind' || gtype === 'ref') { state.view = 'mem'; state.mem = tv; }
     else { state.view = 'wl'; state.wl = listName; }
     switchTab('chartview');
     runQuery(false);
@@ -1461,12 +1465,14 @@
     }
   }
 
-  let rrgSeq = 0;
+  let rrgSeq = 0, memberPage=0, priorParent='';
+  $('member-page').onchange=e=>{memberPage=+e.target.value;rrgFocus.clear();loadRrg();};
   async function loadRrg() {
     const seq = ++rrgSeq;
+    if(priorParent!==state.rrgParent){memberPage=0;priorParent=state.rrgParent;}
     stopRrgPlay();
     const qs = new URLSearchParams({
-      group: state.rrgGroup,
+      group: state.rrgGroup, mp: memberPage,
       tf: state.rrgTf,
       tail: state.rrgTail,
       parent: state.rrgParent || '',
@@ -1479,6 +1485,10 @@
     const result = await r.json();
     if (seq !== rrgSeq) return;
     rrgData = result;
+    const total=result.available||0;
+    $('member-page').hidden=total<=60;
+    $('member-page').innerHTML=Array.from({length:Math.ceil(total/60)},(_,i)=>'<option value="'+i+'">Members '+(i*60+1)+'-'+Math.min(total,(i+1)*60)+' of '+total+'</option>').join('');
+    $('member-page').value=String(result.member_page||0);
     $('rrg-sub').textContent = 'Up / Down to spotlight, Left / Right to move through time, Enter to open members.';
     rrgDates = rrgData.dates || [];
     rrgCurIdx = Math.max(0, rrgDates.length - 1);
@@ -2108,7 +2118,7 @@
     const fByCol = {};
     Object.values(flags).forEach(c => { fByCol[c] = (fByCol[c] || 0) + 1; });
 
-    const idxGroups = GROUPS.filter(g => g.g !== 'ind');
+    const idxGroups = GROUPS.filter(g => g.g === 'idx');
     const indGroups = GROUPS.filter(g => g.g === 'ind');
     const customWls = wls.filter(l => !l.name.toUpperCase().startsWith('IDX '));
 
@@ -2122,8 +2132,10 @@
         '<option value="flag:' + c + '">Flagged: ' + cap(c) + ' (' + fByCol[c] + ')</option>'
       ).join('') + '</optgroup>';
 
+    const refs=GROUPS.filter(g=>g.g==='ref');
+    if(refs.length) h+='<optgroup label="Market indices and ETFs">'+refs.map(g=>'<option value="idx:'+esc(g.tv)+'">'+esc(g.name)+' ('+g.n+')</option>').join('')+'</optgroup>';
     if (idxGroups.length) {
-      h += '<optgroup label="Sectors &amp; Indices (IDX)">' +
+      h += '<optgroup label="My lists (equal weight)">' +
         idxGroups.map(g => '<option value="idx:' + esc(g.tv) + '">' + esc(g.name) + ' (' + g.n + ')</option>').join('') +
         '</optgroup>';
     }
@@ -2157,7 +2169,7 @@
     const seq = ++setupSeq;
     $('setup-tbody').setAttribute('inert', '');
     $('setup-search').disabled = true;
-    $('b-setup-open-cv').disabled = $('export-setup').disabled = true;
+    $('setup-pockets').disabled = $('b-setup-open-cv').disabled = $('export-setup').disabled = true;
     paintSetupScopeSelect();
     document.querySelectorAll('#setup-stages button').forEach(b => b.classList.toggle('on', b.dataset.st === state.setupStage));
     $('chk-show-dismissed').checked = !!state.showDismissed;
@@ -2263,7 +2275,7 @@
     activeResults = list.filter(r => !r.dismissed).map(r => r.tv);
     $('b-setup-open-cv').textContent = 'Open charts (' + activeResults.length + ')';
     $('b-setup-open-cv').title = activeFilterCount() ? 'Active chart filters will also apply' : 'Open active results in table order';
-    $('b-setup-open-cv').disabled = $('export-setup').disabled = !activeResults.length;
+    $('setup-pockets').disabled = $('b-setup-open-cv').disabled = $('export-setup').disabled = !activeResults.length;
 
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
@@ -2669,7 +2681,8 @@
           clearCharts();
           state.setupOrder = null;
           refreshSetupBadge();
-          if (state.tab === 'overview') await loadOverview();
+          if (['markets','radar','journal'].includes(state.tab)) {markets.show(state.tab);lab.show(state.tab);}
+          else if (state.tab === 'overview') await loadOverview();
           else if (state.tab === 'rrg') await loadRrg();
           else if (state.tab === 'setups') await loadSetups();
           await runQuery(true);
@@ -3075,7 +3088,8 @@
   // Toolbar UI Sync
   function updateToolbarUI() {
     const market = META.market ? META.market.toUpperCase() : 'India';
-    document.title = 'Chartview v15 | ' + market;
+    document.title = 'Chartview v16 | ' + market;
+    $('grid-pockets').disabled=!curSyms.some(t=>!t.startsWith('IDX:'));
     $('context').hidden = !['wl','alert','flag','setup','queue'].includes(state.view);
     $('queue-back').hidden = $('queue-info').hidden = state.view !== 'queue';
     if (state.view === 'queue') {
@@ -3133,10 +3147,11 @@
     const idxSel = $('s-idx');
     const inMem = state.view === 'mem';
     idxSel.innerHTML = '<option value="">Indices / Industries</option>' +
-      '<option value="idx">Indices (' + (META.idx_count || 0) + ')</option>' +
+      '<optgroup label="Market data"><option value="major">Major markets</option><option value="Broad">Broad market</option><option value="Sector">Sectors</option><option value="Theme">Themes</option><option value="ref">All indices &amp; ETFs ('+META.refs+')</option></optgroup>'+
+      '<option value="idx">My IDX (' + (META.idx_count || 0) + ')</option>' +
       '<option value="ind">Industries (' + (META.ind_count || 0) + ')</option>' +
-      (inMem ? '<option value="mem">' + esc(state.mem.replace('IDX:IND_', '')) + ' (' + totalInView + ')</option>' : '');
-    idxSel.value = inMem ? 'mem' : ((state.view === 'idx' || state.view === 'ind') ? state.view : '');
+      (inMem ? '<option value="mem">' + esc(GROUPS.find(g=>g.tv===state.mem)?.name || state.mem.replace('IDX:IND_', '')) + ' (' + totalInView + ')</option>' : '');
+    idxSel.value = inMem ? 'mem' : (['idx','ind','major','Broad','Sector','Theme','ref'].includes(state.view) ? state.view : '');
     idxSel.classList.toggle('on', !!idxSel.value);
 
     const wlSel = $('s-wl');
@@ -3201,7 +3216,7 @@
 
   $('s-idx').onchange = e => {
     const v = e.target.value; e.target.blur();
-    if (v === 'idx' || v === 'ind') { state.view = v; state.focus = null; runQuery(false); }
+    if (['idx','ind','ref','major','Broad','Sector','Theme'].includes(v)) { state.view = v; state.focus = null; runQuery(false); }
     else if (v === '') { state.view = 'list'; state.focus = null; runQuery(false); }
   };
   $('g-fc').onclick = e => { const b = e.target.closest('button'); if (!b) return; state.fc = b.dataset.fc; runQuery(false); };
@@ -3283,13 +3298,14 @@
 
   // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
-    if ($('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
+    if ($('pockets').open || $('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
     const k = e.key;
     if (k === '?') { e.preventDefault(); $('keys').click(); return; }
     if (state.tab === 'radar' && lab.key(e)) return;
+    if (state.tab === 'markets' && markets.key(e)) return;
     if (k === 'Escape') {
       if (anyPopOpen()) closePops();
       else if ($('filter-drawer').classList.contains('open')) $('filter-drawer').classList.remove('open');
@@ -3401,13 +3417,13 @@
   // Explicit review marks. A page visit alone never marks a symbol.
   let reviewKey = '', checked = new Set(), undo = [], selectedTv = null;
   function readReview() {
-    const key = 'chartview.v15.review.' + (META.market || 'in');
+    const key = 'chartview.v16.review.' + (META.market || 'in');
     const stamp = key + '|' + META.asof;
     if (reviewKey === stamp) return;
     reviewKey = stamp;
     checked.clear(); undo = [];
     try {
-      const saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(key.replace("v15","v14")));
+      const saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(key.replace("v16","v15")));
       if (saved && saved.date === META.asof) checked = new Set(saved.symbols);
     } catch (_) {}
   }
@@ -3514,13 +3530,14 @@
 
   // Small inline icons stay available without a network connection.
   const glyphs = {
+    markets:'M2 12h20M5 12V5h3v7m3 0v8h3v-8m3 0V2h3v10',
     radar:'M20 9a9 9 0 1 1-5-5M17 12a5 5 0 1 1-5-5M12 12l9-9',
     book:'M5 4a2 2 0 0 1 2-2h12v20H7a2 2 0 0 1-2-2zM5 19a2 2 0 0 1 2-2h12M9 7h6M9 11h4',
     grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     pulse:'M2 12h5l3-9 4 18 3-9h5',
     orbit:'M20 7a9 9 0 1 0 1 8M20 2v5h-5M12 9v6M9 12h6',
     scan:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M6 15l4-5 4 3 4-5',
-    keys:'M2 5h20v15H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
+    keys:'M2 5h20v16H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
     chevron:'M6 9l6 6 6-6', left:'M15 5l-7 7 7 7', right:'M9 5l7 7-7 7',
     filter:'M3 5h18l-7 8v6l-4 2v-8z', search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6',
     expand:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',
@@ -3530,7 +3547,7 @@
   };
   const icon = name => '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="' + glyphs[name] + '"/></svg>';
   const icons = {'#keys':'keys','#display':'sliders','#b-sync-menu':'chevron','#review-menu':'chevron','#mark':'check','#b-prev':'left','#b-next':'right','#b-filter':'filter','#b-focus':'focus','#zen':'expand','.search-box':'search','#sort-icon':'sort'};
-  document.querySelectorAll('#g-tabs button').forEach((b,i) => b.insertAdjacentHTML('afterbegin',icon(['grid','radar','pulse','orbit','scan','book'][i])));
+  document.querySelectorAll('#g-tabs button').forEach((b,i) => b.insertAdjacentHTML('afterbegin',icon(['grid','radar','markets','pulse','orbit','scan','book'][i])));
   Object.entries(icons).forEach(([selector,name]) => {
     const el = document.querySelector(selector);
     if (el.title && !el.textContent.trim()) el.setAttribute('aria-label',el.title);
@@ -3538,11 +3555,24 @@
   });
 
 
-  let queue = {symbols:[], patterns:{}};
+  let gridBase=[], queue = {symbols:[], patterns:{}};
+  const markets=window.createMarkets({
+    $,esc,fmt,fpct,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
+    context:()=>({meta:META,tab:state.tab}),
+    rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
+    charts:(rows,focus,title)=>lab.charts(rows,focus,title)
+  });
+  $('setup-pockets').onclick=()=>markets.strength(activeResults.map(tv=>({tv,main:{id:state.setupId}})),{scope:state.setupScope},'Setups / '+(SETUP_CATALOG.find(m=>m.id===state.setupId)?.name||''));
+  $('grid-pockets').onclick=()=>{
+    if(gridBusy())return;
+    const fromSetup=state.view==='setup';
+    markets.strength(curSyms.map(tv=>({tv,main:{id:patternId({tv})}})),fromSetup?{scope:state.setupScope}:state.view==='queue'&&queue.scope?queue.scope:{base:gridBase},'Current charts');
+  };
   const patternId = s => state.view === 'queue' ? queue.patterns[s.tv] : state.view === 'setup' ? state.setupId : null;
   $('queue-back').onclick = () => switchTab(queue.from);
   const lab = window.createResearch({
     $, esc, priceText, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, switchTab,
+    strength:markets.strength,
     context: () => ({meta:META, catalog:SETUP_CATALOG, seen:checked}),
     list(symbols) {
       if (wls.length >= 60 || symbols.length > 5000) return toast('Watchlist limit reached.');
@@ -3563,8 +3593,8 @@
       saveAlerts();cells.forEach(c=>{if(c.sym?.tv===row.tv)paintHead(c);});
       toast(row.s+' / Daily close crossing above '+priceText(level));
     },
-    async charts(rows, focus, title) {
-      queue = {symbols:rows.map(r => r.tv), patterns:Object.fromEntries(rows.map(r => [r.tv, r.main?.id])), from:state.tab, title};
+    async charts(rows, focus, title, scope=null) {
+      queue = {scope,symbols:rows.map(r => r.tv), patterns:Object.fromEntries(rows.map(r => [r.tv, r.main?.id])), from:state.tab==='chartview'?'markets':state.tab, title};
       state.view = 'queue';
       state.focus = null;
       state.sort = '';
