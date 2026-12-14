@@ -1,0 +1,3 @@
+# Fix a symbol that Yahoo does not know. Format: TradingView symbol,Yahoo symbol
+# Example (remove the # to use it):
+# NSE:M_M,M&M.NS

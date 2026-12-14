@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chartview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fg:#131722; --muted:#787b86; --line:#e0e3eb; --soft:#f0f3fa; --accent:#2962ff; --up:#089981; --down:#f23645; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; color:var(--fg); background:#fff;
+    font:13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Trebuchet MS", Roboto, Ubuntu, sans-serif; }
+  #app { display:flex; flex-direction:column; height:100%; }
+  #bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:6px 10px; border-bottom:1px solid var(--line); background:#fff; }
+  .grp { display:flex; gap:2px; background:var(--soft); border-radius:6px; padding:2px; }
+  .grp button, .btn { border:0; background:transparent; color:var(--fg); padding:5px 11px; border-radius:5px;
+    font:inherit; cursor:pointer; white-space:nowrap; }
+  .grp button:hover, .btn:hover { background:#e3e8f5; }
+  .grp button.on { background:#fff; color:var(--accent); box-shadow:0 0 0 1px var(--line); font-weight:600; }
+  .btn { background:var(--soft); }
+  .btn.on { color:var(--accent); font-weight:600; }
+  .lbl { color:var(--muted); font-size:11px; margin-right:-8px; }
+  #page { min-width:92px; text-align:center; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #q { width:170px; padding:5px 8px; border:1px solid var(--line); border-radius:5px; font:inherit; }
+  #q:focus { outline:1px solid var(--accent); }
+  #spacer { flex:1; }
+  #status { color:var(--muted); font-size:12px; }
+  #grid { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr;
+    gap:1px; background:var(--line); }
+  .cell { position:relative; background:#fff; min-width:0; min-height:0; overflow:hidden; }
+  .chart { position:absolute; inset:0; }
+  .legend { position:absolute; left:10px; top:6px; z-index:5; pointer-events:none; line-height:1.55;
+    background:rgba(255,255,255,.78); padding:1px 4px; border-radius:4px; }
+  .legend a { pointer-events:auto; color:var(--fg); font-weight:700; font-size:14px; text-decoration:none; }
+  .legend a:hover { color:var(--accent); text-decoration:underline; }
+  .legend .meta { color:var(--muted); margin-left:6px; }
+  .legend .px { margin-left:8px; font-weight:600; }
+  .legend .row2 { font-size:12px; font-variant-numeric:tabular-nums; }
+  .legend .row2 span { margin-right:7px; }
+  .legend .k { color:var(--muted); margin-right:2px; }
+  .up { color:var(--up); } .down { color:var(--down); }
+  #issues { display:none; position:absolute; right:10px; top:44px; z-index:20; width:520px; max-height:60vh; overflow:auto;
+    background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.14); padding:10px 12px; }
+  #issues h4 { margin:0 0 6px; font-size:13px; }
+  #issues table { width:100%; border-collapse:collapse; font-size:12px; }
+  #issues td { padding:3px 6px 3px 0; vertical-align:top; border-top:1px solid var(--soft); }
+  .tag { font-size:10px; text-transform:uppercase; color:#fff; border-radius:3px; padding:1px 5px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; }
+  .grp button .dot:last-child { margin-right:0; }
+  .flag { pointer-events:auto; cursor:pointer; margin-left:8px; display:inline-flex; vertical-align:middle; }
+  .flag.off { opacity:.35; cursor:not-allowed; }
+  #pal { position:fixed; display:none; z-index:30; gap:6px; align-items:center; background:#fff; border:1px solid var(--line);
+    border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.14); padding:6px 8px; }
+  #pal button { width:22px; height:22px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px var(--line); cursor:pointer; padding:0; }
+  #pal button.clr { width:auto; height:auto; border-radius:5px; padding:3px 8px; background:var(--soft); border:0; box-shadow:none; font:11px inherit; }
+  #toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#131722; color:#fff; padding:8px 14px;
+    border-radius:6px; display:none; z-index:40; }
+  #empty { display:none; position:absolute; inset:0; z-index:6; align-items:center; justify-content:center; color:var(--muted);
+    background:#fff; font-size:14px; text-align:center; padding:20px; }
+  #wrap { position:relative; flex:1; min-height:0; display:flex; }
+  #wrap #grid { flex:1; }
+  .t-unmapped,.t-failed { background:var(--down); } .t-stale { background:#ff9800; } .t-note { background:var(--muted); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="bar">
+    <span class="lbl">Timeframe</span>
+    <div class="grp" id="g-tf">
+      <button data-tf="D" title="Daily (key D)">D</button>
+      <button data-tf="W" title="Weekly (key W)">W</button>
+      <button data-tf="M" title="Monthly (key M)">M</button>
+    </div>
+    <span class="lbl">Chart</span>
+    <div class="grp" id="g-type">
+      <button data-type="c" title="Candlestick (key C)">Candles</button>
+      <button data-type="ha" title="Heiken Ashi (key H)">Heiken Ashi</button>
+    </div>
+    <button class="btn" id="b-forming" title="Show or hide the unfinished weekly or monthly candle (key F)">Forming candle</button>
+    <span class="lbl">EMA</span>
+    <div class="grp" id="g-ema">
+      <button data-ema="10" title="EMA 10 (key 1)"><i class="dot" style="background:#2962ff"></i>10</button>
+      <button data-ema="20" title="EMA 20 (key 2)"><i class="dot" style="background:#e91e63"></i>20</button>
+      <button data-ema="50" title="EMA 50 (key 3)"><i class="dot" style="background:#ff9800"></i>50</button>
+      <button data-ema="200" title="EMA 200 (key 4)"><i class="dot" style="background:#434651"></i>200</button>
+    </div>
+    <span class="lbl">View</span>
+    <div class="grp" id="g-view">
+      <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
+      <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
+    </div>
+    <div class="grp" id="g-fc"></div>
+    <button class="btn" id="b-export" title="Download the flagged stocks as a TradingView watchlist file">Export flags</button>
+    <div class="grp">
+      <button id="b-prev" title="Previous page (Left arrow)">Prev</button>
+      <button id="b-next" title="Next page (Right arrow)">Next</button>
+    </div>
+    <span id="page"></span>
+    <input id="q" list="symlist" placeholder="Find symbol  ( / )" autocomplete="off">
+    <datalist id="symlist"></datalist>
+    <span id="spacer"></span>
+    <span id="status"></span>
+    <button class="btn" id="b-issues"></button>
+  </div>
+  <div id="wrap"><div id="grid"></div><div id="empty"></div></div>
+  <div id="issues"></div>
+  <div id="pal"></div>
+  <div id="toast"></div>
+</div>
+
+<script>/*__LIB__*/</script>
+<script id="data" type="application/json">__DATA_JSON__</script>
+<script>
+(function () {
+  const DATA = JSON.parse(document.getElementById('data').textContent);
+  const LW = LightweightCharts;
+  const N = DATA.meta.candles, PER = 4, syms = DATA.symbols;
+  const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
+  const TFNAME = { D: '1D', W: '1W', M: '1M' };
+  const EMAS = [10, 20, 50, 200];
+  const ECOL = { 10: '#2962ff', 20: '#e91e63', 50: '#ff9800', 200: '#434651' };
+  const EW = { 10: 1, 20: 1, 50: 2, 200: 2 };
+  const FC = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+  const FHEX = { red: '#f23645', orange: '#ff9800', yellow: '#fbc02d', green: '#089981', blue: '#2962ff', purple: '#9c27b0' };
+
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', fc: 'all', ema: { 10: false, 20: false, 50: true, 200: false } };
+  try {
+    const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
+    Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}) });
+  } catch (e) {}
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, fc: state.fc, ema: state.ema })); } catch (e) {} }
+
+  let flags = {}, flagsOK = false, cur = [], pages = 1;
+  const grid = document.getElementById('grid'), pal = document.getElementById('pal');
+  const cells = [];
+
+  const fmt = x => (x == null ? '-' : x.toFixed(2));
+  const pad = n => String(n).padStart(2, '0');
+  const fmtTime = t => (typeof t === 'string' ? t : t.year + '-' + pad(t.month) + '-' + pad(t.day));
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+  function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 2600); }
+
+  function flagSvg(col) {
+    const c = col ? FHEX[col] : '#9aa0ad';
+    return '<svg width="15" height="15" viewBox="0 0 16 16"><path d="M3 1.5v13" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round" fill="none"/>' +
+      '<path d="M3.8 2.5h9l-2.2 3.2 2.2 3.2h-9z" fill="' + (col ? c : 'none') + '" stroke="' + c + '" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+  }
+
+  for (let i = 0; i < PER; i++) {
+    const cell = document.createElement('div'); cell.className = 'cell';
+    const el = document.createElement('div'); el.className = 'chart';
+    const legend = document.createElement('div'); legend.className = 'legend';
+    const h1 = document.createElement('div'), h2 = document.createElement('div');
+    legend.appendChild(h1); legend.appendChild(h2);
+    cell.appendChild(el); cell.appendChild(legend); grid.appendChild(cell);
+
+    const chart = LW.createChart(el, {
+      autoSize: true,
+      layout: { background: { type: LW.ColorType.Solid, color: '#ffffff' }, textColor: '#131722', fontSize: 11 },
+      grid: { vertLines: { color: '#f0f3fa' }, horzLines: { color: '#f0f3fa' } },
+      rightPriceScale: { borderColor: '#e0e3eb', scaleMargins: { top: 0.14, bottom: 0.2 } },
+      timeScale: { borderColor: '#e0e3eb', timeVisible: false, secondsVisible: false },
+      crosshair: { mode: LW.CrosshairMode.Normal },
+      localization: { locale: 'en-IN' },
+      handleScroll: false, handleScale: false,
+    });
+    const candle = chart.addSeries(LW.CandlestickSeries, {
+      upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
+    });
+    const vol = chart.addSeries(LW.HistogramSeries, {
+      priceScaleId: '', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
+    });
+    vol.priceScale().applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+    const emaS = EMAS.map(n => chart.addSeries(LW.LineSeries, {
+      color: ECOL[n], lineWidth: EW[n], priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    }));
+
+    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, sym: null, bars: [], ema: {} };
+    chart.subscribeCrosshairMove(p => {
+      let idx = -1;
+      if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
+      paintRow(c, idx < 0 ? c.bars.length - 1 : idx);
+    });
+    new ResizeObserver(() => requestAnimationFrame(() => applyRange(c))).observe(el);
+    cells.push(c);
+  }
+
+  function applyRange(c) {
+    const n = c.bars.length;
+    if (!n) return;
+    c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + 2 });
+  }
+
+  function paintHead(c) {
+    const s = c.sym; if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; return; }
+    const url = 'https://in.tradingview.com/chart/?symbol=' + encodeURIComponent(s.tv);
+    const chg = s.chg == null ? '' : (s.chg >= 0 ? '+' : '') + s.chg.toFixed(2) + '%';
+    const chgCls = s.chg != null && s.chg < 0 ? 'down' : 'up';
+    const fl = flags[s.tv];
+    c.h1.innerHTML = '<a href="' + url + '" target="_blank" rel="noopener" title="Open in TradingView">' + s.s + '</a>' +
+      '<span class="meta">' + s.ex + ' &middot; ' + TFNAME[state.tf] + ' &middot; ' + (state.type === 'ha' ? 'Heiken Ashi' : 'Candles') + '</span>' +
+      '<span class="px ' + chgCls + '">' + fmt(s.last) + ' ' + chg + '</span>' +
+      '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
+      (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change)' : 'Add flag') : 'Flags need the local server: start with run.bat or open.bat') + '">' + flagSvg(fl) + '</span>';
+  }
+
+  function paintRow(c, i) {
+    const b = c.bars[i]; if (!b) { c.h2.innerHTML = ''; return; }
+    const cls = b[4] >= b[1] ? 'up' : 'down';
+    let h = '<div class="row2 ' + cls + '"><span class="k">' + b[0] + '</span>' +
+      '<span><span class="k">O</span>' + fmt(b[1]) + '</span><span><span class="k">H</span>' + fmt(b[2]) + '</span>' +
+      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span></div>';
+    const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
+      .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
+    if (ev) h += '<div class="row2">' + ev + '</div>';
+    c.h2.innerHTML = h;
+  }
+
+  function series(s) {
+    const x = s[state.tf], key = state.type === 'ha' ? 'h' : 'c';
+    let b = x[key], v = x.v, e = {};
+    EMAS.forEach(n => { e[n] = x.e[n]; });
+    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
+    EMAS.forEach(n => { e[n] = e[n].slice(-N); });
+    return { b: b.slice(-N), v: v.slice(-N), e };
+  }
+
+  function refilter() {
+    if (state.view === 'list') cur = syms.filter(s => !s.x);
+    else {
+      cur = syms.filter(s => flags[s.tv] && (state.fc === 'all' || flags[s.tv] === state.fc));
+      if (state.fc === 'all') cur.sort((a, b) => FC.indexOf(flags[a.tv]) - FC.indexOf(flags[b.tv]));
+    }
+    pages = Math.max(1, Math.ceil(cur.length / PER));
+    state.page = Math.min(state.page, pages - 1);
+  }
+
+  function paintChips() {
+    const cnt = {}; Object.values(flags).forEach(c => { cnt[c] = (cnt[c] || 0) + 1; });
+    document.getElementById('g-fc').innerHTML = '<button data-fc="all" class="' + (state.fc === 'all' ? 'on' : '') + '">All ' + Object.keys(flags).length + '</button>' +
+      FC.map(c => '<button data-fc="' + c + '" title="' + cap(c) + '" class="' + (state.fc === c ? 'on' : '') + '"><i class="dot" style="background:' + FHEX[c] + '"></i>' + (cnt[c] || 0) + '</button>').join('');
+  }
+
+  function render() {
+    for (let i = 0; i < PER; i++) {
+      const c = cells[i], s = cur[state.page * PER + i];
+      c.cell.style.visibility = s ? 'visible' : 'hidden';
+      c.sym = s || null;
+      if (!s) { c.bars = []; c.ema = {}; continue; }
+      const d = series(s);
+      c.bars = d.b; c.ema = d.e;
+      c.candle.setData(d.b.map(r => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] })));
+      c.vol.setData(d.b.map((r, k) => ({ time: r[0], value: d.v[k], color: r[4] >= r[1] ? UPV : DOWNV })));
+      EMAS.forEach((n, k) => c.emaS[k].setData(state.ema[n] ? d.b.map((r, j) => ({ time: r[0], value: d.e[n][j] })) : []));
+      applyRange(c);
+      paintHead(c); paintRow(c, d.b.length - 1);
+    }
+    const emp = document.getElementById('empty');
+    emp.style.display = cur.length ? 'none' : 'flex';
+    emp.textContent = state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.' : 'No symbols with data.';
+    document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
+    document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
+    document.querySelectorAll('#g-ema button').forEach(b => b.classList.toggle('on', !!state.ema[b.dataset.ema]));
+    document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
+    document.getElementById('g-fc').style.display = state.view === 'flag' ? '' : 'none';
+    document.getElementById('b-export').style.display = state.view === 'flag' ? '' : 'none';
+    document.getElementById('b-forming').classList.toggle('on', state.forming);
+    document.getElementById('b-forming').style.display = state.tf === 'D' ? 'none' : '';
+    document.getElementById('page').textContent = cur.length ? 'Page ' + (state.page + 1) + ' / ' + pages : 'No charts';
+    paintChips(); paintStatus(); save();
+  }
+
+  function paintStatus() {
+    const m = DATA.meta;
+    document.getElementById('status').textContent = 'Data to ' + m.asof + '  |  ' + m.shown + ' charts  |  ' +
+      Object.keys(flags).length + ' flagged' + (flagsOK ? '' : '  |  flags OFF (use run.bat)');
+  }
+
+  function go(p) { state.page = Math.min(pages - 1, Math.max(0, p)); render(); }
+  function setTf(t) { state.tf = t; render(); }
+  function setType(t) { state.type = t; render(); }
+  function setView(v) { state.view = v; state.page = 0; refilter(); render(); }
+  function toggleEma(n) { state.ema[n] = !state.ema[n]; render(); }
+
+  document.querySelectorAll('#g-tf button').forEach(b => b.onclick = () => setTf(b.dataset.tf));
+  document.querySelectorAll('#g-type button').forEach(b => b.onclick = () => setType(b.dataset.type));
+  document.querySelectorAll('#g-ema button').forEach(b => b.onclick = () => toggleEma(b.dataset.ema));
+  document.querySelectorAll('#g-view button').forEach(b => b.onclick = () => setView(b.dataset.view));
+  document.getElementById('g-fc').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    state.fc = b.dataset.fc; state.page = 0; refilter(); render();
+  };
+  document.getElementById('b-forming').onclick = () => { state.forming = !state.forming; render(); };
+  document.getElementById('b-prev').onclick = () => go(state.page - 1);
+  document.getElementById('b-next').onclick = () => go(state.page + 1);
+
+  // flags
+  pal.innerHTML = FC.map(c => '<button data-c="' + c + '" title="' + cap(c) + '" style="background:' + FHEX[c] + '"></button>').join('') + '<button class="clr" data-c="">Clear</button>';
+  grid.addEventListener('click', e => {
+    const f = e.target.closest('.flag'); if (!f) return;
+    e.stopPropagation();
+    if (!flagsOK) { toast('Flags need the local server. Start the page with run.bat or open.bat.'); return; }
+    const r = f.getBoundingClientRect();
+    pal.dataset.cell = f.dataset.cell;
+    pal.style.display = 'flex';
+    pal.style.left = Math.min(r.left, innerWidth - pal.offsetWidth - 8) + 'px';
+    pal.style.top = (r.bottom + 6) + 'px';
+  });
+  pal.addEventListener('click', e => {
+    e.stopPropagation();
+    const b = e.target.closest('button'); if (!b) return;
+    const c = cells[+pal.dataset.cell]; if (!c || !c.sym) return;
+    if (b.dataset.c) flags[c.sym.tv] = b.dataset.c; else delete flags[c.sym.tv];
+    pal.style.display = 'none';
+    saveFlags(); paintHead(c); paintChips(); paintStatus();
+  });
+  document.addEventListener('click', () => { pal.style.display = 'none'; });
+
+  function saveFlags() {
+    fetch('/api/flags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(flags) })
+      .then(r => { if (!r.ok) throw 0; }).catch(() => { toast('Could not save flags. Is the Chartview window still open?'); });
+  }
+
+  document.getElementById('b-export').onclick = () => {
+    const parts = []; let n = 0;
+    FC.forEach(c => {
+      if (state.fc !== 'all' && state.fc !== c) return;
+      const l = Object.keys(flags).filter(k => flags[k] === c);
+      if (l.length) { parts.push('###' + cap(c) + ' flag'); parts.push.apply(parts, l); n += l.length; }
+    });
+    if (!n) { toast('Nothing to export'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([parts.join(',')], { type: 'text/plain' }));
+    a.download = 'chartview_' + state.fc + '_' + DATA.meta.generated.slice(0, 10) + '.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast(n + ' symbols exported. In TradingView: watchlist menu, Import list.');
+  };
+
+  // symbol search (searches the current view)
+  const q = document.getElementById('q'), dl = document.getElementById('symlist');
+  dl.innerHTML = syms.map(s => '<option value="' + s.s + '">').join('');
+  function find() {
+    const v = q.value.trim().toUpperCase(); if (!v) return;
+    let i = cur.findIndex(s => s.s === v || s.tv === v);
+    if (i < 0) i = cur.findIndex(s => s.s.startsWith(v));
+    if (i >= 0) { go(Math.floor(i / PER)); q.blur(); } else toast(v + ' is not in this view');
+  }
+  q.addEventListener('change', find);
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') find(); if (e.key === 'Escape') q.blur(); e.stopPropagation(); });
+
+  // keyboard
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k === 'ArrowRight' || k === 'PageDown') go(state.page + 1);
+    else if (k === 'ArrowLeft' || k === 'PageUp') go(state.page - 1);
+    else if (k === 'Home') go(0);
+    else if (k === 'End') go(pages - 1);
+    else if (k === 'd' || k === 'D') setTf('D');
+    else if (k === 'w' || k === 'W') setTf('W');
+    else if (k === 'm' || k === 'M') setTf('M');
+    else if (k === 'h' || k === 'H') setType('ha');
+    else if (k === 'c' || k === 'C') setType('c');
+    else if (k === 'f' || k === 'F') { state.forming = !state.forming; render(); }
+    else if (k === 'v' || k === 'V') setView(state.view === 'list' ? 'flag' : 'list');
+    else if (k >= '1' && k <= '4') toggleEma(EMAS[+k - 1]);
+    else if (k === 'Escape') pal.style.display = 'none';
+    else if (k === '/') { e.preventDefault(); q.focus(); q.select(); }
+    else return;
+    if (k.startsWith('Arrow') || k.startsWith('Page')) e.preventDefault();
+  });
+
+  // issues
+  const real = DATA.issues.filter(i => i.kind !== 'note');
+  const ib = document.getElementById('b-issues'), ip = document.getElementById('issues');
+  ib.textContent = 'Issues (' + real.length + ')';
+  if (!DATA.issues.length) ib.style.display = 'none';
+  ib.onclick = e => { e.stopPropagation(); ip.style.display = ip.style.display === 'block' ? 'none' : 'block'; };
+  ip.innerHTML = '<h4>Data issues and notes</h4><table>' + DATA.issues.map(i =>
+    '<tr><td><b>' + i.tv + '</b></td><td><span class="tag t-' + i.kind + '">' + i.kind + '</span></td><td>' + i.msg + '</td></tr>').join('') + '</table>';
+
+  // start: load flags from the local server, then draw
+  fetch('/api/flags').then(r => (r.ok ? r.json() : Promise.reject())).then(f => { flags = f; flagsOK = true; })
+    .catch(() => { flagsOK = false; })
+    .then(() => { refilter(); render(); });
+})();
+</script>
+</body>
+</html>

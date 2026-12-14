@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""
+chartview.py  -  local Chartview for TradingView screener exports.
+
+What it does (in this order):
+  1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
+  2. Updates a local SQLite cache of daily OHLCV. It downloads only the missing days.
+  3. Builds Weekly and Monthly candles from the daily data. It computes Heiken Ashi on the FULL history.
+  4. Writes output/chartview.html (one file, works offline) and opens it in your browser.
+
+Usage:
+  python chartview.py                  normal run (update cache, build page, open page)
+  python chartview.py --no-fetch       skip the download, only rebuild the page from the cache
+  python chartview.py --full           download the full history again for every symbol
+  python chartview.py --input FILE     use a specific input file
+  python chartview.py --no-open        do not open the browser
+"""
+import argparse
+import csv
+import json
+import re
+import sqlite3
+import sys
+import time
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+# ----------------------------------------------------------------------------
+# Settings (change here)
+# ----------------------------------------------------------------------------
+CANDLES = 52          # candles shown per chart, for every timeframe
+HISTORY_YEARS = 30    # download depth. HA and EMA 200 (monthly) need a long history to settle
+EMAS = (10, 20, 50, 200)   # EMA lengths, computed on each timeframe's own candles
+COLORS = ("red", "orange", "yellow", "green", "blue", "purple")   # flag colors
+PORT = 8765
+OVERLAP_DAYS = 14     # every update re-downloads this many days to detect splits and bonus issues
+SPLIT_TOL = 0.005     # if an old close changes by more than 0.5 percent, rebuild that symbol
+STALE_DAYS = 7        # a symbol this many days behind the newest data is reported as stale
+WORKERS = 4           # parallel downloads. Lower this if Yahoo blocks you
+
+ROOT = Path(__file__).resolve().parent     # this version folder (code only)
+REPO = ROOT.parent                         # repo folder: shared by all versions
+INPUT_DIR = REPO / "input"                 # TradingView exports
+DATA_DIR = REPO / "data"                   # prices.sqlite, flags.json, symbol_overrides.csv (not in git)
+OUT_DIR = ROOT / "output"
+DB = DATA_DIR / "prices.sqlite"
+OVERRIDES = DATA_DIR / "symbol_overrides.csv"
+OVERRIDES_OLD = ROOT / "symbol_overrides.csv"   # fallback for older setups
+TEMPLATE = ROOT / "template.html"
+LIB = ROOT / "lib" / "lightweight-charts.standalone.production.js"
+OUT_HTML = OUT_DIR / "chartview.html"
+FLAGS = DATA_DIR / "flags.json"
+
+
+# ----------------------------------------------------------------------------
+# 1. Input
+# ----------------------------------------------------------------------------
+SYM_RE = re.compile(r"^(?:([A-Z]+):)?([A-Z0-9&_\-\.]+)$")
+
+
+def newest_input():
+    files = [p for p in INPUT_DIR.glob("*")
+             if p.suffix.lower() in (".xlsx", ".xlsm", ".xls", ".csv", ".txt") and not p.name.startswith("~$")]
+    if not files:
+        sys.exit("No input file found. Put your TradingView export in: %s" % INPUT_DIR)
+    return max(files, key=lambda p: p.stat().st_mtime)
+
+
+def read_symbols(path):
+    """Return a list of 'EXCH:NAME' strings in file order. Handles files with or without a header."""
+    suf = path.suffix.lower()
+    if suf in (".xlsx", ".xlsm", ".xls"):
+        raw = pd.read_excel(path, header=None, dtype=str).fillna("")
+        rows = raw.values.tolist()
+    elif suf == ".csv":
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            rows = [r for r in csv.reader(f) if r]
+    else:
+        text = path.read_text(encoding="utf-8-sig")
+        rows = [[t] for t in re.split(r"[,\r\n]+", text) if t.strip() and not t.strip().startswith("#")]
+
+    col, exch_col, start = 0, None, 0
+    if rows:
+        head = [str(c).strip().lower() for c in rows[0]]
+        for name in ("symbol", "symbols", "ticker"):
+            if name in head:
+                col, start = head.index(name), 1
+                break
+        if "exchange" in head:
+            exch_col = head.index("exchange")
+
+    out, seen = [], set()
+    for r in rows[start:]:
+        if col >= len(r):
+            continue
+        m = SYM_RE.match(str(r[col]).strip().upper())
+        if not m:
+            continue
+        ex, name = m.group(1), m.group(2)
+        if not ex:
+            ex = str(r[exch_col]).strip().upper() if exch_col is not None and exch_col < len(r) and r[exch_col] else "NSE"
+        tv = "%s:%s" % (ex, name)
+        if tv not in seen:
+            seen.add(tv)
+            out.append(tv)
+    return out
+
+
+def read_overrides():
+    """symbol_overrides.csv has two columns: tradingview symbol, yahoo symbol."""
+    ov = {}
+    src = OVERRIDES if OVERRIDES.exists() else OVERRIDES_OLD
+    if src.exists():
+        with open(src, newline="", encoding="utf-8-sig") as f:
+            for r in csv.reader(f):
+                if len(r) >= 2 and ":" in r[0] and not r[0].startswith("#"):
+                    ov[r[0].strip().upper()] = r[1].strip()
+    return ov
+
+
+def candidates(tv, overrides):
+    """Yahoo tickers to try, in order."""
+    if tv in overrides:
+        return [overrides[tv]]
+    ex, name = tv.split(":", 1)
+    variants = [name]
+    if "_" in name:
+        variants += [name.replace("_", "&"), name.replace("_", "-")]
+    first, second = (".BO", ".NS") if ex == "BSE" else (".NS", ".BO")
+    return [v + first for v in variants] + [v + second for v in variants]
+
+
+# ----------------------------------------------------------------------------
+# 2. Cache and download
+# ----------------------------------------------------------------------------
+def open_db():
+    DATA_DIR.mkdir(exist_ok=True)
+    con = sqlite3.connect(str(DB))
+    con.execute("CREATE TABLE IF NOT EXISTS daily(sym TEXT, d TEXT, o REAL, h REAL, l REAL, c REAL, v REAL, "
+                "PRIMARY KEY(sym, d))")
+    con.execute("CREATE TABLE IF NOT EXISTS symbols(tv TEXT PRIMARY KEY, yf TEXT, updated TEXT)")
+    con.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)")
+    con.commit()
+    return con
+
+
+def normalize(df):
+    """Clean a Yahoo frame. Columns become o,h,l,c,v. Index becomes plain dates."""
+    cols = ["o", "h", "l", "c", "v"]
+    if df is None or len(df) == 0:
+        return pd.DataFrame(columns=cols, index=pd.DatetimeIndex([]))
+    d = df[["Open", "High", "Low", "Close", "Volume"]].copy()
+    d.columns = cols
+    idx = pd.to_datetime(d.index)
+    if idx.tz is not None:
+        idx = idx.tz_localize(None)
+    d.index = idx.normalize()
+    d = d[~d.index.duplicated(keep="last")].sort_index()
+    d = d.dropna(subset=["o", "h", "l", "c"])
+    d = d[(d[["o", "h", "l", "c"]] > 0).all(axis=1)]
+    d["v"] = d["v"].fillna(0)
+    d["h"] = d[["o", "h", "l", "c"]].max(axis=1)
+    d["l"] = d[["o", "h", "l", "c"]].min(axis=1)
+    return d
+
+
+def fetch_yahoo(yf_sym, start):
+    """Download daily candles from Yahoo. auto_adjust=False keeps split-adjusted prices
+    WITHOUT dividend adjustment. This is the same basis as TradingView's default."""
+    import yfinance as yf
+    df = yf.Ticker(yf_sym).history(start=start.isoformat(), auto_adjust=False, actions=False)
+    return normalize(df)
+
+
+def retry(fn, tries=3, base=1.5):
+    last = None
+    for i in range(tries):
+        try:
+            return fn()
+        except Exception as e:  # network, rate limit, parse error
+            last = e
+            if i < tries - 1:
+                time.sleep(base * (2 ** i))
+    raise last
+
+
+def adjusted_mismatch(tail, new):
+    """True if old cached closes differ from fresh closes. This means a split or bonus happened."""
+    common = tail.index.intersection(new.index)
+    common = common[common < tail.index[-1]]   # the newest cached day may have been a partial day
+    if len(common) == 0:
+        return False
+    a, b = tail.loc[common, "c"], new.loc[common, "c"]
+    return bool(((a - b).abs() / a).max() > SPLIT_TOL)
+
+
+def process(job):
+    """Runs in a worker thread. No database access here."""
+    time.sleep(0.15)
+    tv, tail, known = job["tv"], job["tail"], job["known"]
+    start_full = date.today() - timedelta(days=365 * HISTORY_YEARS)
+    have_cache = tail is not None and len(tail) > 0 and not job["full"]
+    res = {"tv": tv, "yf": known, "df": None, "replace": bool(job["full"]), "note": "", "error": None}
+
+    cands = [known] if (have_cache and known) else ([known] if known else []) + \
+        [c for c in job["cands"] if c != known]
+    for yfs in cands:
+        try:
+            if have_cache:
+                start = tail.index[-1].date() - timedelta(days=OVERLAP_DAYS)
+                df = retry(lambda: fetch_yahoo(yfs, start))
+            else:
+                df = retry(lambda: fetch_yahoo(yfs, start_full))
+        except Exception as e:
+            res["error"] = str(e)[:160]
+            continue
+        if df is None or len(df) == 0:
+            res["error"] = "no data returned"
+            continue
+        res["yf"], res["error"] = yfs, None
+        if have_cache and adjusted_mismatch(tail, df):
+            try:
+                full = retry(lambda: fetch_yahoo(yfs, start_full))
+                if len(full) > 0:
+                    df, res["replace"] = full, True
+                    res["note"] = "history rebuilt (split or bonus detected)"
+            except Exception as e:
+                res["note"] = "split suspected, rebuild failed: %s" % str(e)[:80]
+        if not have_cache and not res["note"]:
+            base = tv.split(":", 1)[1]
+            if yfs not in (base + ".NS", base + ".BO"):
+                res["note"] = "mapped to %s" % yfs
+            elif tv.startswith("NSE:") and yfs.endswith(".BO"):
+                res["note"] = "NSE ticker not found, using BSE data (%s)" % yfs
+            elif tv.startswith("BSE:") and yfs.endswith(".NS"):
+                res["note"] = "BSE ticker not found, using NSE data (%s)" % yfs
+        res["df"] = df
+        return res
+    return res
+
+
+def update_cache(con, symbols, overrides, full, workers):
+    jobs = []
+    for tv in symbols:
+        row = con.execute("SELECT yf FROM symbols WHERE tv=?", (tv,)).fetchone()
+        known = row[0] if row else None
+        tail = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d DESC LIMIT 15",
+                                 con, params=(tv,))
+        if len(tail):
+            tail.index = pd.to_datetime(tail.pop("d"))
+            tail = tail.sort_index()
+        else:
+            tail = None
+        jobs.append({"tv": tv, "tail": tail, "known": known, "cands": candidates(tv, overrides), "full": full})
+
+    issues, n_ok, n_fail = [], 0, 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for i, res in enumerate(ex.map(process, jobs), 1):
+            tv, df = res["tv"], res["df"]
+            if df is None:
+                n_fail += 1
+                had = con.execute("SELECT COUNT(*) FROM daily WHERE sym=?", (tv,)).fetchone()[0]
+                msg = "download failed (%s)" % (res["error"] or "unknown")
+                issues.append({"tv": tv, "kind": "failed" if had else "unmapped",
+                               "msg": msg + (", showing cached data" if had else ", no data at all")})
+                print("[%3d/%d] %-18s FAILED  %s" % (i, len(jobs), tv, msg))
+                continue
+            if res["replace"]:
+                con.execute("DELETE FROM daily WHERE sym=?", (tv,))
+            before = con.execute("SELECT COUNT(*) FROM daily WHERE sym=?", (tv,)).fetchone()[0]
+            con.executemany(
+                "INSERT OR REPLACE INTO daily VALUES (?,?,?,?,?,?,?)",
+                [(tv, d.strftime("%Y-%m-%d"), float(r.o), float(r.h), float(r.l), float(r.c), float(r.v))
+                 for d, r in df.iterrows()])
+            con.execute("INSERT OR REPLACE INTO symbols VALUES (?,?,?)",
+                        (tv, res["yf"], datetime.now().strftime("%Y-%m-%d %H:%M")))
+            con.commit()
+            after = con.execute("SELECT COUNT(*) FROM daily WHERE sym=?", (tv,)).fetchone()[0]
+            n_ok += 1
+            if res["note"]:
+                issues.append({"tv": tv, "kind": "note", "msg": res["note"]})
+            print("[%3d/%d] %-18s ok  %-16s +%d rows  %s" % (i, len(jobs), tv, res["yf"], after - before, res["note"]))
+    print("Download finished: %d ok, %d failed." % (n_ok, n_fail))
+    return issues
+
+
+# ----------------------------------------------------------------------------
+# 3. Resample and Heiken Ashi
+# ----------------------------------------------------------------------------
+def resample(df, tf, today):
+    """Return (frame, forming_flag). The bar time is the first trading day of the period."""
+    last_date = df.index[-1].date()
+    if tf == "D":
+        return df, False
+    key = df.index.to_period("W-SUN") if tf == "W" else df.index.to_period("M")
+    g = df.groupby(key)
+    out = g.agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"), v=("v", "sum"))
+    first = pd.Series(df.index, index=df.index).groupby(key).first()
+    out.index = pd.DatetimeIndex(first.values)
+    p = key[-1]
+    period_end = (p.start_time + pd.Timedelta(days=4)).date() if tf == "W" else p.end_time.date()
+    forming = (today <= period_end) and (last_date < period_end)
+    return out, forming
+
+
+def heiken_ashi(o, h, l, c):
+    """HA close = (O+H+L+C)/4. HA open = (previous HA open + previous HA close)/2.
+    This is a recursive filter. The start error halves on every bar, so we run it on the full history."""
+    n = len(o)
+    hc = (o + h + l + c) / 4.0
+    ho = np.empty(n)
+    ho[0] = (o[0] + c[0]) / 2.0
+    for i in range(1, n):
+        ho[i] = (ho[i - 1] + hc[i - 1]) / 2.0
+    hh = np.maximum.reduce([h, ho, hc])
+    hl = np.minimum.reduce([l, ho, hc])
+    return ho, hh, hl, hc
+
+
+def pack(frame, with_ha):
+    """Convert the last CANDLES+1 rows to compact lists. The extra row lets the viewer hide a forming candle."""
+    f = frame.iloc[-(CANDLES + 1):]
+    t = [d.strftime("%Y-%m-%d") for d in f.index]
+    if with_ha:
+        a = np.round(np.column_stack(f_ha_cols(frame))[-(CANDLES + 1):], 2)
+    else:
+        a = np.round(f[["o", "h", "l", "c"]].values.astype(float), 2)
+    return [[t[i]] + a[i].tolist() for i in range(len(t))]
+
+
+def f_ha_cols(frame):
+    return heiken_ashi(frame["o"].values.astype(float), frame["h"].values.astype(float),
+                       frame["l"].values.astype(float), frame["c"].values.astype(float))
+
+
+def pack_ema(frame):
+    """EMA on the full history of this timeframe (same recursion as TradingView), last CANDLES+1 values."""
+    c = frame["c"].astype(float)
+    return {str(n): np.round(c.ewm(span=n, adjust=False).mean().values[-(CANDLES + 1):], 2).tolist() for n in EMAS}
+
+
+# ----------------------------------------------------------------------------
+# 3b. Flags (saved in data/flags.json) and the small local server
+# ----------------------------------------------------------------------------
+TV_RE = re.compile(r"^[A-Z0-9_&\-\.]+:[A-Z0-9_&\-\.]+$")
+
+
+def read_flags():
+    try:
+        d = json.loads(FLAGS.read_text(encoding="utf-8"))
+        return {k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)}
+    except Exception:
+        return {}
+
+
+def write_flags(d):
+    DATA_DIR.mkdir(exist_ok=True)
+    tmp = FLAGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    tmp.replace(FLAGS)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, body=b"", ctype="text/plain"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        p = self.path.split("?")[0]
+        if p in ("/", "/index.html") and OUT_HTML.exists():
+            self._send(200, OUT_HTML.read_bytes(), "text/html; charset=utf-8")
+        elif p == "/api/flags":
+            self._send(200, json.dumps(read_flags()).encode(), "application/json")
+        else:
+            self._send(404)
+
+    def do_POST(self):
+        port = self.server.server_port
+        origin = self.headers.get("Origin")
+        if self.path != "/api/flags" or (origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port)):
+            return self._send(403)
+        try:
+            d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
+            self._send(200, b"{}", "application/json")
+        except Exception:
+            self._send(400)
+
+    def log_message(self, *a):
+        pass
+
+
+def serve(port, open_browser):
+    url = "http://127.0.0.1:%d/" % port
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError:
+        print("\nChartview is already running on port %d. The open browser tab shows the new build after a refresh (F5)." % port)
+        if open_browser:
+            webbrowser.open(url)
+        return
+    print("\nChartview is running at %s" % url)
+    print("Keep this window open while you work. Close it to stop. To open the page again later, double-click open.bat.")
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+# ----------------------------------------------------------------------------
+# 4. Build the page
+# ----------------------------------------------------------------------------
+def build(con, symbols, issues, source_name, today, listed):
+    items, market_last, last_dates = [], None, {}
+    for tv in symbols:
+        df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
+        if len(df) == 0:
+            if not any(i["tv"] == tv for i in issues):
+                issues.append({"tv": tv, "kind": "unmapped", "msg": "no data in cache"})
+            continue
+        df.index = pd.to_datetime(df.pop("d"))
+        last_dates[tv] = df.index[-1].date()
+        market_last = max(market_last or last_dates[tv], last_dates[tv])
+        row = con.execute("SELECT yf FROM symbols WHERE tv=?", (tv,)).fetchone()
+        ex, name = tv.split(":", 1)
+        item = {"tv": tv, "ex": ex, "s": name, "yf": row[0] if row else "", "x": 0 if tv in listed else 1,
+                "last": round(float(df["c"].iloc[-1]), 2),
+                "chg": round(float(df["c"].iloc[-1] / df["c"].iloc[-2] - 1) * 100, 2) if len(df) > 1 else None}
+        for tf in ("D", "W", "M"):
+            fr, forming = resample(df, tf, today)
+            item[tf] = {"c": pack(fr, False), "h": pack(fr, True),
+                        "v": [float(x) for x in fr["v"].iloc[-(CANDLES + 1):].tolist()],
+                        "e": pack_ema(fr),
+                        "f": 1 if forming else 0}
+        items.append(item)
+
+    for tv, ld in last_dates.items():
+        if (market_last - ld).days > STALE_DAYS:
+            issues.append({"tv": tv, "kind": "stale", "msg": "last candle is %s, market data goes to %s" % (ld, market_last)})
+
+    payload = {
+        "meta": {"candles": CANDLES, "asof": str(market_last) if market_last else "",
+                 "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "source": source_name,
+                 "total": len(listed), "shown": len(items)},
+        "symbols": items,
+        "issues": issues,
+    }
+    data_json = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
+    html = TEMPLATE.read_text(encoding="utf-8")
+    html = html.replace("/*__LIB__*/", LIB.read_text(encoding="utf-8")).replace("__DATA_JSON__", data_json)
+    OUT_DIR.mkdir(exist_ok=True)
+    OUT_HTML.write_text(html, encoding="utf-8")
+    return len(items)
+
+
+# ----------------------------------------------------------------------------
+def main():
+    ap = argparse.ArgumentParser(description="Local Chartview for TradingView screener exports")
+    ap.add_argument("--input", help="input file (default: newest file in input/)")
+    ap.add_argument("--no-fetch", action="store_true", help="skip download, rebuild page from cache")
+    ap.add_argument("--full", action="store_true", help="download full history again for every symbol")
+    ap.add_argument("--no-open", action="store_true", help="do not open the browser")
+    ap.add_argument("--workers", type=int, default=WORKERS)
+    ap.add_argument("--no-serve", action="store_true", help="only build the page, do not start the local server")
+    ap.add_argument("--port", type=int, default=PORT)
+    a = ap.parse_args()
+
+    path = Path(a.input) if a.input else newest_input()
+    symbols = read_symbols(path)
+    if not symbols:
+        sys.exit("No symbols found in %s" % path)
+    print("Input: %s  (%d symbols)" % (path.name, len(symbols)))
+
+    if not a.no_fetch:
+        try:
+            import yfinance  # noqa: F401
+        except ImportError:
+            sys.exit("yfinance is missing. Run:  pip install yfinance pandas numpy openpyxl")
+
+    con = open_db()
+    issues = []
+    flagged = read_flags()
+    allsyms = symbols + [f for f in flagged if f not in symbols]   # flagged stocks stay up to date too
+    if not a.no_fetch:
+        have = con.execute("SELECT v FROM meta WHERE k='history_years'").fetchone()
+        full = a.full or have is None or have[0] != str(HISTORY_YEARS)
+        if full and not a.full:
+            print("History depth changed to %d years: one-time full download." % HISTORY_YEARS)
+        issues = update_cache(con, allsyms, read_overrides(), full, a.workers)
+        if not any(i["kind"] == "failed" for i in issues):
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('history_years', ?)", (str(HISTORY_YEARS),))
+            con.commit()
+    shown = build(con, allsyms, issues, path.name, date.today(), set(symbols))
+    con.close()
+
+    print("\nBuilt %s  (%d of %d symbols shown)" % (OUT_HTML, shown, len(symbols)))
+    bad = [i for i in issues if i["kind"] != "note"]
+    if bad:
+        print("Issues (%d). The page lists them under the Issues button:" % len(bad))
+        for i in bad:
+            print("  %-18s %-9s %s" % (i["tv"], i["kind"], i["msg"]))
+    if a.no_serve:
+        print("Server not started: flags cannot be saved from this page.")
+    else:
+        serve(a.port, not a.no_open)
+
+
+if __name__ == "__main__":
+    main()
