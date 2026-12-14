@@ -61,7 +61,7 @@ from indicators import (
 # ----------------------------------------------------------------------------
 # Settings
 # ----------------------------------------------------------------------------
-CACHE_SCHEMA = "v13_4"
+CACHE_SCHEMA = "v13_5"
 HISTORY_YEARS = 30
 COLORS = ("red", "orange", "yellow", "green", "blue", "purple")
 PORT = 8765

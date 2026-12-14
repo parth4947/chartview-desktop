@@ -38,6 +38,24 @@ SETUP_CATALOG = [
         "desc": "Prior uptrend (>10W EMA), multi-week pullback (5-40%), turning up (1st or 2+ rising weekly closes within -3% of Swing-High AVWAP) or tight/inside pause week holding >= -1% of AVWAP.",
     },
     {
+        "id": "ha_coil_w",
+        "name": "Weekly HA Coil",
+        "tag": "HA Coil",
+        "desc": "Prior weekly impulse (+22%+ with 2+ strong green HA bars) followed by 3-9 finished tight Weekly HA indecision bars above rising 10W/30W EMA; forming inside box or fresh real-price breakout.",
+    },
+    {
+        "id": "ha_coil_m",
+        "name": "Monthly HA Coil",
+        "tag": "HA Coil",
+        "desc": "Prior monthly impulse (+35%+ with strong green HA bars) followed by 2-6 finished tight Monthly HA indecision bars above rising 10M EMA; forming inside box or fresh real-price breakout.",
+    },
+    {
+        "id": "ha_coil_q",
+        "name": "Quarterly HA Coil",
+        "tag": "HA Coil",
+        "desc": "Prior quarterly impulse (+45%+ with 2+ strong green HA bars) followed by 2-4 finished tight Quarterly HA indecision bars in upper 30% of multi-year range above 10Q/4Q EMA.",
+    },
+    {
         "id": "darvas",
         "name": "Darvas Box",
         "tag": "Base",
@@ -412,6 +430,339 @@ def _classify_stage(c_arr: np.ndarray, pivot: float, ema50_last: float):
     return None
 
 
+
+HA_COIL_CFG = {
+    "W": {
+        "id": "ha_coil_w",
+        "min_bars": 16,
+        "min_pause": 3,
+        "max_pause": 9,
+        "min_imp": 2,
+        "max_imp": 6,
+        "min_run_pct": 22.0,
+        "big_bar_pct": 20.0,
+        "max_box_depth": 22.0,
+        "max_retrace": 0.40,
+        "ema10_floor": 0.97,
+        "form_dist": -12.0,
+        "bo_days": 5,
+        "bo_max_ext": 12.0,
+        "cl_days": 25,
+        "cl_max_ext": 25.0,
+    },
+    "M": {
+        "id": "ha_coil_m",
+        "min_bars": 12,
+        "min_pause": 2,
+        "max_pause": 6,
+        "min_imp": 2,
+        "max_imp": 5,
+        "min_run_pct": 35.0,
+        "big_bar_pct": 30.0,
+        "max_box_depth": 30.0,
+        "max_retrace": 0.42,
+        "ema10_floor": 0.96,
+        "form_dist": -18.0,
+        "bo_days": 15,
+        "bo_max_ext": 18.0,
+        "cl_days": 45,
+        "cl_max_ext": 35.0,
+    },
+    "Q": {
+        "id": "ha_coil_q",
+        "min_bars": 8,
+        "min_pause": 2,
+        "max_pause": 4,
+        "min_imp": 2,
+        "max_imp": 4,
+        "min_run_pct": 45.0,
+        "big_bar_pct": 35.0,
+        "max_box_depth": 35.0,
+        "max_retrace": 0.45,
+        "ema10_floor": 0.95,
+        "form_dist": -22.0,
+        "bo_days": 20,
+        "bo_max_ext": 20.0,
+        "cl_days": 60,
+        "cl_max_ext": 45.0,
+    },
+}
+
+
+def _classify_coil_stage(
+    c_daily: np.ndarray,
+    piv: float,
+    box_lo: float,
+    form_dist: float,
+    bo_days: int,
+    bo_max_ext: float,
+    cl_days: int,
+    cl_max_ext: float,
+    allow_forming: bool = True,
+):
+    if piv <= 0 or len(c_daily) < 10:
+        return None
+    last_c = float(c_daily[-1])
+    dist = (last_c / piv - 1.0) * 100.0
+    if last_c <= piv:
+        if not allow_forming:
+            return None
+        if dist >= form_dist and last_c >= box_lo * 0.99:
+            return ("forming", 0)
+        return None
+    look = min(cl_days + 5, len(c_daily) - 1)
+    bars_since = None
+    for k in range(1, look + 1):
+        if c_daily[-1 - k] <= piv:
+            bars_since = k
+            break
+    if bars_since is None:
+        return None
+    if bars_since <= bo_days and dist <= bo_max_ext:
+        return ("breakout", bars_since)
+    if bars_since <= cl_days and dist <= cl_max_ext:
+        return ("climbing", bars_since)
+    return None
+
+
+def _detect_ha_coil(
+    tf: str,
+    fr: pd.DataFrame,
+    forming: bool,
+    ha: tuple,
+    ema_tf: dict,
+    rsi_sp_tf: np.ndarray,
+    c_daily: np.ndarray,
+    hi_252: float,
+    last_d: str,
+    nd: int,
+):
+    """
+    Detect Higher-Timeframe Heiken Ashi Indecision Consolidation (HA Coil) on W, M, or Q.
+    - Completed bars only for the HA indecision cluster (forming bar never inflates pause count).
+    - Heiken Ashi values evaluate impulse & tight indecision structure; real OHLC prices evaluate
+      EMAs, box boundaries, and breakout stage.
+    """
+    cfg = HA_COIL_CFG[tf]
+    nf = len(fr)
+    if nf < cfg["min_bars"]:
+        return None
+
+    fin_n = nf - 1 if forming else nf
+    if fin_n < (cfg["min_pause"] + cfg["min_imp"] + 1):
+        return None
+
+    fh = fr["h"].to_numpy(dtype=np.float64)
+    fl = fr["l"].to_numpy(dtype=np.float64)
+    fc = fr["c"].to_numpy(dtype=np.float64)
+    ha_o, ha_h, ha_l, ha_c = ha
+    last_c = float(c_daily[-1])
+
+    # Gate 1: Real-close trend context
+    e10 = ema_tf.get(10)
+    e20 = ema_tf.get(20)
+    if tf == "W":
+        if e10 is None or len(e10) != nf:
+            return None
+        e30 = ema_array(fc, 30) if nf >= 30 else (e20 if e20 is not None else e10)
+        e10_now, e30_now = float(e10[-1]), float(e30[-1])
+        if not (math.isfinite(e10_now) and math.isfinite(e30_now)):
+            return None
+        if not (last_c >= e10_now * 0.98 and last_c > e30_now and e10_now >= e30_now):
+            return None
+        if hi_252 > 0 and last_c < hi_252 * 0.75:
+            return None
+        ema_ref = e10
+    elif tf == "M":
+        if e10 is None or len(e10) != nf:
+            return None
+        e10_now = float(e10[-1])
+        if not math.isfinite(e10_now) or not (last_c > e10_now):
+            return None
+        e10_rising = (nf >= 4 and math.isfinite(e10[-4]) and e10_now >= float(e10[-4]))
+        e10_gt_20 = (e20 is not None and len(e20) == nf and math.isfinite(e20[-1]) and e10_now > float(e20[-1]))
+        if not (e10_rising or e10_gt_20):
+            return None
+        if hi_252 > 0 and last_c < hi_252 * 0.75:
+            return None
+        ema_ref = e10
+    else:  # Q
+        ema_ref = e10 if (e10 is not None and len(e10) == nf and nf >= 10) else ema_array(fc, 4)
+        q_ema_now = float(ema_ref[-1])
+        if not math.isfinite(q_ema_now) or not (last_c > q_ema_now):
+            return None
+        my_lo_idx = max(0, nf - 20)
+        my_hi = float(np.max(fh[my_lo_idx:]))
+        my_lo = float(np.min(fl[my_lo_idx:]))
+        if my_hi <= my_lo or ((last_c - my_lo) / (my_hi - my_lo) < 0.70):
+            return None
+
+    # Candidate pause end indices:
+    #   fin_n - 1 : pause ends on last completed bar (eligible for Forming, Breakout, Climbing)
+    #   fin_n - 2 : pause ended 1 completed bar ago and fin_n - 1 was the breakout bar (Breakout / Climbing only)
+    cand_ends = [(fin_n - 1, True)]
+    if fin_n - 2 >= (cfg["min_pause"] + cfg["min_imp"]):
+        cand_ends.append((fin_n - 2, False))
+
+    for p_end, allow_forming in cand_ends:
+        # Prefer the longest valid pause cluster L so the full consolidation box is captured
+        for L in range(cfg["max_pause"], cfg["min_pause"] - 1, -1):
+            p_start = p_end - L + 1
+            if p_start < cfg["min_imp"] + 1:
+                continue
+
+            # Gate 4 (fast pre-check): real-price box containment & stage
+            box_hi = float(np.max(fh[p_start : p_end + 1]))
+            box_lo = float(np.min(fl[p_start : p_end + 1]))
+            if box_hi <= 0 or box_lo <= 0:
+                continue
+            box_depth = (box_hi - box_lo) / box_hi * 100.0
+            if not (1.0 <= box_depth <= cfg["max_box_depth"]):
+                continue
+
+            # Every pause bar's real close must respect the EMA floor
+            ema_ok = True
+            for j in range(p_start, p_end + 1):
+                ej = float(ema_ref[j])
+                if math.isfinite(ej) and fc[j] < ej * cfg["ema10_floor"]:
+                    ema_ok = False
+                    break
+            if not ema_ok:
+                continue
+
+            stg = _classify_coil_stage(
+                c_daily=c_daily,
+                piv=box_hi,
+                box_lo=box_lo,
+                form_dist=cfg["form_dist"],
+                bo_days=cfg["bo_days"],
+                bo_max_ext=cfg["bo_max_ext"],
+                cl_days=cfg["cl_days"],
+                cl_max_ext=cfg["cl_max_ext"],
+                allow_forming=allow_forming,
+            )
+            if stg is None:
+                continue
+
+            # Gate 2: Find a valid prior impulse leg ending at p_start - 1
+            best_imp = None
+            max_m = min(cfg["max_imp"], p_start)
+            for m_imp in range(cfg["min_imp"], max_m + 1):
+                imp_start = p_start - m_imp
+                imp_base = min(float(fl[imp_start]), float(fc[imp_start - 1])) if imp_start > 0 else float(fl[imp_start])
+                imp_peak = float(np.max(fh[imp_start : p_start]))
+                if imp_base <= 0 or imp_peak <= imp_base:
+                    continue
+                run_pct = (imp_peak / imp_base - 1.0) * 100.0
+                if run_pct < cfg["min_run_pct"]:
+                    continue
+                # Ensure impulse finished cleanly upward (not a spike-and-crash)
+                if fc[p_start - 1] < imp_base * (1.0 + cfg["min_run_pct"] * 0.5 / 100.0):
+                    continue
+                # Box ceiling should hold near top of impulse and give back <= max_retrace
+                if box_hi < imp_peak * 0.90:
+                    continue
+                retrace = (imp_peak - box_lo) / (imp_peak - imp_base)
+                if retrace > cfg["max_retrace"]:
+                    continue
+
+                strong_green = 0
+                green_cnt = 0
+                has_big_bar = False
+                green_bodies = []
+                imp_ranges = []
+                for j in range(imp_start, p_start):
+                    hr = float(ha_h[j] - ha_l[j])
+                    hb = float(ha_c[j] - ha_o[j])
+                    if hr <= 0:
+                        continue
+                    imp_ranges.append(hr)
+                    if hb > 0:
+                        green_cnt += 1
+                        green_bodies.append(hb)
+                        lo_wick = float(min(ha_o[j], ha_c[j]) - ha_l[j])
+                        if (hb / hr) >= 0.45 and (lo_wick / hr) <= 0.15:
+                            strong_green += 1
+                        if j > 0 and fc[j - 1] > 0 and ((fc[j] / fc[j - 1] - 1.0) * 100.0) >= cfg["big_bar_pct"]:
+                            has_big_bar = True
+
+                if tf == "M":
+                    imp_ha_ok = (strong_green >= 2) or (has_big_bar and green_cnt >= 2 and strong_green >= 1)
+                else:
+                    imp_ha_ok = (strong_green >= 2)
+                if not imp_ha_ok or not green_bodies:
+                    continue
+
+                avg_imp_body = float(np.mean(green_bodies))
+                avg_imp_rng = float(np.mean(imp_ranges)) if imp_ranges else 0.0
+                if best_imp is None or run_pct > best_imp[0]:
+                    best_imp = (run_pct, avg_imp_body, avg_imp_rng)
+
+            if best_imp is None:
+                continue
+
+            run_pct, avg_imp_body, avg_imp_rng = best_imp
+
+            # Gate 3: Every finished bar in [p_start .. p_end] must be a tight HA indecision bar
+            pause_ok = True
+            has_indecision_core = False
+            for j in range(p_start, p_end + 1):
+                hr = float(ha_h[j] - ha_l[j])
+                hb_signed = float(ha_c[j] - ha_o[j])
+                hb_abs = abs(hb_signed)
+                br = (hb_abs / hr) if hr > 0 else 0.0
+
+                is_small_body = (br <= 0.42)
+                is_shrunk_body = (avg_imp_body > 0) and (hb_abs <= 0.45 * avg_imp_body)
+                is_ha_ib = (j > 0) and (ha_h[j] <= ha_h[j - 1]) and (ha_l[j] >= ha_l[j - 1])
+
+                if not (is_small_body or is_shrunk_body or is_ha_ib):
+                    pause_ok = False
+                    break
+
+                # No waterfall selling guard on red HA bars
+                if hb_signed < 0:
+                    if not (br <= 0.40 or is_ha_ib):
+                        pause_ok = False
+                        break
+                    up_wick_ratio = float(ha_h[j] - ha_o[j]) / hr if hr > 0 else 0.0
+                    if up_wick_ratio <= 0.05 and br > 0.35:
+                        pause_ok = False
+                        break
+
+                if is_small_body or is_ha_ib or (avg_imp_rng > 0 and hr <= 0.65 * avg_imp_rng):
+                    has_indecision_core = True
+
+            if not (pause_ok and has_indecision_core):
+                continue
+
+            # Valid HA Coil match! Build compact note + BananaPatterns-style box geometry
+            rsi_val = float(rsi_sp_tf[-1]) if (rsi_sp_tf is not None and len(rsi_sp_tf)) else np.nan
+            rsi_tag = "RSI+" if (math.isfinite(rsi_val) and rsi_val > 0) else ("RSI-" if math.isfinite(rsi_val) else "")
+            note_parts = ["%d%s coil" % (L, tf), "Box %.1f%%" % box_depth, "Run +%.0f%%" % run_pct]
+            if rsi_tag:
+                note_parts.append(rsi_tag)
+
+            t1_s = fr.index[p_start].strftime("%Y-%m-%d")
+            return {
+                "stage": stg[0],
+                "pivot": round(box_hi, nd),
+                "dist": round((last_c / box_hi - 1.0) * 100.0, 2),
+                "anchor_d": None,
+                "avwap": None,
+                "note": " | ".join(note_parts),
+                "geom": {
+                    "kind": "box",
+                    "t1": t1_s,
+                    "t2": last_d,
+                    "hi": round(box_hi, nd),
+                    "lo": round(box_lo, nd),
+                    "lbl": "%d%s HA Coil %.0f%%" % (L, tf, box_depth),
+                },
+            }
+
+    return None
+
 def detect_setups(
     df: pd.DataFrame,
     w_df: pd.DataFrame,
@@ -420,6 +771,10 @@ def detect_setups(
     ad_20: float,
     tight_ratio: float,
     ath: float,
+    res: dict = None,
+    ha_by_tf: dict = None,
+    ema_by_tf: dict = None,
+    sp_by_tf: dict = None,
 ) -> dict:
     """
     Detect all 10 swing setups and emit minimal geometric coordinates (`geom`) for
@@ -816,6 +1171,27 @@ def detect_setups(
                 }
                 break
 
+    # 11-13. Higher-Timeframe Heiken Ashi Consolidation Coils (Weekly, Monthly, Quarterly)
+    if res is not None and ha_by_tf is not None and ema_by_tf is not None:
+        hi_252_coil = float(np.max(h[-HI_LEN:])) if n >= HI_LEN else float(np.max(h))
+        for c_tf in ("W", "M", "Q"):
+            if c_tf in res and c_tf in ha_by_tf and c_tf in ema_by_tf:
+                fr_tf, is_form_tf = res[c_tf][0], bool(res[c_tf][1])
+                coil_hit = _detect_ha_coil(
+                    tf=c_tf,
+                    fr=fr_tf,
+                    forming=is_form_tf,
+                    ha=ha_by_tf[c_tf],
+                    ema_tf=ema_by_tf[c_tf],
+                    rsi_sp_tf=(sp_by_tf or {}).get(c_tf),
+                    c_daily=c,
+                    hi_252=hi_252_coil,
+                    last_d=last_d,
+                    nd=nd,
+                )
+                if coil_hit is not None:
+                    out[HA_COIL_CFG[c_tf]["id"]] = coil_hit
+
     return out
 
 
@@ -922,6 +1298,7 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
                 chart.update({"g": "ind", "mem": idx_meta["mem"]})
 
     ema_full_by_tf = {}
+    ha_full_by_tf = {}
     for tf in timeframes:
         fr, forming, st, en, _ = res[tf]
         cnt = CANDLES_TF[tf]
@@ -931,6 +1308,7 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
         fc = fr["c"].to_numpy(dtype=np.float64)
 
         ha = heiken_ashi(fo, fh, fl, fc)
+        ha_full_by_tf[tf] = ha
         hd_v, hs_v = hadelta(ha)
 
         ema_dict = {}
@@ -1006,6 +1384,10 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
             ad_20=float(ad_d[-1]) if math.isfinite(ad_d[-1]) else np.nan,
             tight_ratio=float(tr_d[-1]) if math.isfinite(tr_d[-1]) else np.nan,
             ath=ath,
+            res=res,
+            ha_by_tf=ha_full_by_tf,
+            ema_by_tf=ema_full_by_tf,
+            sp_by_tf=sp,
         )
 
     if need_chart and av_anchors:

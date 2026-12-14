@@ -2093,9 +2093,12 @@
     loadSetups(false);
   };
 
+  const SETUP_DEFAULT_TF = { ha_coil_w: 'W', ha_coil_m: 'M', ha_coil_q: 'Q' };
+
   $('b-setup-open-cv').onclick = () => {
     state.view = 'setup';
     state.focus = null;
+    if (SETUP_DEFAULT_TF[state.setupId]) state.tf = SETUP_DEFAULT_TF[state.setupId];
     switchTab('chartview');
     runQuery(false);
   };
@@ -2106,6 +2109,7 @@
       const targetTv = ch.dataset.scChart;
       state.view = 'setup';
       state.focus = null;
+      if (SETUP_DEFAULT_TF[state.setupId]) state.tf = SETUP_DEFAULT_TF[state.setupId];
       switchTab('chartview');
       await runQuery(false);
       const idx = curSyms.indexOf(targetTv);
