@@ -1,40 +1,22 @@
-CHARTVIEW v12 (local viewer for TradingView screener exports)
+CHARTVIEW v13.6 (Upgraded Weekly Rising Cup + AVWAP Detector, RRG Fixes & Scoped Setups)
 
-INSTALL ALONGSIDE v11
-  1. Copy the v12 folder into your main repo folder, right next to v11, data, input, data_us, input_us and config.json.
-  2. Lightweight Charts 5.2.1 is loaded automatically from v12\lib or ..\v11\lib (100% offline).
-  3. Close any older Chartview window first (port 8765 / 8766).
-  4. Run v12\india_run.bat or v12\india_open.bat (US: us_run.bat / us_open.bat).
+INSTALL / UPGRADE OVER v13 / v13.5
+  1. Close any running Chartview black window (port 8765 / 8766).
+  2. Replace your v13 folder with this upgraded v13 folder (keep data, input, data_us, input_us, config.json untouched).
+  3. Run v13\india_open.bat (or india_run.bat).
+     Note: CACHE_SCHEMA bumped to v13_4 so metrics_cache and index_cache refresh once automatically on first open;
+     all subsequent opens return to ~2-second cache-hit speed. v11/v12 rollback stays 100% intact.
 
-WHAT IS NEW IN v12
-  1. Same upfront download workflow, much faster:
-     - india_run.bat downloads all missing/overlap data first (authentic 60-symbol batches, 14-day overlap,
-       weekly 120-day deep split check, holiday flat-candle clean-up, alerts, indices, Drive backup).
-     - ZERO Yahoo downloads while flipping pages. Every chart reads from local SQLite WAL + 256-chart LRU cache.
-     - No 50+ MB static HTML build wait. india_open.bat opens in ~1 second instead of 35-90 seconds.
-     - SQLite WAL mode + batched commits + incremental metrics_cache (100% rollback-safe with v11).
-     - Google Drive backup runs in the background after opening the browser, with 6-try PermissionError retry.
-  2. Live Sync EOD button in Row 1:
-     - Click "Sync EOD" anytime inside the browser to download the latest EOD data, refresh charts/alerts/indices,
-       and back up to Google Drive with live progress and logs.
-     - Use the dropdown next to Sync EOD (or drag-and-drop onto the window) to upload a new export or switch input files.
-  3. Cleaner elite UI with ALL separate toggles preserved:
-     - Row 1: D W M Q, Cand / HA / Line, Grid (includes 3x3), EMA menu, RSI spread, haDelta, Height slider,
-       Sort, Filter, Inside Bar, AVWAP, compact status, Sync EOD.
-     - Row 2: Export list / Flagged / Alerts, Indices / Industries, Watchlists, 52WH, ATH line, Volume menu,
-       Values, Focus, Prev / Next, Page, Search, Issues.
-     - Slide-over Filter Drawer (with Saved Filter Presets) keeps charts visible while you build scans.
-     - Slide-over Sync / Issues Drawer includes One-Click Cliff Resolution (Apply xFactor, Mark Real, Audit RSI).
-
-ALL v11.1 FEATURES AND KEYBOARD SHORTCUTS ARE PRESERVED INTACT
-  Left / Right, PageUp / PageDown  page (or step stocks in Focus view)
-  Home / End  first or last page
-  D W M Q  timeframe       C  candles       H  Heiken Ashi       L  line (real closes)
-  Up / Down arrows  cycle Cand, HA, Line
-  1 2 3 4  EMA 10, 20, 50, 200       R  RSI spread pane     T  haDelta pane
-  [ and ]  indicator pane height     G  next grid (2x2, 3x2, 3x3, 2x1, 1x1)
-  V  next view                       S  legend values       I  Inside Bar     Y  52WH badge
-  X  quick flag hovered chart        A  alerts hovered chart
-  P (or Alt+click bar)  pivot line and AVWAP menu
-  F (or double-click chart)  Focus view (D, W, M, Q linked crosshair)
-  /  find symbol                     Esc  close popovers, drawers or Focus view
+WHAT IS NEW IN v13.6
+  1. Upgraded Weekly Rising Cup + AVWAP (`rising_cup`):
+     - Widened Swing-High AVWAP reclaim floor from -1.5% to -3.0% so emerging candidates appear early.
+     - Branch A (2+ rising weekly closes): wc[-1] > wc[-2] > wc[-3] with close >= -3% of AVWAP -> "AVWAP +X.X%"
+     - Branch B (1st rising weekly close): catches the very first weekly turn up after a 2+ week pullback
+       when close > 10W EMA and >= -3% of AVWAP -> "AVWAP +X.X% | 1W"
+     - Branch C (Tight Consolidation / Inside Week on AVWAP): catches a weekly inside bar or tight pause
+       (>= -1.5% from prior week close) after a rising week while holding >= -1% of AVWAP -> "AVWAP +X.X% | IB"
+     - Exact W-SUN week end boundary for daily peak AVWAP anchor (safe on Monday exchange holidays).
+  2. Includes all v13.5 features & fixes:
+     - DPI-safe StockCharts-style RRG (Std 50/50, Large horizontal scroll, Full stacked), Up/Down spotlight nav,
+       NIFTY 50 / S&P 500 / Universe / Parent benchmarks, Scoped Setup Screens, Pattern Overlays (key O),
+       sortable Setups table + RS 3M column, and backtick (`) chart-type shortcut.

@@ -1,4 +1,4 @@
-/* Chartview v12 - Fast Local Workstation UI (Lightweight Charts v5) */
+/* Chartview v13 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
 (function () {
   const LW = window.LightweightCharts;
   const MAXC = 9;
@@ -19,19 +19,15 @@
   const TFL = { D: 'Daily', W: 'Weekly', M: 'Monthly' };
   const TFRANK = { D: 0, W: 1, M: 2, Q: 3 };
   const FOCUS_TF = ['D', 'W', 'M', 'Q'];
-  // LINE CHART STYLE
   const LN_COL = '#0097a7', LN_WIDTH = 3, CLEAR = 'rgba(0,0,0,0)';
-  // AVWAP STYLE
   const AV_COL = '#b71c1c', AV_WIDTH = 3, AV_MAX = 3;
-  // LINE STYLE (Pivots & ATH)
   const PV_WAIT = '#ff6d00', PV_UP = '#089981', PV_WIDTH = 2, PV_STYLE = LW.LineStyle.LargeDashed;
   const ATH_COL = '#8e24aa', ATH_WIDTH = 1, ATH_STYLE = LW.LineStyle.Solid;
-  // RSI & haDelta STYLE
   const LIME = '#00c853', RSIRED = '#f23645', RAIL_TOP = 0.93;
   const RAILC = { '1': 'rgba(38,166,154,0.85)', '-1': 'rgba(239,83,80,0.85)', '0': 'rgba(150,155,165,0.4)' };
   const RAILNAME = { D: 'Wk', W: 'Mo' };
   const HD_LINE = 'rgba(0,0,0,0.5)', HD_SMA = 'rgba(255,82,82,0.5)';
-  const HD_ZERO_UP = 'rgba(8,153,129,0.9)', HD_ZERO_DN = 'rgba(242,54,69,0.9)', HD_ZERO_W = 4;
+  const HD_ZERO_UP = 'rgba(8,153,129,0.9)', HD_ZERO_DN = 'rgba(242,54,69,0.9)', HD_ZERO_R = 2; // colored zero-line dots (change radius 1-3)
   const HD_BLUE = 'rgba(41,98,255,0.30)', HD_RED = 'rgba(255,82,82,0.30)';
   const TV_LAYOUT = 'CdG6RFvg';
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -42,6 +38,7 @@
   ];
 
   const newFlt = () => ({
+    rskon: false, rskmin: 80, rs3mon: false, rs3mmin: 85, rscon: false, rscmin: 15,
     rson: false, rsd: 'pos', rstf: 'W', rsrun: true,
     hson: false, hsd: 'neg', hstf: 'W',
     son: false, slen: [10, 20], stf: 'D', sdir: 'up',
@@ -55,13 +52,15 @@
     ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0
   });
 
-  // Uses the same localStorage key ('chartview') so existing v11 settings carry over per port (8765 / 8766)
   const state = {
+    tab: 'chartview',
     tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2',
     rsi: true, rh: 25, vals: true, dc: 'green',
     ema: { 10: false, 20: false, 50: true, 200: false },
-    hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true,
-    flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, presets: {}
+    hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, rsb: true,
+    flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, pat: true, presets: {},
+    setupId: 'rising_cup', setupStage: 'all', setupScope: 'all', setupSortKey: 'stage', setupSortDir: 1, showDismissed: false,
+    rrgGroup: 'all', rrgTf: 'W', rrgTail: 6, rrgQuad: 'all', rrgParent: '', rrgBench: 'auto', rrgSize: 'std', rrgSortKey: 'x', rrgSortDir: -1, issKind: 'all'
   };
 
   try {
@@ -74,6 +73,7 @@
     });
     if (!LAYOUTS[state.layout]) state.layout = '2x2';
     if (!TYPES.includes(state.type)) state.type = 'ha';
+    if (!['chartview', 'overview', 'rrg', 'setups'].includes(state.tab)) state.tab = 'chartview';
   } catch (_) {}
 
   function saveState() {
@@ -85,16 +85,17 @@
 
   // Runtime Data Stores
   let NTF = { D: 80, W: 60, M: 52, Q: 52 };
-  let META = {}, INPUT_FILES = [], ISSUES = [];
+  let META = {}, SETUP_CATALOG = [], GROUPS = [], INPUT_FILES = [], ISSUES = [];
   let flags = {}, wls = [], alerts = [], aevents = [], astate = {}, pivots = [], avwaps = [];
   let vers = { flags: '', watchlists: '', alerts: '', pivots: '', avwaps: '' };
   let curSyms = [], symNames = {}, totalInView = 0, pages = 1, PER = 4;
+  let rrgData = { mode: 'groups', nodes: [], dates: [], parent: null, bench_label: '', bench_series: [] }, rrgDates = [], rrgCurIdx = 0, rrgPlayTimer = null, rrgFocus = new Set(), rrgHitTargets = [], rrgLastList = [], setupRows = [], setupCounts = { all: 0, forming: 0, breakout: 0, climbing: 0 }, setupCatalogCounts = {}, setupScopeLabel = 'Full Universe';
   const chartCache = new Map();
   const avc = {}, avPend = new Set();
   const focusSync = { on: false };
   let hov = null, pvOpened = 0, syncTimer = null, querySeq = 0;
 
-  // Helpers (plain ASCII)
+  // Helpers (strictly plain ASCII)
   const $ = id => document.getElementById(id);
   const esc = t => String(t ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const fmt = x => (x == null ? '-' : Number(x).toFixed(2));
@@ -115,7 +116,23 @@
     toast._h = setTimeout(() => { t.style.display = 'none'; }, 2800);
   }
 
-  // Inline Modal (replaces browser prompt)
+  // Master Tab Navigation (Instant zero-reload switching)
+  function switchTab(tabName) {
+    if (tabName !== 'rrg') stopRrgPlay();
+    state.tab = tabName;
+    document.querySelectorAll('#g-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tabName));
+    document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
+    saveState();
+    if (tabName === 'overview') loadOverview();
+    else if (tabName === 'rrg') loadRrg();
+    else if (tabName === 'setups') loadSetups(true);
+    else if (tabName === 'chartview') {
+      requestAnimationFrame(() => cells.forEach(c => { if (c.sym) applyRange(c); }));
+    }
+  }
+  document.querySelectorAll('#g-tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+
+  // Inline Modal
   let modalCb = null;
   function openModal({ title, desc = '', value = '', multiline = false, okText = 'Save', onOk }) {
     $('modal-title').textContent = title;
@@ -144,7 +161,7 @@
     e.stopPropagation();
   });
 
-  // Popovers (screen-fit above/below + internal scroll from v11.1)
+  // Popovers
   const ALL_POPS = ['emp', 'vlp', 'pop-sync', 'pal', 'wlp', 'alp', 'pvp'];
   const anyPopOpen = () => ALL_POPS.some(id => { const el = $(id); return el && el.style.display && el.style.display !== 'none'; });
   function closePops(e) {
@@ -176,7 +193,7 @@
   }
   document.addEventListener('click', closePops);
 
-  // Versioned Persistence API (409 stale-tab protection)
+  // Versioned Persistence API
   const busyPost = {}, againPost = {};
   async function postStore(name, bodyFn, reloadFn, label) {
     if (busyPost[name]) { againPost[name] = [bodyFn, reloadFn, label]; return; }
@@ -205,7 +222,7 @@
     }
   }
 
-  // Primitives: haDelta Fill & Pivot Line Segment
+  // Primitives: haDelta Fill & Pivot Segment
   function fillPolys(rows, X, Y) {
     const out = [];
     for (let j = 1; j < rows.length; j++) {
@@ -287,7 +304,239 @@
     }
   }
 
-  // Reusable Chart Cells (MAXC = 9 for up to 3x3)
+  // Minimal BananaPatterns-style Pattern Shape Overlay Primitive (zOrder: bottom so candles stay 100% crisp)
+  // Styling constants (change here if you want darker/lighter fills):
+  const PAT_FILL_G = 'rgba(8, 153, 129, 0.055)';   // light mint tint for boxes / VCP / cups
+  const PAT_FILL_B = 'rgba(41, 98, 255, 0.055)';   // light blue tint for flags / wedges
+  const PAT_LINE_G = 'rgba(8, 153, 129, 0.72)';    // thin dotted/dashed green border & pivot
+  const PAT_LINE_B = 'rgba(41, 98, 255, 0.68)';    // thin dotted blue trendlines
+  const PAT_PIVOT  = 'rgba(8, 153, 129, 0.85)';    // dashed ceiling pivot line
+  const PAT_LBL    = 'rgba(15, 118, 110, 0.85)';   // quiet corner label
+
+  class PatternOverlay {
+    constructor() {
+      this._spec = null; this._chart = null; this._series = null; this._req = null;
+      this._view = { zOrder: () => 'bottom', renderer: () => ({ draw: target => this._draw(target) }) };
+    }
+    attached(p) { this._chart = p.chart; this._series = p.series; this._req = p.requestUpdate; }
+    detached() { this._chart = null; this._series = null; this._req = null; }
+    updateAllViews() {}
+    paneViews() { return [this._view]; }
+    setSpec(spec) { this._spec = spec; if (this._req) this._req(); }
+    _draw(target) {
+      if (!this._chart || !this._series || !this._spec) return;
+      const sp = this._spec, ts = this._chart.timeScale(), se = this._series;
+      const barX = k => {
+        if (k == null) return null;
+        if (k < 0) return 0;
+        const c = ts.logicalToCoordinate(k);
+        return c == null ? null : c;
+      };
+      const pxY = v => (v == null ? null : se.priceToCoordinate(v));
+
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, hr = sc.horizontalPixelRatio, vr = sc.verticalPixelRatio;
+        const W = sc.bitmapSize.width;
+        const X = x => Math.round(x * hr) + 0.5;
+        const Y = y => Math.round(y * vr) + 0.5;
+        const lw = Math.max(1, Math.round(1.25 * vr));
+        const dotDash = [Math.round(2.5 * vr), Math.round(3.5 * vr)];
+        const pivDash = [Math.round(5.5 * vr), Math.round(4.0 * vr)];
+
+        const drawLabel = (txt, xPx, yPx, col) => {
+          if (!txt) return;
+          ctx.save();
+          ctx.font = '600 ' + Math.round(10 * vr) + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = col || PAT_LBL;
+          ctx.fillText(txt, Math.max(6 * hr, xPx + 4 * hr), Math.max(12 * vr, yPx - 4 * vr));
+          ctx.restore();
+        };
+
+        const drawPivotLine = (x1, yPiv, lbl) => {
+          if (x1 == null || yPiv == null) return;
+          ctx.save();
+          ctx.strokeStyle = PAT_PIVOT;
+          ctx.lineWidth = Math.max(1, Math.round(1.4 * vr));
+          ctx.setLineDash(pivDash);
+          ctx.beginPath();
+          ctx.moveTo(X(x1), Y(yPiv));
+          ctx.lineTo(W, Y(yPiv));
+          ctx.stroke();
+          ctx.restore();
+          if (lbl) drawLabel(lbl, X(x1), Y(yPiv), PAT_LBL);
+        };
+
+        if (sp.kind === 'box' || sp.kind === 'ceiling') {
+          const x1 = barX(sp.k1), x2 = barX(sp.k2), yHi = pxY(sp.hi), yLo = pxY(sp.lo);
+          if (x1 == null || x2 == null || yHi == null || yLo == null) return;
+          const bx1 = X(x1), bx2 = Math.max(bx1 + 6 * hr, X(x2));
+          const by1 = Y(yHi), by2 = Y(yLo);
+          ctx.save();
+          ctx.fillStyle = PAT_FILL_G;
+          ctx.fillRect(bx1, by1, bx2 - bx1, by2 - by1);
+          if (sp.kind === 'box') {
+            ctx.strokeStyle = PAT_LINE_G;
+            ctx.lineWidth = lw;
+            ctx.setLineDash(dotDash);
+            ctx.strokeRect(bx1, by1, bx2 - bx1, by2 - by1);
+          } else {
+            ctx.strokeStyle = PAT_LINE_G;
+            ctx.lineWidth = lw;
+            ctx.setLineDash(dotDash);
+            ctx.beginPath(); ctx.moveTo(bx1, by2); ctx.lineTo(bx2, by2); ctx.stroke();
+          }
+          ctx.restore();
+          drawPivotLine(x1, yHi, sp.lbl);
+        } else if (sp.kind === 'vcp') {
+          const x1 = barX(sp.k1), x2 = barX(sp.k2), yPiv = pxY(sp.piv);
+          if (x1 == null || x2 == null || yPiv == null) return;
+          const pts = (sp.lows || []).map(p => [barX(p[0]), pxY(p[1])]).filter(p => p[0] != null && p[1] != null);
+          if (pts.length >= 2) {
+            ctx.save();
+            ctx.fillStyle = PAT_FILL_G;
+            ctx.beginPath();
+            ctx.moveTo(X(x1), Y(yPiv));
+            ctx.lineTo(X(x2), Y(yPiv));
+            ctx.lineTo(X(pts[pts.length - 1][0]), Y(pts[pts.length - 1][1]));
+            for (let i = pts.length - 2; i >= 0; i--) ctx.lineTo(X(pts[i][0]), Y(pts[i][1]));
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = PAT_LINE_G;
+            ctx.lineWidth = Math.max(1, Math.round(1.5 * vr));
+            ctx.setLineDash(dotDash);
+            ctx.beginPath();
+            ctx.moveTo(X(pts[0][0]), Y(pts[0][1]));
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(X(pts[i][0]), Y(pts[i][1]));
+            ctx.stroke();
+
+            ctx.setLineDash([]);
+            ctx.fillStyle = PAT_LINE_G;
+            pts.forEach(p => {
+              ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), Math.round(2.4 * vr), 0, Math.PI * 2); ctx.fill();
+            });
+            ctx.restore();
+          }
+          drawPivotLine(x1, yPiv, sp.lbl);
+        } else if (sp.kind === 'flag') {
+          const xp1 = barX(sp.kp1), yp1 = pxY(sp.p1), xp2 = barX(sp.kp2), yp2 = pxY(sp.p2);
+          const xf2 = barX(sp.kf2), yfl = pxY(sp.f_lo);
+          if (xp2 == null || yp2 == null || xf2 == null || yfl == null) return;
+          ctx.save();
+          // Faint dotted impulse pole
+          if (xp1 != null && yp1 != null) {
+            ctx.strokeStyle = 'rgba(8, 153, 129, 0.45)';
+            ctx.lineWidth = Math.max(1, Math.round(1.4 * vr));
+            ctx.setLineDash(dotDash);
+            ctx.beginPath(); ctx.moveTo(X(xp1), Y(yp1)); ctx.lineTo(X(xp2), Y(yp2)); ctx.stroke();
+          }
+          // Translucent flag box
+          const bx1 = X(xp2), bx2 = Math.max(bx1 + 6 * hr, X(xf2));
+          const by1 = Y(yp2), by2 = Y(yfl);
+          ctx.fillStyle = PAT_FILL_B;
+          ctx.fillRect(bx1, by1, bx2 - bx1, by2 - by1);
+          ctx.strokeStyle = PAT_LINE_B;
+          ctx.lineWidth = lw;
+          ctx.setLineDash(dotDash);
+          ctx.strokeRect(bx1, by1, bx2 - bx1, by2 - by1);
+          ctx.restore();
+          drawPivotLine(xp2, yp2, sp.lbl);
+        } else if (sp.kind === 'cup_handle') {
+          const xl = barX(sp.kl), yl = pxY(sp.pl), xm = barX(sp.km), ym = pxY(sp.pm);
+          const xr = barX(sp.kr), yr = pxY(sp.pr), xhe = barX(sp.khe), yhlo = pxY(sp.hlo);
+          if (xl == null || yl == null || xm == null || ym == null || xr == null || yr == null) return;
+          ctx.save();
+          // Smooth dotted U-arc along the cup bottom
+          const cpy = 2 * Y(ym) - 0.5 * (Y(yl) + Y(yr));
+          ctx.fillStyle = PAT_FILL_G;
+          ctx.beginPath();
+          ctx.moveTo(X(xl), Y(yl));
+          ctx.quadraticCurveTo(X(xm), cpy, X(xr), Y(yr));
+          ctx.lineTo(X(xl), Y(yl));
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = PAT_LINE_G;
+          ctx.lineWidth = Math.max(1, Math.round(1.5 * vr));
+          ctx.setLineDash(dotDash);
+          ctx.beginPath();
+          ctx.moveTo(X(xl), Y(yl));
+          ctx.quadraticCurveTo(X(xm), cpy, X(xr), Y(yr));
+          ctx.stroke();
+
+          // Shaded handle box
+          if (xhe != null && yhlo != null) {
+            const hx1 = X(xr), hx2 = Math.max(hx1 + 5 * hr, X(xhe));
+            ctx.fillStyle = PAT_FILL_B;
+            ctx.fillRect(hx1, Y(yr), hx2 - hx1, Y(yhlo) - Y(yr));
+            ctx.strokeStyle = PAT_LINE_B;
+            ctx.lineWidth = lw;
+            ctx.strokeRect(hx1, Y(yr), hx2 - hx1, Y(yhlo) - Y(yr));
+          }
+          ctx.restore();
+          drawPivotLine(xl, yr, sp.lbl);
+        } else if (sp.kind === 'wedge') {
+          const xu1 = barX(sp.ku1), yu1 = pxY(sp.u1), xu2 = barX(sp.ku2), yu2 = pxY(sp.u2);
+          const xl1 = barX(sp.kl1), yl1 = pxY(sp.l1), xl2 = barX(sp.kl2), yl2 = pxY(sp.l2);
+          if (xu1 == null || yu1 == null || xu2 == null || yu2 == null || xl1 == null || yl1 == null || xl2 == null || yl2 == null) return;
+          const xEnd = barX(sp.kend) ?? xu2;
+          ctx.save();
+          ctx.fillStyle = PAT_FILL_B;
+          ctx.beginPath();
+          ctx.moveTo(X(xu1), Y(yu1));
+          ctx.lineTo(X(xu2), Y(yu2));
+          ctx.lineTo(X(xl2), Y(yl2));
+          ctx.lineTo(X(xl1), Y(yl1));
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = PAT_LINE_B;
+          ctx.lineWidth = Math.max(1, Math.round(1.5 * vr));
+          ctx.setLineDash(dotDash);
+          ctx.beginPath(); ctx.moveTo(X(xu1), Y(yu1)); ctx.lineTo(X(Math.max(xu2, xEnd)), Y(yu2)); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(X(xl1), Y(yl1)); ctx.lineTo(X(Math.max(xl2, xEnd)), Y(yl2)); ctx.stroke();
+          ctx.restore();
+          drawLabel(sp.lbl, X(Math.min(xu1, xl1)), Y(Math.min(yu1, yu2)), 'rgba(41, 98, 255, 0.82)');
+        } else if (sp.kind === 'rising_cup') {
+          const x1 = barX(sp.k1), xt = barX(sp.ktr), x2 = barX(sp.k2), yPiv = pxY(sp.piv), yLo = pxY(sp.lo);
+          if (x1 == null || xt == null || x2 == null || yPiv == null || yLo == null) return;
+          ctx.save();
+          const cpy = 2 * Y(yLo) - Y(yPiv);
+          ctx.fillStyle = PAT_FILL_G;
+          ctx.beginPath();
+          ctx.moveTo(X(x1), Y(yPiv));
+          ctx.quadraticCurveTo(X(xt), cpy, X(x2), Y(yPiv));
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = PAT_LINE_G;
+          ctx.lineWidth = Math.max(1, Math.round(1.4 * vr));
+          ctx.setLineDash(dotDash);
+          ctx.beginPath();
+          ctx.moveTo(X(x1), Y(yPiv));
+          ctx.quadraticCurveTo(X(xt), cpy, X(x2), Y(yPiv));
+          ctx.stroke();
+          ctx.restore();
+          drawPivotLine(x1, yPiv, sp.lbl);
+        } else if (sp.kind === 'burst') {
+          const xb = barX(sp.kb), yHi = pxY(sp.hi), yLo = pxY(sp.lo);
+          if (xb == null || yHi == null || yLo == null) return;
+          ctx.save();
+          const bw = Math.max(6 * hr, 8 * hr);
+          ctx.fillStyle = 'rgba(8, 153, 129, 0.11)';
+          ctx.fillRect(X(xb) - bw * 0.5, Y(yHi) - 4 * vr, bw, (Y(yLo) - Y(yHi)) + 8 * vr);
+          ctx.strokeStyle = PAT_LINE_G;
+          ctx.lineWidth = lw;
+          ctx.setLineDash(dotDash);
+          ctx.beginPath(); ctx.moveTo(X(xb), Y(yLo)); ctx.lineTo(W, Y(yLo)); ctx.stroke();
+          ctx.restore();
+          drawLabel(sp.lbl, X(xb), Y(yHi), PAT_LBL);
+        }
+      });
+    }
+  }
+
+  // Create Reusable Chart Cells (MAXC = 9)
   const gridEl = $('grid');
   const cells = [];
 
@@ -300,19 +549,19 @@
 
   for (let i = 0; i < MAXC; i++) {
     const cell = document.createElement('div'); cell.className = 'cell';
+    const h1 = document.createElement('div'); h1.className = 'cell-head';
+    const cwrap = document.createElement('div'); cwrap.className = 'chart-wrap';
     const el = document.createElement('div'); el.className = 'chart';
-    const legend = document.createElement('div'); legend.className = 'legend';
-    const h1 = document.createElement('div'); h1.className = 'legend-row1';
-    const h2 = document.createElement('div');
-    legend.appendChild(h1); legend.appendChild(h2);
-    cell.appendChild(el); cell.appendChild(legend);
+    const h2 = document.createElement('div'); h2.className = 'hover-legend';
+    cwrap.appendChild(el); cwrap.appendChild(h2);
+    cell.appendChild(h1); cell.appendChild(cwrap);
     gridEl.appendChild(cell);
 
     const chart = LW.createChart(el, {
       autoSize: true,
       layout: { background: { type: LW.ColorType.Solid, color: '#ffffff' }, textColor: '#131722', fontSize: 11 },
       grid: { vertLines: { color: '#f2f4fa' }, horzLines: { color: '#f2f4fa' } },
-      rightPriceScale: { borderColor: '#e4e7ef', scaleMargins: { top: 0.14, bottom: 0.18 } },
+      rightPriceScale: { borderColor: '#e4e7ef', scaleMargins: { top: 0.08, bottom: 0.18 } },
       timeScale: { borderColor: '#e4e7ef', timeVisible: false, secondsVisible: false },
       crosshair: { mode: LW.CrosshairMode.Normal },
       localization: { locale: 'en-IN' },
@@ -330,6 +579,10 @@
       color: AV_COL, lineWidth: AV_WIDTH, priceLineVisible: false, lastValueVisible: true,
       crosshairMarkerVisible: false, autoscaleInfoProvider: () => null
     }));
+    const prevAvS = chart.addSeries(LW.LineSeries, {
+      color: '#d32f2f', lineWidth: 2, lineStyle: LW.LineStyle.Dashed,
+      priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null
+    });
     const vol = chart.addSeries(LW.HistogramSeries, {
       priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false
     });
@@ -342,7 +595,7 @@
     }));
 
     const c = {
-      i, cell, el, h1, h2, chart, candle, ln, avS, vol, vsma, emaS,
+      i, cell, el, h1, h2, chart, candle, ln, avS, prevAvS, vol, vsma, emaS,
       rs: null, hd: null, ind: '', sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hdv: [], hsv: [], tr: [],
       hi: null, pls: [], pvl: [], pvs: null
     };
@@ -409,7 +662,8 @@
     if (state.hd) {
       const fmt2 = { type: 'custom', formatter: fmtD, minMove: 0.01 };
       const zero = c.chart.addSeries(LW.LineSeries, {
-        lineWidth: HD_ZERO_W, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt2
+        lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: HD_ZERO_R,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt2
       }, pane);
       const line = c.chart.addSeries(LW.LineSeries, {
         color: HD_LINE, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt2,
@@ -507,6 +761,13 @@
     if (un.length) { bCol = un[0].dir === 'above' ? UP : DOWN; bFill = true; bTip = un.length + ' new trigger(s)'; }
     else if (wait.length) { bCol = '#2962ff'; bFill = true; bTip = wait.length + ' alert(s) waiting'; }
 
+    let rsHtml = '';
+    if (state.rsb && !ix && s.rs != null) {
+      const rTip = '12M Weighted RS: ' + s.rs +
+        (s.rs3m != null ? ' | 3M RS: ' + s.rs3m : '') +
+        (s.rs_chg != null ? ' | 1M Delta: ' + (s.rs_chg >= 0 ? '+' : '') + s.rs_chg : '');
+      rsHtml = '<span class="rs-pill' + (s.rs >= 80 ? ' hi' : '') + '" title="' + rTip + '">RS ' + s.rs + '</span>';
+    }
     let whHtml = '';
     if ((state.wh || state.flt.won) && s.pct_52wh != null) {
       whHtml = '<span class="bdg' + (s.pct_52wh >= -5 ? ' up' : '') + '" title="Last close against 52-week high (' + fmt(s.h52) + ')"><span class="k">52WH</span>' + (s.pct_52wh > 0 ? '+' : '') + s.pct_52wh.toFixed(1) + '%</span>';
@@ -522,17 +783,25 @@
         alRow = '<div class="alrow">' + list.map(e => '<span class="bdg ' + (e.dir === 'above' ? 'up' : 'dn') + '"><span class="k">' + evTag(e) + '</span>' + esc(evText(e)) + '</span>').join(' ') + '</div>';
       }
     }
+    let setupInline = '';
+    if (state.view === 'setup' && s.setups && s.setups[state.setupId]) {
+      const hit = s.setups[state.setupId];
+      const stLbl = hit.stage === 'breakout' ? 'Breakout' : cap(hit.stage);
+      setupInline = '<span class="setup-inline"><span class="q-badge st-' + esc(hit.stage) + '">' + esc(stLbl) + '</span>' +
+        (hit.note ? '<span class="muted">' + esc(hit.note) + '</span>' : '') +
+        '<button class="dis-x" data-cv-dis="' + esc(s.tv) + '" title="Remove this stock from the current setup screen">x</button></span>';
+    }
 
     c.h1.innerHTML =
       (ix
         ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (s.g === 'ind' ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
         : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
       '<span class="meta">' + (ix ? s.n + ' stocks' : esc(s.ex)) + ' | ' + TFNAME[tf] + '</span>' +
-      '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml +
+      rsHtml + '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml +
       '<span class="act-icon flag" data-cell="' + c.i + '" title="' + (fl ? 'Flag: ' + fl + ' (click to change)' : 'Quick flag ' + state.dc + ' (key X). Right-click: palette') + '">' + flagSvg(fl) + '</span>' +
       (ix ? '' : '<span class="act-icon wl" data-cell="' + c.i + '" title="' + (il.length ? 'Watchlists: ' + esc(il.join(', ')) : 'Add to watchlist') + '">' + wlSvg(il.length > 0) + '</span>') +
       '<span class="act-icon bell" data-cell="' + c.i + '" title="' + bTip + '">' + bellSvg(bCol, bFill) + '</span>' +
-      alRow;
+      setupInline + alRow;
     paintHv(c, c.hi);
   }
 
@@ -602,6 +871,8 @@
     if (!s) {
       c.pvs.setRows([]);
       c.avS.forEach(ser => ser.setData([]));
+      c.prevAvS.setData([]);
+      if (c.patOv) c.patOv.setSpec(null);
       return;
     }
     const lc = s.D.c[s.D.c.length - 1][4];
@@ -632,6 +903,63 @@
       ser.setData(pts);
       pts.forEach(p => c.pvl.push(p.value));
     });
+
+    // Automatic dashed Swing-High AVWAP preview (skip if AVWAP toggle is off OR saved AVWAP already exists on same anchor day)
+    const alreadySavedAv = s.preview_av && list.some(a => a.d === s.preview_av.d);
+    if (state.av && s.preview_av && s.preview_av.rows && !alreadySavedAv) {
+      const pPts = (s.preview_av.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
+      c.prevAvS.setData(pPts);
+      pPts.forEach(p => c.pvl.push(p.value));
+    } else {
+      c.prevAvS.setData([]);
+    }
+
+    // Minimal BananaPatterns-style Setup Shape Overlay
+    if (!c.patOv) { c.patOv = new PatternOverlay(); try { c.candle.attachPrimitive(c.patOv); } catch (_) {} }
+    drawPatternShape(c, s);
+  }
+
+  function mapDateToBarIdx(bars, isoDate) {
+    if (!isoDate || !bars || !bars.length) return -1;
+    if (isoDate < bars[0][0]) return -1;
+    for (let j = bars.length - 1; j >= 0; j--) {
+      if (bars[j][0] <= isoDate) return j;
+    }
+    return 0;
+  }
+
+  function drawPatternShape(c, s) {
+    if (!c.patOv) return;
+    if (!state.pat || !s || state.view !== 'setup' || !s.setups || !s.setups[state.setupId]) {
+      c.patOv.setSpec(null);
+      return;
+    }
+    const g = s.setups[state.setupId].geom;
+    if (!g) { c.patOv.setSpec(null); return; }
+    const b = c.bars, m = d => mapDateToBarIdx(b, d);
+    let spec = null;
+    if (g.kind === 'box' || g.kind === 'ceiling') {
+      spec = { kind: g.kind, k1: m(g.t1), k2: m(g.t2), hi: g.hi, lo: g.lo, lbl: g.lbl };
+      c.pvl.push(g.hi, g.lo);
+    } else if (g.kind === 'vcp') {
+      spec = { kind: 'vcp', k1: m(g.t1), k2: m(g.t2), piv: g.piv, lows: (g.lows || []).map(p => [m(p[0]), p[1]]), lbl: g.lbl };
+      c.pvl.push(g.piv);
+    } else if (g.kind === 'flag') {
+      spec = { kind: 'flag', kp1: m(g.t_p1), p1: g.p1, kp2: m(g.t_p2), p2: g.p2, kf2: m(g.t_f2), f_lo: g.f_lo, lbl: g.lbl };
+      c.pvl.push(g.p2, g.f_lo);
+    } else if (g.kind === 'cup_handle') {
+      spec = { kind: 'cup_handle', kl: m(g.t_l), pl: g.p_l, km: m(g.t_m), pm: g.p_m, kr: m(g.t_r), pr: g.p_r, khe: m(g.t_he), hlo: g.h_lo, lbl: g.lbl };
+      c.pvl.push(g.p_r, g.p_m);
+    } else if (g.kind === 'wedge') {
+      spec = { kind: 'wedge', ku1: m(g.t_u1), u1: g.u1, ku2: m(g.t_u2), u2: g.u2, kl1: m(g.t_l1), l1: g.l1, kl2: m(g.t_l2), l2: g.l2, kend: m(g.t_end), lbl: g.lbl };
+      c.pvl.push(g.u2, g.l2);
+    } else if (g.kind === 'rising_cup') {
+      spec = { kind: 'rising_cup', k1: m(g.t1), ktr: m(g.t_tr), k2: m(g.t2), piv: g.piv, lo: g.lo, lbl: g.lbl };
+      c.pvl.push(g.piv, g.lo);
+    } else if (g.kind === 'burst') {
+      spec = { kind: 'burst', kb: m(g.t_bar), hi: g.hi, lo: g.lo, lbl: g.lbl };
+    }
+    c.patOv.setSpec(spec);
   }
 
   function renderCell(c, s) {
@@ -685,10 +1013,7 @@
     if (c.hd) {
       c.hd.line.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
       c.hd.sma.setData(d.b.map((r, j) => (d.hs[j] == null ? { time: r[0] } : { time: r[0], value: d.hs[j] })));
-      c.hd.zero.setData(d.b.map((r, j) => {
-        const v = d.hd[j + 1] != null ? d.hd[j + 1] : d.hd[j];
-        return v == null ? { time: r[0] } : { time: r[0], value: 0, color: v > 0 ? HD_ZERO_UP : HD_ZERO_DN };
-      }));
+      c.hd.zero.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: 0, color: d.hd[j] > 0 ? HD_ZERO_UP : HD_ZERO_DN })));
       if (c.hd.prim) c.hd.prim.setRows(d.b.map((r, j) => ({ t: r[0], a: d.hd[j], b: d.hs[j] })).filter(q => q.a != null && q.b != null));
     }
 
@@ -698,19 +1023,21 @@
     paintRow(c, d.b.length - 1);
   }
 
-  // Local-Only Page Fetching (ZERO Yahoo downloads on page flips!) + Silent Prefetch
+  // Local-Only Page Fetching + Silent Prefetch
+  const chartCacheKey = tv => tv + '|' + (state.view === 'setup' ? state.setupId : '');
+
   async function loadPageFromLocal(syms) {
-    const missing = syms.filter(tv => tv && !chartCache.has(tv));
+    const missing = syms.filter(tv => tv && !chartCache.has(chartCacheKey(tv)));
     if (!missing.length) return;
     const r = await fetch('/api/page', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbols: missing })
+      body: JSON.stringify({ symbols: missing, setup_id: state.view === 'setup' ? state.setupId : '' })
     });
     if (!r.ok) return;
     const data = await r.json();
     Object.entries(data.charts || {}).forEach(([tv, obj]) => {
-      chartCache.set(tv, obj);
+      chartCache.set(chartCacheKey(tv), obj);
       if (obj.av) Object.entries(obj.av).forEach(([d, rows]) => { avc[tv + '|' + d] = rows; });
     });
   }
@@ -719,18 +1046,18 @@
     let want = [];
     if (state.focus) {
       const idx = curSyms.indexOf(state.focus);
-      want = [curSyms[idx + 1], curSyms[idx - 1], curSyms[idx + 2]].filter(tv => tv && !chartCache.has(tv));
+      want = [curSyms[idx + 1], curSyms[idx - 1]].filter(tv => tv && !chartCache.has(chartCacheKey(tv)));
     } else {
       const next1 = curSyms.slice((state.page + 1) * PER, (state.page + 2) * PER);
       const prev1 = state.page > 0 ? curSyms.slice((state.page - 1) * PER, state.page * PER) : [];
-      want = [...next1, ...prev1].filter(tv => tv && !chartCache.has(tv));
+      want = [...next1, ...prev1].filter(tv => tv && !chartCache.has(chartCacheKey(tv)));
     }
     if (!want.length) return;
     fetch('/api/page', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbols: want.slice(0, 12) })
+      body: JSON.stringify({ symbols: want.slice(0, 12), setup_id: state.view === 'setup' ? state.setupId : '' })
     }).then(r => r.json()).then(d => {
-      Object.entries(d.charts || {}).forEach(([tv, obj]) => chartCache.set(tv, obj));
+      Object.entries(d.charts || {}).forEach(([tv, obj]) => chartCache.set(chartCacheKey(tv), obj));
     }).catch(() => {});
   }
 
@@ -741,21 +1068,22 @@
 
     for (let i = 0; i < PER; i++) {
       const tv = state.focus ? state.focus : targetSyms[i];
-      const obj = tv ? chartCache.get(tv) : null;
+      const obj = tv ? chartCache.get(chartCacheKey(tv)) : null;
       renderCell(cells[i], obj);
     }
 
     const emp = $('empty');
-    const hasContent = state.focus ? chartCache.has(state.focus) : curSyms.length > 0;
+    const hasContent = state.focus ? chartCache.has(chartCacheKey(state.focus)) : curSyms.length > 0;
     emp.style.display = hasContent ? 'none' : 'flex';
     if (!hasContent) {
       let msg = 'No symbols with data in this view.';
-      if (activeFilterCount() > 0) msg = 'No stocks match the active filter rules. Change or clear them in the Filter drawer.';
-      else if (state.view === 'flag') msg = 'No flagged stocks here yet. Click a flag icon (or press X) on a chart.';
-      else if (state.view === 'wl') msg = 'This watchlist has no stocks with data. Use the bookmark icon on a chart to add one.';
-      else if (state.view === 'alert') msg = 'No alert triggers here. Set one with the bell icon (key A).';
-      else if (state.view === 'idx') msg = 'No indices yet. Put an "IDX Name.csv" file in ' + (META.lists_dir || 'data/lists') + ' and click Sync EOD.';
-      else if (state.view === 'ind') msg = 'No industries yet. Put industries.xlsx in the data folder and click Sync EOD.';
+      if (activeFilterCount() > 0) msg = 'No stocks match the active filter rules.';
+      else if (state.view === 'setup') msg = 'No active candidates in this setup screen.';
+      else if (state.view === 'flag') msg = 'No flagged stocks yet. Click a flag icon (or press X) on a chart.';
+      else if (state.view === 'wl') msg = 'This watchlist has no stocks with data.';
+      else if (state.view === 'alert') msg = 'No alert triggers here.';
+      else if (state.view === 'idx') msg = 'No indices yet. Put "IDX Name.csv" in data/lists and click Sync EOD.';
+      else if (state.view === 'ind') msg = 'No industries yet. Put industries.xlsx in data/ and click Sync EOD.';
       emp.textContent = msg;
     }
 
@@ -773,6 +1101,7 @@
       body: JSON.stringify({
         view: state.view, wl: state.wl, fc: state.fc, alv: state.alv, mem: state.mem,
         flt: state.flt, sort: state.sort, per_page: PER, page: state.page, focus: state.focus,
+        setup_id: state.setupId, setup_stage: state.setupStage, setup_scope: state.setupScope || 'all',
         include_charts: true
       })
     });
@@ -783,7 +1112,7 @@
     totalInView = data.total || 0;
     if (data.asof) META.asof = data.asof;
     Object.entries(data.charts || {}).forEach(([tv, obj]) => {
-      chartCache.set(tv, obj);
+      chartCache.set(chartCacheKey(tv), obj);
       if (obj.av) Object.entries(obj.av).forEach(([d, rows]) => { avc[tv + '|' + d] = rows; });
     });
     pages = Math.max(1, Math.ceil(curSyms.length / PER));
@@ -793,7 +1122,1035 @@
     await renderVisible();
   }
 
-  // Focus View (F or double-click)
+  // =========================================================================
+  // TAB 2: OVERVIEW / MARKET PULSE
+  // =========================================================================
+  async function loadOverview() {
+    const r = await fetch('/api/overview');
+    if (!r.ok) return;
+    const d = await r.json();
+    if (!d.total) {
+      $('ov-sub').textContent = 'No cached stocks yet. Run india_run.bat or Sync EOD.';
+      return;
+    }
+    const b = d.breadth;
+    $('ov-sub').textContent = 'Universe: ' + d.total + ' stocks (' + (d.source || 'cached') + ') | Data as of ' + (d.asof || '-');
+
+    const kpiCard = (label, val, sub, pctBar = null) =>
+      '<div class="kpi-card"><div class="kpi-label">' + label + '</div><div class="kpi-val">' + val + '</div>' +
+      '<div class="kpi-sub">' + sub + '</div>' +
+      (pctBar != null ? '<div class="kpi-bar"><div style="width:' + Math.min(100, Math.max(0, pctBar)) + '%"></div></div>' : '') + '</div>';
+
+    $('ov-kpis').innerHTML =
+      kpiCard('Above 10D / 20D EMA', b.e10 + '% / ' + b.e20 + '%', 'Short-term momentum participation', b.e20) +
+      kpiCard('Above 50D EMA', b.e50 + '%', 'Intermediate trend breadth', b.e50) +
+      kpiCard('Above 200D EMA', b.e200 + '%', 'Long-term bull regime breadth', b.e200) +
+      kpiCard('Above 10W EMA', b.w10 + '%', 'Weekly Stage-2 alignment', b.w10) +
+      kpiCard('Advance / Decline', '<span class="up">' + b.adv + '</span> / <span class="down">' + b.dec + '</span>', 'Latest session gainers vs losers') +
+      kpiCard('52-Week Highs / Lows', '<span class="up">' + b.hi52 + '</span> / <span class="down">' + b.lo52 + '</span>', 'New 252-day highs vs lows');
+
+    // Top rotating sectors
+    if (d.rrg_bench_label) $('ov-sec-title').textContent = 'Top Rotating Sectors & Industries (vs ' + d.rrg_bench_label + ')';
+    const secs = d.top_sectors || [];
+    $('ov-sectors').innerHTML = secs.length
+      ? '<table class="data-table"><thead><tr><th>Group</th><th>Quadrant</th><th>1W %</th><th>1M %</th><th>&gt;10W</th><th>Charts</th></tr></thead><tbody>' +
+        secs.map(s =>
+          '<tr><td><b>' + esc(s.name) + '</b> <span class="muted">(' + s.n + ')</span></td>' +
+          '<td><span class="q-badge q-' + s.quad + '">' + s.quad + '</span></td>' +
+          '<td class="' + ((s.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(s.p1w) + '</td>' +
+          '<td class="' + ((s.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(s.p1m) + '</td>' +
+          '<td>' + s.br[0] + '/' + s.br[1] + '</td>' +
+          '<td><button class="btn btn-sm" data-open-rrg="' + esc(s.tv) + '">RRG</button> <button class="btn btn-sm btn-primary" data-open-group="' + esc(s.tv) + '" data-gtype="' + esc(s.g) + '" data-glist="' + esc(s.list) + '">Charts</button></td></tr>'
+        ).join('') + '</tbody></table>'
+      : '<div class="muted">Add IDX lists in data/lists or industries.xlsx in data/ to track sector rotation.</div>';
+
+    // Setup summary cards
+    const cards = d.setups || [];
+    const uniqSetups = d.unique_setups != null ? d.unique_setups : cards.reduce((acc, x) => acc + x.total, 0);
+    $('tab-setups-cnt').style.display = uniqSetups ? '' : 'none';
+    $('tab-setups-cnt').textContent = uniqSetups;
+
+    $('ov-setups').innerHTML = cards.map(c =>
+      '<div class="setup-card" data-goto-setup="' + esc(c.id) + '">' +
+      '<div class="setup-card-top"><span class="setup-card-title">' + esc(c.name) + '</span><span class="setup-tag">' + esc(c.tag) + '</span></div>' +
+      '<div class="setup-counts"><span>Total: <b>' + c.total + '</b></span><span class="up">Brk: ' + c.breakout + '</span><span style="color:var(--accent)">Form: ' + c.forming + '</span><span class="muted">Climb: ' + c.climbing + '</span></div>' +
+      '<div class="setup-samples">' + (c.sample.length ? esc(c.sample.join(', ')) : 'No active matches') + '</div></div>'
+    ).join('');
+  }
+
+  $('b-ov-open-charts').onclick = () => { state.view = 'list'; switchTab('chartview'); runQuery(false); };
+  $('b-ov-to-rrg').onclick = () => switchTab('rrg');
+  $('b-ov-to-setups').onclick = () => switchTab('setups');
+  $('ov-sectors').addEventListener('click', e => {
+    const rb = e.target.closest('[data-open-rrg]');
+    if (rb) { openParentInRrg(rb.dataset.openRrg); return; }
+    const b = e.target.closest('[data-open-group]'); if (!b) return;
+    openGroupInChartView(b.dataset.openGroup, b.dataset.gtype, b.dataset.glist);
+  });
+  $('ov-setups').addEventListener('click', e => {
+    const c = e.target.closest('[data-goto-setup]'); if (!c) return;
+    state.setupId = c.dataset.gotoSetup;
+    state.setupStage = 'all';
+    state.setupScope = 'all';
+    switchTab('setups');
+  });
+
+  function openGroupInChartView(tv, gtype, listName) {
+    state.focus = null;
+    if (gtype === 'ind') { state.view = 'mem'; state.mem = tv; }
+    else { state.view = 'wl'; state.wl = listName; }
+    switchTab('chartview');
+    runQuery(false);
+  }
+
+  // =========================================================================
+  // TAB 3: STOCKCHARTS-STYLE JdK RRG (NIFTY50/SP500, Up/Down Nav, Resize, Sortable Headers)
+  // =========================================================================
+  function stopRrgPlay() {
+    if (rrgPlayTimer) { clearInterval(rrgPlayTimer); rrgPlayTimer = null; }
+    const pb = $('b-rrg-play');
+    if (pb) pb.textContent = 'Play';
+  }
+
+  function openParentInRrg(parentKey) {
+    stopRrgPlay();
+    state.rrgParent = parentKey;
+    state.rrgBench = 'auto';
+    state.rrgQuad = 'all';
+    rrgFocus.clear();
+    switchTab('rrg');
+  }
+
+  function applyRrgSize() {
+    const lay = $('rrg-layout');
+    if (!lay) return;
+    const sz = ['std', 'lg', 'full'].includes(state.rrgSize) ? state.rrgSize : 'std';
+    state.rrgSize = sz;
+    lay.classList.remove('sz-std', 'sz-lg', 'sz-full');
+    lay.classList.add('sz-' + sz);
+    document.querySelectorAll('#rrg-size button').forEach(b => b.classList.toggle('on', b.dataset.sz === sz));
+    requestAnimationFrame(() => {
+      if (state.tab === 'rrg') {
+        drawBenchmarkStrip();
+        drawSmoothRrgCanvas(rrgLastList);
+      }
+    });
+  }
+
+  function syncRrgToolbar() {
+    const inMembers = !!state.rrgParent;
+    const mktName = rrgData.market_bench_name || META.bench_name || (META.market === 'us' ? 'S&P 500' : 'NIFTY 50');
+    const effBench = rrgData.bench || state.rrgBench;
+
+    $('rrg-group').style.display = inMembers ? 'none' : '';
+    $('rrg-crumb').style.display = inMembers ? 'inline-flex' : 'none';
+    $('b-rrg-open-cv').style.display = inMembers ? '' : 'none';
+    $('b-rrg-open-setups').style.display = inMembers ? '' : 'none';
+    $('b-rrg-bench-mkt').textContent = 'vs ' + mktName + (rrgData.has_market_bench === false ? ' (Fetch)' : '');
+    $('b-rrg-bench-par').style.display = (inMembers && rrgData.has_parent_bench) ? '' : 'none';
+    $('rrg-main-title').textContent = inMembers ? 'Component Rotation (RRG)' : 'Sector & Industry Rotation (RRG)';
+
+    document.querySelectorAll('#rrg-group button').forEach(b => b.classList.toggle('on', b.dataset.g === state.rrgGroup));
+    document.querySelectorAll('#rrg-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.rrgTf));
+    document.querySelectorAll('#rrg-bench button').forEach(b => b.classList.toggle('on', b.dataset.b === effBench));
+    document.querySelectorAll('#rrg-quads button').forEach(b => b.classList.toggle('on', b.dataset.q === state.rrgQuad));
+    document.querySelectorAll('#rrg-size button').forEach(b => b.classList.toggle('on', b.dataset.sz === state.rrgSize));
+    $('rrg-tail').value = String(state.rrgTail);
+
+    // Sort indicator arrows on column headers
+    document.querySelectorAll('#rrg-thead th.sortable').forEach(th => {
+      const k = th.dataset.rsort;
+      const on = k === state.rrgSortKey;
+      th.classList.toggle('on', on);
+      const ind = th.querySelector('.sort-ind');
+      if (ind) ind.textContent = on ? (state.rrgSortDir > 0 ? '^' : 'v') : '';
+    });
+
+    // Populate Watchlist RRG selector
+    const wsel = $('rrg-wl-sel');
+    wsel.innerHTML = '<option value="">Watchlist in RRG...</option>' +
+      wls.map(l => '<option value="WL:' + esc(l.name) + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('');
+    wsel.value = state.rrgParent.startsWith('WL:') ? state.rrgParent : '';
+
+    if (inMembers && rrgData.parent) {
+      $('rrg-crumb-name').textContent = rrgData.parent.name + ' (' + rrgData.nodes.length + ' stocks | vs ' + (rrgData.bench_label || mktName) + ')';
+      $('rrg-list-title').textContent = rrgData.parent.name + ' Constituents';
+    } else {
+      $('rrg-list-title').textContent = 'Sector & Industry Rankings';
+    }
+
+    // Focus Spotlight bar
+    const fbar = $('rrg-focus-bar');
+    if (rrgFocus.size > 0) {
+      const names = [...rrgFocus].map(tv => {
+        const nd = (rrgData.nodes || []).find(x => x.tv === tv);
+        return nd ? nd.name : tv.split(':')[1];
+      });
+      $('rrg-focus-label').textContent = 'Focused: ' + names.slice(0, 2).join(', ') + (names.length > 2 ? ' +' + (names.length - 2) : '');
+      const singleNode = rrgFocus.size === 1 ? (rrgData.nodes || []).find(x => x.tv === [...rrgFocus][0]) : null;
+      $('b-rrg-focus-mem').style.display = (!inMembers && singleNode) ? '' : 'none';
+      $('b-rrg-focus-setups').style.display = (!inMembers && singleNode) ? '' : 'none';
+      fbar.style.display = 'inline-flex';
+    } else {
+      fbar.style.display = 'none';
+    }
+  }
+
+  async function loadRrg() {
+    stopRrgPlay();
+    const qs = new URLSearchParams({
+      group: state.rrgGroup,
+      tf: state.rrgTf,
+      tail: state.rrgTail,
+      parent: state.rrgParent || '',
+      bench: state.rrgBench || 'auto',
+      history: state.rrgTf === 'D' ? '60' : '52'
+    });
+    const r = await fetch('/api/rrg?' + qs.toString());
+    if (!r.ok) return;
+    rrgData = await r.json();
+    rrgDates = rrgData.dates || [];
+    rrgCurIdx = Math.max(0, rrgDates.length - 1);
+    const sl = $('rrg-slider');
+    sl.min = '0';
+    sl.max = String(Math.max(0, rrgDates.length - 1));
+    sl.value = String(rrgCurIdx);
+    const validSet = new Set((rrgData.nodes || []).map(n => n.tv));
+    [...rrgFocus].forEach(k => { if (!validSet.has(k)) rrgFocus.delete(k); });
+    applyRrgSize();
+    syncRrgToolbar();
+    renderRrgFrame();
+  }
+
+  const QUAD_RANK = { Leading: 4, Improving: 3, Weakening: 2, Lagging: 1 };
+
+  function sortRrgList(list) {
+    const k = state.rrgSortKey || 'x';
+    const dir = state.rrgSortDir || -1;
+    const valOf = n => {
+      if (k === 'name') return (n.name || '').toLowerCase();
+      if (k === 'quad') return QUAD_RANK[n.quad] || 0;
+      if (k === 'x') return n.cx;
+      if (k === 'y') return n.cy;
+      if (k === 'tchg') return n.tchg;
+      if (k === 'p1w') return n.p1w;
+      if (k === 'p1m') return n.p1m;
+      if (k === 'br') return n.br_pct;
+      if (k === 'rs') return n.med_rs;
+      return n.cx;
+    };
+    list.sort((a, b) => {
+      const va = valOf(a), vb = valOf(b);
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === 'string') return va.localeCompare(vb, 'en', { numeric: true, sensitivity: 'base' }) * dir;
+      return (va - vb) * dir || (b.cx - a.cx);
+    });
+    return list;
+  }
+
+  function activeRrgSnapshots() {
+    const q = ($('rrg-search').value || '').trim().toUpperCase();
+    const activeDate = rrgDates[rrgCurIdx] || '';
+    const tailN = Math.max(2, +state.rrgTail || 6);
+    const out = [];
+    (rrgData.nodes || []).forEach(n => {
+      if (q && !n.name.toUpperCase().includes(q) && !n.tv.toUpperCase().includes(q)) return;
+      const ser = n.series || n.tail || [];
+      let endIdx = ser.length - 1;
+      if (activeDate) {
+        endIdx = -1;
+        for (let i = ser.length - 1; i >= 0; i--) {
+          if (ser[i][0] <= activeDate) { endIdx = i; break; }
+        }
+      }
+      if (endIdx < 1) return;
+      const tail = ser.slice(Math.max(0, endIdx - tailN + 1), endIdx + 1);
+      const head = tail[tail.length - 1];
+      const startPt = tail[0];
+      const cx = head[1], cy = head[2];
+      const tchg = (head[3] != null && startPt[3] != null && startPt[3] > 0)
+        ? ((head[3] / startPt[3] - 1.0) * 100.0)
+        : null;
+      const quad = cx >= 100 && cy >= 100 ? 'Leading' : (cx >= 100 ? 'Weakening' : (cy < 100 ? 'Lagging' : 'Improving'));
+      if (state.rrgQuad !== 'all' && quad !== state.rrgQuad && !rrgFocus.has(n.tv)) return;
+      out.push(Object.assign({}, n, { cx, cy, quad, tchg, activeTail: tail }));
+    });
+    return sortRrgList(out);
+  }
+
+  function drawBenchmarkStrip() {
+    const canvas = $('rrg-bench-canvas');
+    const strip = $('rrg-bench-strip');
+    if (!canvas || !strip) return;
+    const pts = rrgData.bench_series || [];
+    const activeDate = rrgDates[rrgCurIdx] || '';
+    if (pts.length < 2) {
+      strip.style.display = 'none';
+      return;
+    }
+    strip.style.display = 'flex';
+    const lastIdx = activeDate ? Math.max(0, pts.findIndex(p => p[0] >= activeDate)) : (pts.length - 1);
+    const curPt = pts[lastIdx < 0 ? pts.length - 1 : lastIdx];
+    const firstVal = pts[0][1], curVal = curPt[1];
+    const chg = firstVal > 0 ? ((curVal / firstVal - 1) * 100) : 0;
+    $('rrg-bench-meta').textContent = (rrgData.bench_label || 'Benchmark') + '  ' + fmt(curVal) + ' (' + (chg >= 0 ? '+' : '') + chg.toFixed(1) + '%)';
+
+    const wrap = $('rrg-bench-canvas-wrap') || canvas.parentElement;
+    const rect = wrap.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(120, Math.min(Math.floor(rect.width), window.innerWidth));
+    const H = Math.max(22, Math.min(Math.floor(rect.height), 40));
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    const vals = pts.map(p => p[1]);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const span = Math.max(1e-6, hi - lo);
+    const toX = i => 4 + (i / (pts.length - 1)) * (W - 8);
+    const toY = v => (H - 4) - ((v - lo) / span) * (H - 8);
+
+    // Subtle area fill + line
+    ctx.beginPath();
+    pts.forEach((p, i) => { if (i === 0) ctx.moveTo(toX(i), toY(p[1])); else ctx.lineTo(toX(i), toY(p[1])); });
+    ctx.strokeStyle = '#3b4a66';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Vertical marker at active time-travel date
+    const mIdx = lastIdx < 0 ? pts.length - 1 : lastIdx;
+    const mx = toX(mIdx), my = toY(pts[mIdx][1]);
+    ctx.strokeStyle = '#2962ff';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(mx, 1); ctx.lineTo(mx, H - 1); ctx.stroke();
+    ctx.fillStyle = '#2962ff';
+    ctx.beginPath(); ctx.arc(mx, my, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function renderRrgFrame(scrollFocusedRow = false) {
+    const activeDate = rrgDates[rrgCurIdx] || '';
+    const isLatest = rrgCurIdx >= rrgDates.length - 1;
+    $('rrg-date-pill').textContent = activeDate ? (activeDate + (isLatest ? ' (Latest)' : '')) : 'No data';
+    $('rrg-slider').value = String(rrgCurIdx);
+    syncRrgToolbar();
+
+    const list = activeRrgSnapshots();
+    rrgLastList = list;
+    drawBenchmarkStrip();
+    drawSmoothRrgCanvas(list);
+    const hasFocus = rrgFocus.size > 0;
+    const inMembers = rrgData.mode === 'members';
+
+    $('rrg-tbody').innerHTML = list.map(n => {
+      const isFoc = rrgFocus.has(n.tv);
+      const rowCls = 'rrg-row' + (isFoc ? ' focused' : (hasFocus ? ' dimmed' : ''));
+      const actions = inMembers
+        ? '<button class="btn btn-sm btn-primary" data-rrg-stock="' + esc(n.tv) + '">Chart</button>'
+        : '<button class="btn btn-sm" data-rrg-drill="' + esc(n.tv) + '" title="View constituent stocks in RRG">RRG</button> ' +
+          '<button class="btn btn-sm" data-rrg-setups="' + esc(n.tv) + '" data-gtype="' + esc(n.g) + '" title="Scan constituents in Setups &amp; Screens">Setups</button> ' +
+          '<button class="btn btn-sm btn-primary" data-rrg-mem="' + esc(n.tv) + '" data-gtype="' + esc(n.g) + '" data-glist="' + esc(n.list) + '" title="Open constituents in ChartView">Charts</button>';
+      return '<tr class="' + rowCls + '" data-rrg-tv="' + esc(n.tv) + '">' +
+        '<td><b>' + esc(n.name) + '</b>' + (inMembers ? '' : ' <span class="muted">(' + n.n + ')</span>') + '</td>' +
+        '<td><span class="q-badge q-' + n.quad + '">' + n.quad + '</span></td>' +
+        '<td><b>' + n.cx.toFixed(2) + '</b></td>' +
+        '<td>' + n.cy.toFixed(2) + '</td>' +
+        '<td class="' + ((n.tchg || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.tchg) + '</td>' +
+        '<td class="' + ((n.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1w) + '</td>' +
+        '<td class="' + ((n.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1m) + '</td>' +
+        '<td>' + (inMembers ? (n.br[0] ? '<span class="up">Yes</span>' : '<span class="muted">No</span>') : (n.br[0] + '/' + n.br[1])) + '</td>' +
+        '<td>' + (n.med_rs != null ? n.med_rs : '-') + '</td>' +
+        '<td>' + actions + '</td></tr>';
+    }).join('') || '<tr><td colspan="10" class="muted">No items match this filter.</td></tr>';
+
+    // Scroll ONLY inside the table box itself (never scrolls the outer page away from the RRG chart!)
+    if (scrollFocusedRow && rrgFocus.size === 1) {
+      const focRow = $('rrg-tbody').querySelector('tr.focused');
+      const tw = $('rrg-table-wrap');
+      if (focRow && tw && tw.scrollHeight > tw.clientHeight + 2) {
+        const rowTop = focRow.offsetTop - 32;
+        const rowBot = focRow.offsetTop + focRow.offsetHeight;
+        if (rowTop < tw.scrollTop) tw.scrollTop = Math.max(0, rowTop);
+        else if (rowBot > tw.scrollTop + tw.clientHeight) tw.scrollTop = rowBot - tw.clientHeight;
+      }
+    }
+  }
+
+  function stepRrgFocus(delta) {
+    if (!rrgLastList.length) return;
+    let nextIdx = delta > 0 ? 0 : rrgLastList.length - 1;
+    if (rrgFocus.size > 0) {
+      const curTv = [...rrgFocus][0];
+      const curIdx = rrgLastList.findIndex(n => n.tv === curTv);
+      if (curIdx >= 0) {
+        nextIdx = (curIdx + delta + rrgLastList.length) % rrgLastList.length;
+      }
+    }
+    rrgFocus.clear();
+    rrgFocus.add(rrgLastList[nextIdx].tv);
+    renderRrgFrame(true);
+  }
+
+  // Catmull-Rom to Cubic Bezier smooth curve helper
+  function strokeCatmullRom(ctx, pts) {
+    if (pts.length < 2) return;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    if (pts.length === 2) {
+      ctx.lineTo(pts[1][0], pts[1][1]);
+      ctx.stroke();
+      return;
+    }
+    const tension = 0.5;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const cp1x = p1[0] + (p2[0] - p0[0]) * tension / 3;
+      const cp1y = p1[1] + (p2[1] - p0[1]) * tension / 3;
+      const cp2x = p2[0] - (p3[0] - p1[0]) * tension / 3;
+      const cp2y = p2[1] - (p3[1] - p1[1]) * tension / 3;
+      ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2[0], p2[1]);
+    }
+    ctx.stroke();
+  }
+
+  function drawArrowHead(ctx, x1, y1, x2, y2, size, color) {
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.save();
+    ctx.translate(x2, y2);
+    ctx.rotate(ang);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(2, 0);
+    ctx.lineTo(-size, -size * 0.58);
+    ctx.lineTo(-size * 0.72, 0);
+    ctx.lineTo(-size, size * 0.58);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSmoothRrgCanvas(nodes) {
+    const canvas = $('rrg-canvas');
+    if (!canvas) return;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.max(320, Math.min(Math.floor(rect.width), window.innerWidth));
+    const H = Math.max(320, Math.min(Math.floor(rect.height), window.innerHeight));
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    // Stable symmetric axis bounds around (100, 100)
+    let maxDev = 2.6;
+    const refNodes = rrgFocus.size > 0 ? nodes.filter(n => rrgFocus.has(n.tv)) : (rrgData.nodes || nodes);
+    refNodes.forEach(n => {
+      const pts = rrgFocus.size > 0 ? (n.activeTail || []) : (n.series || n.tail || []).slice(-24);
+      pts.forEach(pt => {
+        maxDev = Math.max(maxDev, Math.abs(pt[1] - 100) * 1.15, Math.abs(pt[2] - 100) * 1.15);
+      });
+    });
+    maxDev = Math.min(12, Math.max(2.8, Math.ceil(maxDev * 2) / 2));
+    const minX = 100 - maxDev, maxX = 100 + maxDev;
+    const minY = 100 - maxDev, maxY = 100 + maxDev;
+    const padL = 40, padR = 18, padT = 18, padB = 28;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const toX = v => padL + ((v - minX) / (maxX - minX)) * plotW;
+    const toY = v => padT + ((maxY - v) / (maxY - minY)) * plotH;
+    const cx = toX(100), cy = toY(100);
+
+    // StockCharts quadrant tints (Green Leading, Blue Improving, Red Lagging, Amber/Yellow Weakening)
+    ctx.fillStyle = 'rgba(8, 153, 129, 0.07)';
+    ctx.fillRect(cx, padT, padL + plotW - cx, cy - padT);
+    ctx.fillStyle = 'rgba(41, 98, 255, 0.06)';
+    ctx.fillRect(padL, padT, cx - padL, cy - padT);
+    ctx.fillStyle = 'rgba(242, 54, 69, 0.06)';
+    ctx.fillRect(padL, cy, cx - padL, padT + plotH - cy);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+    ctx.fillRect(cx, cy, padL + plotW - cx, padT + plotH - cy);
+
+    // Grid & axis ticks
+    ctx.strokeStyle = '#e7eaf2';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = '#8b92a1';
+    ctx.font = '10px sans-serif';
+    const step = maxDev <= 4 ? 1 : (maxDev <= 8 ? 2 : 3);
+    for (let v = Math.ceil(minX); v <= Math.floor(maxX); v += step) {
+      const gx = toX(v);
+      ctx.beginPath(); ctx.moveTo(gx, padT); ctx.lineTo(gx, padT + plotH); ctx.stroke();
+      ctx.fillText(String(v), gx - 7, padT + plotH + 12);
+    }
+    for (let v = Math.ceil(minY); v <= Math.floor(maxY); v += step) {
+      const gy = toY(v);
+      ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(padL + plotW, gy); ctx.stroke();
+      ctx.fillText(String(v), 6, gy + 3);
+    }
+
+    // Center (100, 100) crosshairs
+    ctx.strokeStyle = '#9aa0ad';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + plotH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(padL, cy); ctx.lineTo(padL + plotW, cy); ctx.stroke();
+
+    // Quadrant labels
+    ctx.font = '700 11px sans-serif';
+    ctx.fillStyle = 'rgba(8, 153, 129, 0.80)'; ctx.fillText('LEADING', padL + plotW - 58, padT + 15);
+    ctx.fillStyle = 'rgba(41, 98, 255, 0.80)'; ctx.fillText('IMPROVING', padL + 8, padT + 15);
+    ctx.fillStyle = 'rgba(242, 54, 69, 0.80)'; ctx.fillText('LAGGING', padL + 8, padT + plotH - 8);
+    ctx.fillStyle = 'rgba(217, 119, 6, 0.86)'; ctx.fillText('WEAKENING', padL + plotW - 76, padT + plotH - 8);
+
+    ctx.fillStyle = '#6a7180';
+    ctx.font = '10.5px sans-serif';
+    ctx.fillText('JdK RS-Ratio (vs ' + (rrgData.bench_label || 'Benchmark') + ')', padL + plotW / 2 - 90, H - 5);
+
+    const qCol = { Leading: '#089981', Improving: '#2962ff', Weakening: '#d97706', Lagging: '#f23645' };
+    const hasFocus = rrgFocus.size > 0;
+    rrgHitTargets = [];
+
+    const ordered = hasFocus
+      ? [...nodes.filter(n => !rrgFocus.has(n.tv)), ...nodes.filter(n => rrgFocus.has(n.tv))]
+      : nodes;
+
+    const placedBoxes = [];
+    const overlaps = box => placedBoxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2));
+
+    ordered.forEach(n => {
+      const isFoc = rrgFocus.has(n.tv);
+      const col = qCol[n.quad] || '#2962ff';
+      const pts = n.activeTail.map(p => [toX(p[1]), toY(p[2]), p[0]]);
+      const alpha = hasFocus ? (isFoc ? 1.0 : 0.12) : (nodes.length > 25 ? 0.62 : 0.85);
+      // StockCharts-style distance-weighted line width (stronger distance from 100,100 = slightly bolder line)
+      const distCenter = Math.hypot(n.cx - 100, n.cy - 100);
+      const baseW = Math.min(2.6, 1.3 + distCenter * 0.22);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      if (pts.length > 1) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isFoc ? 3.2 : baseW;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        strokeCatmullRom(ctx, pts);
+
+        for (let k = 0; k < pts.length - 1; k++) {
+          const frac = (k + 1) / pts.length;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(pts[k][0], pts[k][1], isFoc ? (2.2 + frac * 1.8) : 1.9, 0, Math.PI * 2);
+          ctx.fill();
+          if (isFoc && (k === 0 || k === Math.floor(pts.length / 2))) {
+            ctx.fillStyle = '#4b5563';
+            ctx.font = '9.5px sans-serif';
+            ctx.fillText(shortDate(pts[k][2]), pts[k][0] + 5, pts[k][1] - 4);
+          }
+        }
+        const prevPt = pts[pts.length - 2];
+        const headPt = pts[pts.length - 1];
+        if (Math.hypot(headPt[0] - prevPt[0], headPt[1] - prevPt[1]) > 2) {
+          drawArrowHead(ctx, prevPt[0], prevPt[1], headPt[0], headPt[1], isFoc ? 10.5 : 7.5, col);
+        }
+      }
+
+      const head = pts[pts.length - 1];
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(head[0], head[1], isFoc ? 6.4 : 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = isFoc ? 1.8 : 1.1;
+      ctx.stroke();
+
+      const label = n.name.slice(0, 18);
+      ctx.font = isFoc ? '700 11.5px sans-serif' : '600 10px sans-serif';
+      const tw = ctx.measureText(label).width;
+      const box = { x1: head[0] + 8, y1: head[1] - 8, x2: head[0] + 10 + tw, y2: head[1] + 5 };
+      if (isFoc || (!hasFocus && !overlaps(box))) {
+        if (isFoc) {
+          ctx.fillStyle = 'rgba(255,255,255,0.90)';
+          ctx.fillRect(box.x1 - 2, box.y1 - 1, tw + 4, 14);
+        }
+        ctx.fillStyle = isFoc ? '#0d1321' : '#262d3d';
+        ctx.fillText(label, head[0] + 8, head[1] + 3);
+        placedBoxes.push(box);
+      }
+      ctx.restore();
+      rrgHitTargets.push({ x: head[0], y: head[1], node: n });
+    });
+  }
+
+  function rrgFindHit(e) {
+    const rect = $('rrg-canvas').getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    let best = null, bestD = 16;
+    for (let i = rrgHitTargets.length - 1; i >= 0; i--) {
+      const t = rrgHitTargets[i];
+      const d = Math.hypot(t.x - mx, t.y - my);
+      if (d < bestD) { bestD = d; best = t.node; }
+    }
+    return { best, mx, my, rect };
+  }
+
+  $('rrg-canvas').addEventListener('mousemove', e => {
+    const { best, mx, my, rect } = rrgFindHit(e);
+    const tip = $('rrg-tip');
+    if (!best) { tip.style.display = 'none'; return; }
+    tip.style.display = 'block';
+    tip.style.left = Math.min(rect.width - 240, mx + 14) + 'px';
+    tip.style.top = Math.max(8, my - 14) + 'px';
+    tip.innerHTML =
+      '<b>' + esc(best.name) + '</b>' + (best.g === 'stock' ? '' : ' (' + best.n + ' stocks)') + '<br>' +
+      'Quadrant: <b>' + best.quad + '</b><br>' +
+      'RS-Ratio: ' + best.cx.toFixed(2) + ' | RS-Mom: ' + best.cy.toFixed(2) + '<br>' +
+      'Tail %: ' + fpct(best.tchg) + ' | 1W: ' + fpct(best.p1w) + ' | 1M: ' + fpct(best.p1m) + '<br>' +
+      '<span style="opacity:0.75">Click to Spotlight (Up/Down to step) | Double-click for ' + (best.g === 'stock' ? 'Chart' : 'Members RRG') + '</span>';
+  });
+
+  $('rrg-canvas').addEventListener('mouseleave', () => { $('rrg-tip').style.display = 'none'; });
+
+  $('rrg-canvas').addEventListener('click', e => {
+    const { best } = rrgFindHit(e);
+    if (!best) {
+      if (rrgFocus.size > 0) { rrgFocus.clear(); renderRrgFrame(); }
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      if (rrgFocus.has(best.tv)) rrgFocus.delete(best.tv); else rrgFocus.add(best.tv);
+    } else {
+      if (rrgFocus.size === 1 && rrgFocus.has(best.tv)) rrgFocus.clear();
+      else { rrgFocus.clear(); rrgFocus.add(best.tv); }
+    }
+    renderRrgFrame(true);
+  });
+
+  $('rrg-canvas').addEventListener('dblclick', e => {
+    const { best } = rrgFindHit(e);
+    if (!best) return;
+    if (best.g === 'stock') openSingleStockInChartView(best.tv);
+    else openParentInRrg(best.tv);
+  });
+
+  function openSingleStockInChartView(tv) {
+    state.focus = tv;
+    switchTab('chartview');
+    runQuery(true);
+  }
+
+  // Time-Travel Playback Controls
+  $('rrg-slider').oninput = e => { stopRrgPlay(); rrgCurIdx = +e.target.value; renderRrgFrame(); };
+  $('b-rrg-first').onclick = () => { stopRrgPlay(); rrgCurIdx = Math.min(rrgDates.length - 1, Math.max(0, +state.rrgTail - 1)); renderRrgFrame(); };
+  $('b-rrg-last').onclick = () => { stopRrgPlay(); rrgCurIdx = Math.max(0, rrgDates.length - 1); renderRrgFrame(); };
+  $('b-rrg-prev').onclick = () => { stopRrgPlay(); if (rrgCurIdx > 0) { rrgCurIdx--; renderRrgFrame(); } };
+  $('b-rrg-next').onclick = () => { stopRrgPlay(); if (rrgCurIdx < rrgDates.length - 1) { rrgCurIdx++; renderRrgFrame(); } };
+  $('b-rrg-play').onclick = () => {
+    if (rrgPlayTimer) { stopRrgPlay(); return; }
+    if (!rrgDates.length) return;
+    if (rrgCurIdx >= rrgDates.length - 1) rrgCurIdx = Math.min(rrgDates.length - 1, Math.max(0, +state.rrgTail));
+    $('b-rrg-play').textContent = 'Pause';
+    rrgPlayTimer = setInterval(() => {
+      if (rrgCurIdx >= rrgDates.length - 1) { stopRrgPlay(); return; }
+      rrgCurIdx++;
+      renderRrgFrame();
+    }, 320);
+  };
+
+  // Focus Bar Buttons
+  $('b-rrg-focus-clear').onclick = () => { rrgFocus.clear(); renderRrgFrame(); };
+  $('b-rrg-focus-mem').onclick = () => {
+    if (rrgFocus.size !== 1) return;
+    openParentInRrg([...rrgFocus][0]);
+  };
+  $('b-rrg-focus-setups').onclick = () => {
+    if (rrgFocus.size !== 1) return;
+    const tv = [...rrgFocus][0];
+    const nd = (rrgData.nodes || []).find(x => x.tv === tv);
+    if (nd) openGroupInSetups(nd.tv, nd.g);
+  };
+  $('b-rrg-open-setups').onclick = () => {
+    if (!rrgData.parent) return;
+    const p = rrgData.parent;
+    if (p.g === 'wl') openScopeInSetups('wl:' + p.list);
+    else openGroupInSetups(p.tv, p.g);
+  };
+  $('b-rrg-focus-cv').onclick = () => {
+    if (rrgFocus.size === 0) return;
+    const firstTv = [...rrgFocus][0];
+    const nd = (rrgData.nodes || []).find(x => x.tv === firstTv);
+    if (!nd) return;
+    if (nd.g === 'stock') openSingleStockInChartView(nd.tv);
+    else openGroupInChartView(nd.tv, nd.g, nd.list);
+  };
+
+  // RRG Toolbar & Sortable Headers Controls
+  $('b-rrg-back').onclick = () => { state.rrgParent = ''; state.rrgBench = 'auto'; rrgFocus.clear(); loadRrg(); };
+  $('b-rrg-open-cv').onclick = () => {
+    if (!rrgData.parent) return;
+    const p = rrgData.parent;
+    if (p.g === 'wl') openGroupInChartView(p.tv, 'idx', p.list);
+    else openGroupInChartView(p.tv, p.g, p.list);
+  };
+  $('rrg-wl-sel').onchange = e => {
+    const v = e.target.value; e.target.blur();
+    if (!v) return;
+    state.rrgParent = v; state.rrgBench = 'auto'; state.rrgQuad = 'all'; rrgFocus.clear(); loadRrg();
+  };
+  document.querySelectorAll('#rrg-group button').forEach(b => b.onclick = () => {
+    state.rrgGroup = b.dataset.g; loadRrg();
+  });
+  document.querySelectorAll('#rrg-tf button').forEach(b => b.onclick = () => {
+    state.rrgTf = b.dataset.tf; loadRrg();
+  });
+  document.querySelectorAll('#rrg-bench button').forEach(b => b.onclick = async () => {
+    const targetB = b.dataset.b;
+    if (targetB === 'market' && rrgData.has_market_bench === false) {
+      toast('Downloading ' + (rrgData.market_bench_name || 'market benchmark') + '...');
+      const r = await fetch('/api/fetch_benchmark', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const d = await r.json();
+      if (!r.ok) { toast(d.error || 'Could not fetch benchmark'); return; }
+      toast((d.bench_name || 'Benchmark') + ' cached.');
+    }
+    state.rrgBench = targetB;
+    loadRrg();
+  });
+  document.querySelectorAll('#rrg-quads button').forEach(b => b.onclick = () => {
+    state.rrgQuad = b.dataset.q; renderRrgFrame();
+  });
+  document.querySelectorAll('#rrg-size button').forEach(b => b.onclick = () => {
+    state.rrgSize = b.dataset.sz;
+    saveState();
+    applyRrgSize();
+  });
+  $('rrg-tail').onchange = e => { state.rrgTail = +e.target.value; e.target.blur(); saveState(); renderRrgFrame(); };
+  $('rrg-search').oninput = () => renderRrgFrame();
+
+  // Clickable Column Header Sorting (1 click = sort, 2nd click = flip asc/desc)
+  $('rrg-thead').addEventListener('click', e => {
+    const th = e.target.closest('th.sortable'); if (!th) return;
+    const k = th.dataset.rsort;
+    if (state.rrgSortKey === k) {
+      state.rrgSortDir = -state.rrgSortDir;
+    } else {
+      state.rrgSortKey = k;
+      state.rrgSortDir = (k === 'name') ? 1 : -1;
+    }
+    saveState();
+    renderRrgFrame(true);
+  });
+
+  $('rrg-tbody').addEventListener('click', e => {
+    const dr = e.target.closest('[data-rrg-drill]');
+    if (dr) { e.stopPropagation(); openParentInRrg(dr.dataset.rrgDrill); return; }
+    const stp = e.target.closest('[data-rrg-setups]');
+    if (stp) { e.stopPropagation(); openGroupInSetups(stp.dataset.rrgSetups, stp.dataset.gtype); return; }
+    const mem = e.target.closest('[data-rrg-mem]');
+    if (mem) { e.stopPropagation(); openGroupInChartView(mem.dataset.rrgMem, mem.dataset.gtype, mem.dataset.glist); return; }
+    const stk = e.target.closest('[data-rrg-stock]');
+    if (stk) { e.stopPropagation(); openSingleStockInChartView(stk.dataset.rrgStock); return; }
+    const tr = e.target.closest('tr[data-rrg-tv]');
+    if (!tr) return;
+    const tv = tr.dataset.rrgTv;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      if (rrgFocus.has(tv)) rrgFocus.delete(tv); else rrgFocus.add(tv);
+    } else {
+      if (rrgFocus.size === 1 && rrgFocus.has(tv)) rrgFocus.clear();
+      else { rrgFocus.clear(); rrgFocus.add(tv); }
+    }
+    renderRrgFrame();
+  });
+
+  // Auto-redraw RRG smoothly ONLY when wrapper size genuinely changes (>= 2px)
+  let _rrgLastW = 0, _rrgLastH = 0;
+  new ResizeObserver(entries => {
+    if (state.tab !== 'rrg' || !rrgLastList.length) return;
+    const cr = entries[0] && entries[0].contentRect;
+    const nw = cr ? Math.round(cr.width) : 0, nh = cr ? Math.round(cr.height) : 0;
+    if (nw < 100 || nh < 100) return;
+    if (Math.abs(nw - _rrgLastW) < 2 && Math.abs(nh - _rrgLastH) < 2) return;
+    _rrgLastW = nw; _rrgLastH = nh;
+    requestAnimationFrame(() => {
+      drawBenchmarkStrip();
+      drawSmoothRrgCanvas(rrgLastList);
+    });
+  }).observe($('rrg-canvas-wrap'));
+
+  // =========================================================================
+  // TAB 4: SWING SETUPS & SCREENS (Scoped to Universe / Watchlists / IDX / Industries / Flags)
+  // =========================================================================
+  function openGroupInSetups(tv, gtype) {
+    const scope = (gtype === 'ind' ? 'ind:' : 'idx:') + tv;
+    openScopeInSetups(scope);
+  }
+
+  function openScopeInSetups(scopeKey) {
+    state.setupScope = scopeKey || 'all';
+    state.setupStage = 'all';
+    saveState();
+    switchTab('setups');
+  }
+
+  function paintSetupScopeSelect() {
+    const sel = $('setup-scope');
+    if (!sel) return;
+    const fCnt = Object.keys(flags).length;
+    const fByCol = {};
+    Object.values(flags).forEach(c => { fByCol[c] = (fByCol[c] || 0) + 1; });
+
+    const idxGroups = GROUPS.filter(g => g.g !== 'ind');
+    const indGroups = GROUPS.filter(g => g.g === 'ind');
+    const customWls = wls.filter(l => !l.name.toUpperCase().startsWith('IDX '));
+
+    let h = '<optgroup label="Universe">' +
+      '<option value="all">Full Universe (' + (META.export_count || META.shown || 0) + ')</option>' +
+      '</optgroup>';
+
+    h += '<optgroup label="Flagged">' +
+      '<option value="flag:all">Flagged: All (' + fCnt + ')</option>' +
+      FC.filter(c => fByCol[c] > 0).map(c =>
+        '<option value="flag:' + c + '">Flagged: ' + cap(c) + ' (' + fByCol[c] + ')</option>'
+      ).join('') + '</optgroup>';
+
+    if (idxGroups.length) {
+      h += '<optgroup label="Sectors &amp; Indices (IDX)">' +
+        idxGroups.map(g => '<option value="idx:' + esc(g.tv) + '">' + esc(g.name) + ' (' + g.n + ')</option>').join('') +
+        '</optgroup>';
+    }
+    if (indGroups.length) {
+      h += '<optgroup label="Industries">' +
+        indGroups.map(g => '<option value="ind:' + esc(g.tv) + '">' + esc(g.name) + ' (' + g.n + ')</option>').join('') +
+        '</optgroup>';
+    }
+    if (customWls.length) {
+      h += '<optgroup label="Watchlists">' +
+        customWls.map(l => '<option value="wl:' + esc(l.name) + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('') +
+        '</optgroup>';
+    }
+
+    sel.innerHTML = h;
+    // Validate saved scope still exists in options
+    const hasOpt = Array.from(sel.options).some(o => o.value === state.setupScope);
+    if (!hasOpt) state.setupScope = 'all';
+    sel.value = state.setupScope;
+    sel.classList.toggle('on', state.setupScope !== 'all');
+    $('b-setup-scope-reset').style.display = state.setupScope !== 'all' ? '' : 'none';
+  }
+
+  async function loadSetups(autoPickIfEmpty = false) {
+    paintSetupScopeSelect();
+    document.querySelectorAll('#setup-stages button').forEach(b => b.classList.toggle('on', b.dataset.st === state.setupStage));
+    $('chk-show-dismissed').checked = !!state.showDismissed;
+
+    const qs = new URLSearchParams({
+      id: state.setupId,
+      stage: state.setupStage,
+      scope: state.setupScope || 'all',
+      show_dismissed: state.showDismissed ? '1' : '0'
+    });
+    const r = await fetch('/api/setups?' + qs.toString());
+    if (!r.ok) return;
+    const d = await r.json();
+    setupCatalogCounts = d.catalog_counts || {};
+    setupScopeLabel = d.scope_label || 'Full Universe';
+
+    // If user just jumped to a scoped sector/watchlist and current setup has 0 matches, auto-select the first setup with matches
+    if (autoPickIfEmpty && (setupCatalogCounts[state.setupId] || 0) === 0) {
+      const firstHit = SETUP_CATALOG.find(s => (setupCatalogCounts[s.id] || 0) > 0);
+      if (firstHit && firstHit.id !== state.setupId) {
+        state.setupId = firstHit.id;
+        return loadSetups(false);
+      }
+    }
+
+    setupRows = d.rows || [];
+    setupCounts = d.counts || setupCounts;
+    $('lbl-hidden-cnt').textContent = 'Show hidden (' + (d.hidden_count || 0) + ')';
+
+    $('setup-selector').innerHTML = SETUP_CATALOG.map(s => {
+      const cnt = setupCatalogCounts[s.id] != null ? setupCatalogCounts[s.id] : 0;
+      const cls = 'setup-pill-btn' + (s.id === state.setupId ? ' on' : '') + (cnt === 0 ? ' zero' : '');
+      return '<button class="' + cls + '" data-sid="' + esc(s.id) + '">' +
+        esc(s.name) + ' <span class="pill-cnt">' + cnt + '</span></button>';
+    }).join('');
+
+    const meta = SETUP_CATALOG.find(s => s.id === state.setupId);
+    const scopeNote = state.setupScope !== 'all'
+      ? ('[' + setupScopeLabel + ': ' + (d.scope_total || 0) + ' stocks] ')
+      : '';
+    $('setup-desc-text').textContent = scopeNote + (meta ? meta.desc : '');
+
+    const stLabels = {
+      all: 'All (' + setupCounts.all + ')',
+      forming: 'Forming (' + setupCounts.forming + ')',
+      breakout: 'Fresh Breakout (' + setupCounts.breakout + ')',
+      climbing: 'Climbing (' + setupCounts.climbing + ')'
+    };
+    document.querySelectorAll('#setup-stages button').forEach(b => { b.textContent = stLabels[b.dataset.st] || b.textContent; });
+    renderSetupTable();
+  }
+
+  const STAGE_RANK = { breakout: 1, forming: 2, climbing: 3 };
+
+  function sortSetupList(list) {
+    const k = state.setupSortKey || 'stage';
+    const dir = state.setupSortDir || 1;
+    const valOf = r => {
+      if (k === 's') return (r.s || '').toLowerCase();
+      if (k === 'stage') return STAGE_RANK[r.stage] || 9;
+      return r[k];
+    };
+    list.sort((a, b) => {
+      const va = valOf(a), vb = valOf(b);
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (typeof va === 'string') return va.localeCompare(vb, 'en', { numeric: true, sensitivity: 'base' }) * dir;
+      return (va - vb) * dir || ((b.rs || 0) - (a.rs || 0));
+    });
+    return list;
+  }
+
+  function renderSetupTable() {
+    document.querySelectorAll('#setup-thead th.sortable').forEach(th => {
+      const k = th.dataset.ssort;
+      const on = k === state.setupSortKey;
+      th.classList.toggle('on', on);
+      const ind = th.querySelector('.sort-ind');
+      if (ind) ind.textContent = on ? (state.setupSortDir > 0 ? '^' : 'v') : '';
+    });
+
+    const q = ($('setup-search').value || '').trim().toUpperCase();
+    const raw = q ? setupRows.filter(r => r.s.toUpperCase().includes(q) || r.tv.toUpperCase().includes(q)) : setupRows.slice();
+    const list = sortSetupList(raw);
+    $('b-setup-open-cv').textContent = 'Open Results in ChartView (' + list.filter(r => !r.dismissed).length + ')';
+
+    $('setup-tbody').innerHTML = list.map(r => {
+      const fl = flags[r.tv];
+      return '<tr class="' + (r.dismissed ? 'dismissed' : '') + '">' +
+        '<td><b>' + esc(r.s) + '</b> <span class="muted">' + esc(r.ex) + '</span></td>' +
+        '<td><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
+        '<td title="12M RS: ' + (r.rs ?? '-') + ' | 1M Delta: ' + (r.rs_chg != null ? (r.rs_chg >= 0 ? '+' : '') + r.rs_chg : '-') + '"><span class="rs-pill' + ((r.rs || 0) >= 80 ? ' hi' : '') + '">' + (r.rs ?? '-') + '</span>' +
+          (r.rs_chg != null ? ' <span class="muted">(' + (r.rs_chg >= 0 ? '+' : '') + r.rs_chg + ')</span>' : '') + '</td>' +
+        '<td><span class="rs-pill' + ((r.rs3m || 0) >= 85 ? ' hi' : '') + '">' + (r.rs3m ?? '-') + '</span></td>' +
+        '<td>' + fmt(r.last) + '</td>' +
+        '<td class="' + ((r.chg || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.chg) + '</td>' +
+        '<td class="' + ((r.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.p1w) + '</td>' +
+        '<td class="' + ((r.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.p1m) + '</td>' +
+        '<td>' + (r.adr != null ? r.adr.toFixed(2) + '%' : '-') + '</td>' +
+        '<td>' + fmt(r.pivot) + '</td>' +
+        '<td class="' + ((r.dist || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.dist) + '</td>' +
+        '<td class="muted">' + esc(r.note) + '</td>' +
+        '<td>' +
+          '<button class="btn btn-sm btn-primary" data-sc-chart="' + esc(r.tv) + '">Chart</button> ' +
+          '<button class="btn btn-sm" data-sc-flag="' + esc(r.tv) + '" title="Toggle Flag">' + (fl ? cap(fl) : 'Flag') + '</button> ' +
+          (r.dismissed
+            ? '<button class="btn btn-sm" data-sc-restore="' + esc(r.tv) + '">Restore</button>'
+            : '<button class="btn btn-sm" data-sc-dismiss="' + esc(r.tv) + '" title="Remove from this screen result">x</button>') +
+        '</td></tr>';
+    }).join('') || '<tr><td colspan="13" class="muted">No stocks found for this setup and stage.</td></tr>';
+  }
+
+  $('setup-thead').addEventListener('click', e => {
+    const th = e.target.closest('th.sortable'); if (!th) return;
+    const k = th.dataset.ssort;
+    if (state.setupSortKey === k) {
+      state.setupSortDir = -state.setupSortDir;
+    } else {
+      state.setupSortKey = k;
+      state.setupSortDir = (k === 's' || k === 'stage') ? 1 : -1;
+    }
+    saveState();
+    renderSetupTable();
+  });
+
+  $('setup-selector').addEventListener('click', e => {
+    const b = e.target.closest('[data-sid]'); if (!b) return;
+    state.setupId = b.dataset.sid; loadSetups();
+  });
+  document.querySelectorAll('#setup-stages button').forEach(b => b.onclick = () => {
+    state.setupStage = b.dataset.st; loadSetups();
+  });
+  $('chk-show-dismissed').onchange = e => { state.showDismissed = e.target.checked; loadSetups(); };
+  $('setup-search').oninput = () => renderSetupTable();
+  $('setup-scope').onchange = e => {
+    state.setupScope = e.target.value || 'all';
+    e.target.blur();
+    saveState();
+    loadSetups(true);
+  };
+  $('b-setup-scope-reset').onclick = () => {
+    state.setupScope = 'all';
+    saveState();
+    loadSetups(false);
+  };
+
+  $('b-setup-open-cv').onclick = () => {
+    state.view = 'setup';
+    state.focus = null;
+    switchTab('chartview');
+    runQuery(false);
+  };
+
+  $('setup-tbody').addEventListener('click', async e => {
+    const ch = e.target.closest('[data-sc-chart]');
+    if (ch) {
+      const targetTv = ch.dataset.scChart;
+      state.view = 'setup';
+      state.focus = null;
+      switchTab('chartview');
+      await runQuery(false);
+      const idx = curSyms.indexOf(targetTv);
+      if (idx >= 0) { state.page = Math.floor(idx / PER); renderVisible(); }
+      return;
+    }
+    const fl = e.target.closest('[data-sc-flag]');
+    if (fl) {
+      const tv = fl.dataset.scFlag;
+      if (flags[tv]) delete flags[tv]; else flags[tv] = state.dc;
+      saveFlags(); renderSetupTable(); updateToolbarUI();
+      return;
+    }
+    const dis = e.target.closest('[data-sc-dismiss]');
+    if (dis) {
+      const tv = dis.dataset.scDismiss;
+      await fetch('/api/setups/dismiss', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ setup_id: state.setupId, tv, dismissed: true })
+      });
+      toast('Removed ' + tv.split(':')[1] + ' from this screen');
+      refreshSetupBadge();
+      loadSetups();
+      return;
+    }
+    const res = e.target.closest('[data-sc-restore]');
+    if (res) {
+      const tv = res.dataset.scRestore;
+      await fetch('/api/setups/dismiss', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ setup_id: state.setupId, tv, dismissed: false })
+      });
+      toast('Restored ' + tv.split(':')[1]);
+      refreshSetupBadge();
+      loadSetups();
+    }
+  });
+
+  $('b-setup-ctx-exit').onclick = () => {
+    state.view = 'list'; state.focus = null; runQuery(false);
+  };
+
+  // =========================================================================
+  // CHARTVIEW CONTROLS (Focus, EMA, Volume, Filter Drawer, Sync, Flags, etc.)
+  // =========================================================================
   function enterFocus(tv) {
     if (!tv) { toast('Point at a chart first (or double-click it).'); return; }
     closePops();
@@ -837,7 +2194,6 @@
     renderVisible();
   }
 
-  // Separate EMA Menu Popover (#emp)
   function buildEmp(p) {
     p.innerHTML = '<div class="pop-h">EMAs (keys 1 to 4)</div>' + EMAS.map(n =>
       '<label><input type="checkbox" data-n="' + n + '"' + (state.ema[n] ? ' checked' : '') + '><i class="dot" style="background:' + ECOL[n] + '"></i>EMA ' + n + '</label>'
@@ -851,13 +2207,11 @@
     renderVisible();
   });
 
-  // Separate Volume Menu Popover (#vlp)
   function buildVlp(p) {
     p.innerHTML = '<div class="pop-h">Volume</div>' +
       '<label><input type="checkbox" data-v="vc"' + (state.vc ? ' checked' : '') + '>Color bars: dry-up (grey) &amp; climax (purple)</label>' +
       '<div class="pop-row">Volume SMA <select data-v="vl">' + ['10', '20', '50'].map(v => '<option value="' + v + '"' + (state.vl === v ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></div>' +
-      '<label><input type="checkbox" data-v="vln"' + (state.vln ? ' checked' : '') + '>Show SMA line</label>' +
-      '<div class="muted" style="padding:3px 4px">Grey: below ' + VDRY + ' x SMA ' + state.vl + '. Purple: bullish bar at ' + VCLX + ' x SMA ' + state.vl + ' or more.</div>';
+      '<label><input type="checkbox" data-v="vln"' + (state.vln ? ' checked' : '') + '>Show SMA line</label>';
   }
   $('b-vol').onclick = e => { e.stopPropagation(); togglePop(e.currentTarget, 'vlp', buildVlp); };
   $('vlp').addEventListener('click', e => e.stopPropagation());
@@ -868,10 +2222,12 @@
     buildVlp($('vlp'));
   });
 
-  // Filter Drawer & Saved Presets
   function activeFilterCount() {
     const f = state.flt;
     let n = 0;
+    if (f.rskon) n++;
+    if (f.rs3mon) n++;
+    if (f.rscon) n++;
     if (f.eon && f.elen.length) n++;
     if (f.son && f.slen.length > 1) n++;
     if (f.aton) n++;
@@ -899,20 +2255,23 @@
       '<div class="flt-ctl">' + ctl + '</div>' + (hint ? '<div class="flt-hint">' + hint + '</div>' : '') + '</div>';
 
     $('flt-body').innerHTML =
-      '<div class="flt-sec">Trend</div>' +
+      '<div class="flt-sec">Relative Strength &amp; Trend</div>' +
+      card(f.rskon, 'rskon', '12M RS Rating at least', fNum('rskmin', 'min="1" max="99" step="1"') + '<span>(1-99 weighted 12M)</span>') +
+      card(f.rs3mon, 'rs3mon', '3M RS Rating at least', fNum('rs3mmin', 'min="1" max="99" step="1"') + '<span>(1-99 short-term)</span>', 'Catches emerging leaders before 12M RS catches up.') +
+      card(f.rscon, 'rscon', 'RS Surge (1M Delta) >=', fNum('rscmin', 'min="1" max="90" step="1"') + '<span>rank points gained in 1M</span>', 'Spot stocks accelerating fastest in RS rank.') +
       card(f.eon && f.elen.length > 0, 'eon', 'Price above EMA', fEmas('fe', f.elen) + fTf('etf') + fSel('esrc', f.esrc, [['c', 'Close'], ['ha', 'HA close']])) +
-      card(f.son && f.slen.length > 1, 'son', 'EMAs stacked', fEmas('fs', f.slen) + fTf('stf') + fSel('sdir', f.sdir, [['up', 'short above long'], ['dn', 'short below long']]), 'Tick 2 or more EMAs.') +
+      card(f.son && f.slen.length > 1, 'son', 'EMAs stacked', fEmas('fs', f.slen) + fTf('stf') + fSel('sdir', f.sdir, [['up', 'short above long'], ['dn', 'short below long']])) +
       card(f.aton, 'aton', 'All-time high', fSel('atr', f.atr, ATHOPT) + (f.atr[0] === 'b' ? '' : fTf('attf'))) +
       card(f.won, 'won', '52-week high', fSel('wr', f.wr, ATHOPT.filter(o => o[0][0] === 'b'))) +
       '<div class="flt-sec">Range</div>' +
-      card(f.aon, 'aon', 'ADR% at least', fNum('amin', 'step="0.1" min="0"') + '% over ' + fNum('alen', 'min="2" max="80"') + ' days', 'Daily real prices.') +
-      card(f.ton, 'ton', 'Tight ADR5/ADR20', 'at most ' + fNum('tmax', 'step="0.05" min="0"'), 'Below 1: last 5 days calmer than last 20.') +
-      card(f.ion, 'ion', 'Inside bar', fSel('isrc', f.isrc, [['ha', 'Heiken Ashi'], ['c', 'Candles']]) + fTf('itf') + fNum('ida', 'min="0" max="5"') + ' ago', '0 = latest candle. Chart type does not change it.') +
+      card(f.aon, 'aon', 'ADR% at least', fNum('amin', 'step="0.1" min="0"') + '% over ' + fNum('alen', 'min="2" max="80"') + ' days') +
+      card(f.ton, 'ton', 'Tight ADR5/ADR20', 'at most ' + fNum('tmax', 'step="0.05" min="0"')) +
+      card(f.ion, 'ion', 'Inside bar', fSel('isrc', f.isrc, [['ha', 'Heiken Ashi'], ['c', 'Candles']]) + fTf('itf') + fNum('ida', 'min="0" max="5"') + ' ago') +
       '<div class="flt-sec">Momentum</div>' +
-      card(f.rson, 'rson', 'RSI spread is', fSel('rsd', f.rsd, [['pos', 'above 0 (green)'], ['neg', 'at or below 0 (red)']]) + fTf('rstf') + '<label><input type="checkbox" data-f="rsrun"' + (f.rsrun ? ' checked' : '') + '>running candle</label>') +
+      card(f.rson, 'rson', 'RSI spread is', fSel('rsd', f.rsd, [['pos', 'above 0 (green)'], ['neg', 'at or below 0 (red)']]) + fTf('rstf') + '<label><input type="checkbox" data-f="rsrun"' + (f.rsrun ? ' checked' : '') + '>running</label>') +
       card(f.hson, 'hson', 'haDelta is', fSel('hsd', f.hsd, [['pos', 'above 0'], ['neg', 'at or below 0'], ['asma', 'above SMA 3'], ['bsma', 'at or below SMA 3']]) + fTf('hstf')) +
-      card(f.ron, 'ron', 'RSI spread crossed', fSel('rdir', f.rdir, [['above', 'above 0 (buy)'], ['below', 'below 0 (sell)']]) + fTf('rtf') + fNum('rda', 'min="0" max="5"') + ' ago <label><input type="checkbox" data-f="rrun"' + (f.rrun ? ' checked' : '') + '>running candle</label>') +
-      card(f.hds || f.hdz, null, 'haDelta crossed', '<label><input type="checkbox" data-f="hds"' + (f.hds ? ' checked' : '') + '>above SMA 3</label><label><input type="checkbox" data-f="hdz"' + (f.hdz ? ' checked' : '') + '>above 0</label>' + fTf('htf') + fNum('hda', 'min="0" max="5"') + ' ago', 'Heiken Ashi values only. Both ticked = same candle.');
+      card(f.ron, 'ron', 'RSI spread crossed', fSel('rdir', f.rdir, [['above', 'above 0 (buy)'], ['below', 'below 0 (sell)']]) + fTf('rtf') + fNum('rda', 'min="0" max="5"') + ' ago <label><input type="checkbox" data-f="rrun"' + (f.rrun ? ' checked' : '') + '>running</label>') +
+      card(f.hds || f.hdz, null, 'haDelta crossed', '<label><input type="checkbox" data-f="hds"' + (f.hds ? ' checked' : '') + '>above SMA 3</label><label><input type="checkbox" data-f="hdz"' + (f.hdz ? ' checked' : '') + '>above 0</label>' + fTf('htf') + fNum('hda', 'min="0" max="5"') + ' ago');
 
     const names = Object.keys(state.presets || {}).sort();
     $('s-presets').innerHTML = '<option value="">Saved presets (' + names.length + ')</option>' +
@@ -973,7 +2332,7 @@
     toast('Deleted preset "' + n + '"');
   };
 
-  // Sync EOD, File Switch/Upload & Issues/Cliffs Ops Drawer
+  // Sync EOD & Issues Drawer
   function paintOpsDrawer(syncObj) {
     if (syncObj) {
       const pct = syncObj.total > 0 ? Math.min(100, Math.round((syncObj.done / syncObj.total) * 100)) : (syncObj.running ? 15 : 0);
@@ -988,12 +2347,18 @@
     $('b-issues').style.display = ISSUES.length ? '' : 'none';
     $('issues-count').textContent = realIssues.length;
     $('ops-iss-cnt').textContent = '(' + ISSUES.length + ')';
+    document.querySelectorAll('#g-iss-flt button').forEach(b => b.classList.toggle('on', b.dataset.ik === state.issKind));
     const listEl = $('issues-list');
-    if (!ISSUES.length) {
-      listEl.innerHTML = '<div class="muted">No data issues or unadjusted cliffs.</div>';
+    const filteredIss = ISSUES.map((it, idx) => ({ it, idx })).filter(({ it }) => {
+      if (state.issKind === 'all') return true;
+      if (state.issKind === 'failed') return it.kind === 'failed' || it.kind === 'unmapped';
+      return it.kind === state.issKind;
+    });
+    if (!filteredIss.length) {
+      listEl.innerHTML = '<div class="muted">No items in this category.</div>';
       return;
     }
-    listEl.innerHTML = ISSUES.map((it, idx) => {
+    listEl.innerHTML = filteredIss.map(({ it, idx }) => {
       let acts = '';
       if (it.cliff && it.tv_sym && it.ex && it.fac) {
         acts = '<div class="issue-acts">' +
@@ -1026,7 +2391,7 @@
     const d = await r.json();
     if (!r.ok) { toast(d.error || 'Adjustment failed'); return; }
     ISSUES = d.issues || [];
-    chartCache.delete(it.tv_sym);
+    chartCache.clear();
     paintOpsDrawer();
     toast(it.tv_sym + (fac === 1 ? ' marked as real move.' : ' adjusted x' + fac + '.'));
     runQuery(true);
@@ -1060,6 +2425,9 @@
         if (!d.sync.running) {
           clearInterval(syncTimer);
           chartCache.clear();
+          if (state.tab === 'overview') await loadOverview();
+          else if (state.tab === 'rrg') await loadRrg();
+          else if (state.tab === 'setups') await loadSetups();
           await runQuery(true);
           toast(d.sync.message || 'Sync complete.');
         }
@@ -1078,6 +2446,10 @@
   };
   $('b-issues').onclick = () => { $('filter-drawer').classList.remove('open'); $('ops-drawer').classList.toggle('open'); paintOpsDrawer(); };
   $('b-ops-close').onclick = () => $('ops-drawer').classList.remove('open');
+  document.querySelectorAll('#g-iss-flt button').forEach(b => b.onclick = () => {
+    state.issKind = b.dataset.ik;
+    paintOpsDrawer();
+  });
 
   $('b-sync-menu').onclick = e => {
     e.stopPropagation();
@@ -1087,7 +2459,7 @@
         '<div class="pop-item" data-sm="full"><b>Force Full 30Y Download</b><span class="muted">rebuild</span></div>' +
         '<div class="pop-item" data-sm="bak"><b>Backup to Drive Now</b><span class="muted">' + (META.backup_configured ? 'ready' : 'no config') + '</span></div>' +
         '<div class="pop-item" data-sm="ops"><b>Open Sync Logs &amp; Issues</b></div>' +
-        '<hr><div class="pop-h">Input Export (' + esc(META.source || 'none') + ')</div>' +
+        '<hr><div class="pop-h">Universe / Export (' + esc(META.source || 'none') + ')</div>' +
         '<div class="pop-item" data-sm="upload"><b>Upload Excel / CSV...</b><span class="muted">or drag-drop</span></div>';
       if (INPUT_FILES.length) {
         h += INPUT_FILES.slice(0, 8).map(f =>
@@ -1230,7 +2602,7 @@
   // Alerts Popover
   let alf = { type: 'rsi', tf: 'W', dir: 'above', level: '', live: true, repeat: false, ref: 'sma' };
   function paintAlertPop(p) {
-    const s = chartCache.get(p.dataset.tv); if (!s) return;
+    const s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
     const f = alf, un = evOf(s.tv).filter(e => !e.seen), mine = alOf(s.tv);
     const opt = (v, t, cur) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>';
     let h = '<div class="pop-h">Alerts for ' + esc(s.s) + '</div>';
@@ -1255,7 +2627,7 @@
   }
   $('alp').addEventListener('click', e => {
     e.stopPropagation();
-    const p = $('alp'), s = chartCache.get(p.dataset.tv); if (!s) return;
+    const p = $('alp'), s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
     const t = e.target.closest('[data-del],[data-seen],[data-a="add"]'); if (!t) return;
     if (t.dataset.del) {
       alerts = alerts.filter(a => a.id !== t.dataset.del); saveAlerts(); paintAlertPop(p); cells.forEach(c => { if (c.sym) paintHead(c); }); updateToolbarUI();
@@ -1286,7 +2658,7 @@
   });
   $('alp').addEventListener('input', e => { if (e.target.dataset.a === 'level') alf.level = e.target.value; });
 
-  // Pivots & AVWAP Menu (key P or Alt+click)
+  // Pivots & AVWAP Menu
   async function fetchAv(tv, tf, d, how) {
     const r = await fetch('/api/avwap?' + new URLSearchParams({ tv, tf, d, how }).toString());
     if (!r.ok) throw new Error('AVWAP failed');
@@ -1296,7 +2668,7 @@
   }
 
   function paintPivotPop(p) {
-    const s = chartCache.get(p.dataset.tv); if (!s) return;
+    const s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
     const tf = p.dataset.tf, d = p.dataset.d, lv = +p.dataset.lv;
     const mine = pvOf(s.tv), here = mine.find(x => x.tf === tf && x.d === d);
     const avMine = avOf(s.tv);
@@ -1314,6 +2686,9 @@
       h += '<hr>' + mine.map(x => '<div class="pop-row" style="justify-content:space-between"><span>' + TFNAME[x.tf] + ' ' + x.d + ' | <b>' + fmt(x.lv) + '</b></span><button class="pop-x" data-pv="del" data-id="' + x.id + '">x</button></div>').join('');
     }
     h += '<hr><div class="pop-h">AVWAP (anchored VWAP)</div>';
+    if (s.preview_av && !avMine.some(a => a.d === s.preview_av.d)) {
+      h += '<div class="pop-row" style="justify-content:space-between"><span>Swing-High ' + s.preview_av.d + '</span><button class="pop-lk" data-av="save_prev" data-d="' + s.preview_av.d + '">Save AVWAP</button></div>';
+    }
     if (avMine.length >= AV_MAX) {
       h += '<div class="muted">This stock has ' + AV_MAX + ' AVWAP lines. Remove one first.</div>';
     } else {
@@ -1344,9 +2719,18 @@
 
   $('pvp').addEventListener('click', async e => {
     e.stopPropagation();
-    const p = $('pvp'), s = chartCache.get(p.dataset.tv); if (!s) return;
+    const p = $('pvp'), s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
     const av = e.target.closest('[data-av]');
     if (av) {
+      if (av.dataset.av === 'save_prev') {
+        const dStr = av.dataset.d;
+        if (!avOf(s.tv).some(a => a.d === dStr) && avOf(s.tv).length < AV_MAX) {
+          avwaps.push({ id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, d: dStr, created: todayIso() });
+          saveAvwaps(); state.av = true;
+          toast('Saved Swing-High AVWAP from ' + dStr);
+        }
+        closePops(); renderVisible(); return;
+      }
       if (av.dataset.av === 'del') {
         const n = alerts.length;
         avwaps = avwaps.filter(a => a.id !== av.dataset.id);
@@ -1394,8 +2778,21 @@
   });
 
   // Grid Click & Contextmenu
-  gridEl.addEventListener('click', e => {
-    const a = e.target.closest('.legend a[data-tv]');
+  gridEl.addEventListener('click', async e => {
+    const dx = e.target.closest('[data-cv-dis]');
+    if (dx) {
+      e.stopPropagation();
+      const tv = dx.dataset.cvDis;
+      await fetch('/api/setups/dismiss', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ setup_id: state.setupId, tv, dismissed: true })
+      });
+      toast('Removed ' + tv.split(':')[1] + ' from this setup screen');
+      refreshSetupBadge();
+      runQuery(true);
+      return;
+    }
+    const a = e.target.closest('.cell-head a[data-tv]');
     if (a && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       e.preventDefault(); e.stopPropagation();
       navigator.clipboard.writeText(a.dataset.tv).then(() => toast(a.dataset.tv + ' copied for TradingView.')).catch(() => window.open(a.href, '_blank'));
@@ -1435,7 +2832,6 @@
     $('s-layout').value = state.layout;
     $('s-sort').value = state.sort;
 
-    // Separate Indicator & Overlay Toggles
     const onEmas = EMAS.filter(n => state.ema[n]);
     $('b-ema').textContent = 'EMA ' + (onEmas.length ? onEmas.join(' ') : 'off');
     $('b-ema').classList.toggle('on', onEmas.length > 0);
@@ -1444,6 +2840,8 @@
     syncRh();
     $('b-ib').classList.toggle('on', state.ib);
     $('b-av').classList.toggle('on', state.av);
+    $('b-pat').classList.toggle('on', state.pat);
+    $('b-rsb').classList.toggle('on', state.rsb);
     $('b-52').classList.toggle('on', state.wh);
     $('b-athl').classList.toggle('on', state.athl);
     $('b-vol').classList.toggle('on', state.vc || state.vln);
@@ -1451,18 +2849,24 @@
     $('b-focus').classList.toggle('on', !!state.focus);
     $('app').classList.toggle('focus', !!state.focus);
 
-    // Filter badge
+    // Setup Context Banner
+    const inSetup = state.view === 'setup';
+    $('setup-ctx-bar').style.display = inSetup ? 'inline-flex' : 'none';
+    if (inSetup) {
+      const m = SETUP_CATALOG.find(x => x.id === state.setupId);
+      const scTxt = (state.setupScope && state.setupScope !== 'all') ? (' | ' + setupScopeLabel) : '';
+      $('setup-ctx-label').textContent = (m ? m.name : state.setupId) + scTxt + ' (' + curSyms.length + ')';
+    }
+
     const fc = activeFilterCount();
     $('b-filter').classList.toggle('on', fc > 0);
     $('flt-badge').style.display = fc > 0 ? '' : 'none';
     $('flt-badge').textContent = fc;
 
-    // Alert badge
     const unseen = aevents.filter(e => !e.seen).length;
     $('b-alview').textContent = 'Alerts' + (unseen ? ' (' + unseen + ')' : '');
     $('b-alview').classList.toggle('hot', unseen > 0);
 
-    // Indices / Industries select
     const idxSel = $('s-idx');
     const inMem = state.view === 'mem';
     idxSel.innerHTML = '<option value="">Indices / Industries</option>' +
@@ -1472,7 +2876,6 @@
     idxSel.value = inMem ? 'mem' : ((state.view === 'idx' || state.view === 'ind') ? state.view : '');
     idxSel.classList.toggle('on', !!idxSel.value);
 
-    // Watchlists select
     const wlSel = $('s-wl');
     wlSel.innerHTML = '<option value="">Watchlists (' + wls.length + ')</option>' +
       wls.map((l, k) => '<option value="' + k + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('') +
@@ -1481,7 +2884,6 @@
     wlSel.value = wk >= 0 ? String(wk) : '';
     wlSel.classList.toggle('on', wk >= 0);
 
-    // Context strips
     $('g-wl').style.display = state.view === 'wl' ? 'inline-flex' : 'none';
     $('g-al').style.display = state.view === 'alert' ? 'inline-flex' : 'none';
     $('s-alv').value = state.alv;
@@ -1494,11 +2896,9 @@
         FC.map(c => '<button data-fc="' + c + '" title="' + cap(c) + '" class="' + (state.fc === c ? 'on' : '') + '"><i class="dot" style="background:' + FHEX[c] + '"></i>' + (cnt[c] || 0) + '</button>').join('');
     }
 
-    // Status & Pager
     $('status').textContent = (META.asof ? 'Data ' + META.asof + ' | ' : '') +
-      (fc > 0 ? curSyms.length + '/' + totalInView : (META.shown || curSyms.length) + ' charts') +
-      ' | ' + Object.keys(flags).length + ' flagged' +
-      (alerts.length ? ' | ' + alerts.length + ' al' : '');
+      (fc > 0 ? curSyms.length + '/' + totalInView : (META.shown || curSyms.length) + ' stocks') +
+      ' | ' + Object.keys(flags).length + ' flagged';
 
     const fi = state.focus ? curSyms.indexOf(state.focus) : -1;
     $('page').textContent = state.focus
@@ -1526,6 +2926,8 @@
   $('s-sort').onchange = e => { state.sort = e.target.value; e.target.blur(); runQuery(false); };
   $('b-ib').onclick = () => { state.ib = !state.ib; renderVisible(); };
   $('b-av').onclick = () => { state.av = !state.av; renderVisible(); };
+  $('b-pat').onclick = () => { state.pat = !state.pat; renderVisible(); };
+  $('b-rsb').onclick = () => { state.rsb = !state.rsb; renderVisible(); };
   $('b-52').onclick = () => { state.wh = !state.wh; renderVisible(); };
   $('b-athl').onclick = () => { state.athl = !state.athl; renderVisible(); };
   $('b-vals').onclick = () => { state.vals = !state.vals; renderVisible(); };
@@ -1596,7 +2998,7 @@
     toast(n + ' flagged symbols exported for TradingView.');
   };
 
-  // Symbol Search (fixed U4 double-toast bug: Enter blurs instead of firing both change + keydown)
+  // Symbol Search
   const qEl = $('q');
   function doSearch() {
     const v = qEl.value.trim().toUpperCase(); if (!v) return;
@@ -1614,13 +3016,41 @@
     e.stopPropagation();
   });
 
-  // Full v11.1 Keyboard Shortcuts (100% preserved)
+  // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
     if ($('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
     const k = e.key;
+    if (k === 'Escape') {
+      if (anyPopOpen()) closePops();
+      else if ($('filter-drawer').classList.contains('open')) $('filter-drawer').classList.remove('open');
+      else if ($('ops-drawer').classList.contains('open')) $('ops-drawer').classList.remove('open');
+      else if (state.tab === 'rrg' && rrgFocus.size > 0) { rrgFocus.clear(); renderRrgFrame(); }
+      else if (state.tab === 'rrg' && state.rrgParent) { $('b-rrg-back').click(); }
+      else if (state.focus) exitFocus();
+      return;
+    }
+    if (state.tab === 'rrg') {
+      if (k === 'ArrowDown') { e.preventDefault(); stepRrgFocus(1); }
+      else if (k === 'ArrowUp') { e.preventDefault(); stepRrgFocus(-1); }
+      else if (k === 'Enter' && rrgFocus.size === 1) {
+        e.preventDefault();
+        const tv = [...rrgFocus][0];
+        const nd = (rrgData.nodes || []).find(x => x.tv === tv);
+        if (nd) {
+          if (nd.g === 'stock') openSingleStockInChartView(nd.tv);
+          else openParentInRrg(nd.tv);
+        }
+      }
+      else if (k === ' ') { e.preventDefault(); $('b-rrg-play').click(); }
+      else if (k === 'ArrowLeft') { e.preventDefault(); $('b-rrg-prev').click(); }
+      else if (k === 'ArrowRight') { e.preventDefault(); $('b-rrg-next').click(); }
+      return;
+    }
+    if (state.tab !== 'chartview') return;
+
     if (state.focus && (k === 'ArrowRight' || k === 'PageDown')) focusStep(1);
     else if (state.focus && (k === 'ArrowLeft' || k === 'PageUp')) focusStep(-1);
     else if (state.focus && k === 'Home') focusStep(0, 0);
@@ -1630,16 +3060,15 @@
     else if (k === 'Home') { state.page = 0; renderVisible(); }
     else if (k === 'End') { state.page = pages - 1; renderVisible(); }
     else if (k === 'f' || k === 'F') $('b-focus').click();
-    else if (k === 'Escape') {
-      if (anyPopOpen()) closePops();
-      else if ($('filter-drawer').classList.contains('open')) $('filter-drawer').classList.remove('open');
-      else if ($('ops-drawer').classList.contains('open')) $('ops-drawer').classList.remove('open');
-      else if (state.focus) exitFocus();
-    }
     else if ('dDwWmMqQ'.includes(k)) { if (state.focus) exitFocus(); state.tf = k.toUpperCase(); renderVisible(); }
     else if (k === 'c' || k === 'C') { state.type = 'c'; renderVisible(); }
     else if (k === 'h' || k === 'H') { state.type = 'ha'; renderVisible(); }
     else if (k === 'l' || k === 'L') { state.type = 'l'; renderVisible(); }
+    else if (e.code === 'Backquote') {
+      e.preventDefault();
+      state.type = TYPES[(TYPES.indexOf(state.type) + (e.shiftKey ? -1 : 1) + TYPES.length) % TYPES.length];
+      renderVisible();
+    }
     else if (k === 'ArrowDown' || k === 'ArrowUp') {
       e.preventDefault();
       state.type = TYPES[(TYPES.indexOf(state.type) + (k === 'ArrowDown' ? 1 : -1) + TYPES.length) % TYPES.length];
@@ -1654,6 +3083,7 @@
     }
     else if (k === 's' || k === 'S') { state.vals = !state.vals; renderVisible(); }
     else if (k === 'i' || k === 'I') { state.ib = !state.ib; renderVisible(); }
+    else if (k === 'o' || k === 'O') { state.pat = !state.pat; renderVisible(); }
     else if (k === 'y' || k === 'Y') { state.wh = !state.wh; renderVisible(); }
     else if (k === 'x' || k === 'X') quickFlagHovered();
     else if (k === 'a' || k === 'A') openAlertPop(hov);
@@ -1673,11 +3103,25 @@
     if (k.startsWith('Arrow') || k.startsWith('Page')) e.preventDefault();
   });
 
+  window.addEventListener('resize', () => {
+    if (state.tab === 'rrg') { drawBenchmarkStrip(); drawSmoothRrgCanvas(rrgLastList); }
+  });
+
+  function refreshSetupBadge() {
+    fetch('/api/overview').then(res => res.json()).then(ov => {
+      const tot = ov.unique_setups != null ? ov.unique_setups : (ov.setups || []).reduce((acc, x) => acc + x.total, 0);
+      $('tab-setups-cnt').style.display = tot ? '' : 'none';
+      $('tab-setups-cnt').textContent = tot;
+    }).catch(() => {});
+  }
+
   // Boot
   async function bootstrap() {
     const r = await fetch('/api/bootstrap');
     const d = await r.json();
     META = d.meta || {};
+    SETUP_CATALOG = d.setup_catalog || [];
+    GROUPS = d.groups || [];
     NTF = META.candles || NTF;
     INPUT_FILES = d.input_files || [];
     ISSUES = d.issues || [];
@@ -1691,6 +3135,10 @@
     vers = d.versions || vers;
     paintOpsDrawer(d.sync);
     if (d.sync && d.sync.running) startSyncPoll();
+
+    refreshSetupBadge();
+
+    switchTab(state.tab);
     await runQuery(false);
     const nu = aevents.filter(e => !e.seen).length;
     if (nu) toast(nu + ' new alert trigger' + (nu === 1 ? '' : 's') + '. Open Alerts (key V).');

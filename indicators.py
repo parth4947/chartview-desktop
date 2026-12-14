@@ -1,7 +1,7 @@
 """
-indicators.py - Full-history indicator, resampling, AVWAP, pivot, and alert math for Chartview v12.
+indicators.py - Full-history indicator, resampling, AVWAP, pivot, alert, RS, JdK RRG, and swing setup math for Chartview v13.1.
 
-Non-negotiable calculation rules (exact parity with v11.1):
+Non-negotiable calculation rules (exact parity with v11.1 / v12):
   - HA, EMA, RSI spread, haDelta, ADR, Tightness computed on FULL history, then sliced.
   - RSI spread = RSI(5) - RSI(14) (Wilder RMA, SMA seed, 100 when avg loss == 0) on REAL closes only.
   - RSI rail: D uses Weekly state, W uses Monthly state, M and Q have no rail (lookahead_on).
@@ -30,9 +30,76 @@ ADJ_MIN = 0.4
 AV_SRC = "ohlc4"
 PERIOD_FREQ = {"W": "W-SUN", "M": "M", "Q": "Q"}
 
+SETUP_CATALOG = [
+    {
+        "id": "rising_cup",
+        "name": "Weekly Rising Cup + AVWAP",
+        "tag": "Signature",
+        "desc": "Prior uptrend (>10W EMA), multi-week pullback (5-40%), turning up (1st or 2+ rising weekly closes within -3% of Swing-High AVWAP) or tight/inside pause week holding >= -1% of AVWAP.",
+    },
+    {
+        "id": "darvas",
+        "name": "Darvas Box",
+        "tag": "Base",
+        "desc": "High near 52WH holding 3+ days sets box top, higher low holding 3+ days sets floor; forming near top or fresh breakout.",
+    },
+    {
+        "id": "vcp",
+        "name": "VCP (Volatility Contraction)",
+        "tag": "Stage 2",
+        "desc": "Stage 2 uptrend with progressively shallower pullbacks, right-edge tightness ADR(5)/ADR(20), and volume dry-up.",
+    },
+    {
+        "id": "cup_handle",
+        "name": "Cup & Handle",
+        "tag": "Base",
+        "desc": "Rounded 12-42% base recovering into upper quarter, followed by a shallow handle pullback below the rim pivot.",
+    },
+    {
+        "id": "bull_flag",
+        "name": "High-Tight / Bull Flag",
+        "tag": "Momentum",
+        "desc": "Sharp +22%+ impulse leg followed by a tight, shallow flag holding above the rising 20D EMA.",
+    },
+    {
+        "id": "rising_wedge",
+        "name": "Rising Wedge / Coil",
+        "tag": "Coil",
+        "desc": "Converging higher lows and higher highs narrowing by 35%+ toward apex while holding above 20D/50D EMA.",
+    },
+    {
+        "id": "blue_sky",
+        "name": "Blue Sky (ATH Base)",
+        "tag": "ATH",
+        "desc": "Consolidating within 10% of All-Time High with no overhead supply, or breaking out to fresh ATH.",
+    },
+    {
+        "id": "multi_year",
+        "name": "Multi-Year Breakout",
+        "tag": "Structural",
+        "desc": "Testing or clearing a 1-year+ (252+ trading days) resistance ceiling after a long multi-month base.",
+    },
+    {
+        "id": "ipo_base",
+        "name": "IPO Base",
+        "tag": "New Issue",
+        "desc": "Young listing (< 18 months) building its first constructive post-IPO base above 20D EMA.",
+    },
+    {
+        "id": "bonde_4pct",
+        "name": "Bonde 4%+ Momentum Burst",
+        "tag": "Catalyst",
+        "desc": "Daily gain >= +4% with >= 1.5x 20D volume surge closing in top 35% of daily range.",
+    },
+]
+
+
+def _px_decimals(val: float) -> int:
+    """Keep 4 decimals for sub-dollar US stocks (< 1.0), 2 decimals otherwise."""
+    return 4 if (math.isfinite(val) and 0 < abs(val) < 1.0) else 2
+
 
 def period_rows(index: pd.DatetimeIndex, tf: str):
-    """Group sorted daily DatetimeIndex into W-SUN, M, or Q periods."""
     key = index.to_period(PERIOD_FREQ[tf])
     a = key.asi8
     st = np.r_[0, np.nonzero(a[1:] != a[:-1])[0] + 1]
@@ -40,15 +107,24 @@ def period_rows(index: pd.DatetimeIndex, tf: str):
 
 
 def period_end(p, tf: str) -> date:
-    """Last weekday (Monday to Friday) of period p."""
     end = (p.start_time + pd.Timedelta(days=4)) if tf == "W" else p.end_time.normalize()
     while end.weekday() > 4:
         end -= pd.Timedelta(days=1)
     return end.date()
 
 
+def is_bar_forming(last_day_iso: str, tf: str, today: date = None) -> int:
+    """Compute whether the latest W/M/Q bar is still forming as of today (instant, no DB read)."""
+    if tf == "D" or not last_day_iso:
+        return 0
+    today = today or date.today()
+    last_d = date.fromisoformat(last_day_iso)
+    p = pd.Timestamp(last_day_iso).to_period(PERIOD_FREQ[tf])
+    end = period_end(p, tf)
+    return 1 if ((today <= end) and (last_d < end)) else 0
+
+
 def resample_ohlcv(df: pd.DataFrame, tf: str, today: date):
-    """Fast numpy reduceat resampling. Returns (frame, forming_flag, st, en, key)."""
     last_date = df.index[-1].date()
     if tf == "D":
         return df, False, None, None, None
@@ -74,7 +150,6 @@ def resample_ohlcv(df: pd.DataFrame, tf: str, today: date):
 
 
 def heiken_ashi(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray):
-    """Exact recursive Heiken Ashi over full history."""
     n = len(o)
     hc = (o + h + l + c) * 0.25
     hc_list = hc.tolist()
@@ -89,14 +164,12 @@ def heiken_ashi(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray):
 
 
 def ema_array(close: np.ndarray, span: int) -> np.ndarray:
-    """Exact recursive EMA matching TradingView and pandas ewm(span=span, adjust=False)."""
     if len(close) == 0:
         return np.empty(0, dtype=np.float64)
     return pd.Series(close).ewm(span=span, adjust=False).mean().to_numpy(dtype=np.float64)
 
 
 def rsi_wilder(close: np.ndarray, n: int) -> np.ndarray:
-    """Pine ta.rsi: Wilder RMA of gains and losses, seeded with SMA of first n changes."""
     c = np.asarray(close, dtype=np.float64)
     out = np.full(len(c), np.nan, dtype=np.float64)
     if len(c) <= n:
@@ -126,7 +199,6 @@ def rail_codes(htf_spread: np.ndarray, htf_periods, ltf_keys) -> np.ndarray:
 
 
 def hadelta(ha):
-    """Dan Valcu haDelta = HA close - HA open, plus SMA(3)."""
     d = np.asarray(ha[3], dtype=np.float64) - np.asarray(ha[0], dtype=np.float64)
     sma = pd.Series(d).rolling(HD_SMA).mean().to_numpy(dtype=np.float64)
     return d, sma
@@ -246,6 +318,7 @@ def avwap_daily(df: pd.DataFrame, i0: int) -> np.ndarray:
 
 def avwap_rows(df: pd.DataFrame, i0: int) -> dict:
     av = avwap_daily(df, i0)
+    nd = _px_decimals(float(df["c"].iat[-1]))
     out = {}
     for tf in ("D", "W", "M", "Q"):
         if tf == "D":
@@ -256,7 +329,7 @@ def avwap_rows(df: pd.DataFrame, i0: int) -> dict:
         n = CANDLES_TF[tf] + 1
         t, val, ok = t[-n:], val[-n:], ok[-n:]
         out[tf] = [
-            [t[j].strftime("%Y-%m-%d"), round(float(val[j]), 2)]
+            [t[j].strftime("%Y-%m-%d"), round(float(val[j]), nd)]
             for j in range(len(t))
             if ok[j] and math.isfinite(val[j])
         ]
@@ -271,24 +344,515 @@ def pivot_level(df: pd.DataFrame, tf: str, d: str):
     return round(float(df["c"].to_numpy()[m][-1]), 4) if m.any() else None
 
 
+# ----------------------------------------------------------------------------
+# Smooth Julius de Kempenaer RRG Coordinate Pair (RS-Ratio & RS-Momentum)
+# ----------------------------------------------------------------------------
+def compute_jdk_rrg_series(group_close: pd.Series, bench_close: pd.Series, lookback: int = 10) -> pd.DataFrame:
+    """
+    StockCharts-style JdK RRG approximation (standardized 10-period calibration).
+    - Relative Strength: RS = 100 * (Asset / Benchmark)
+    - JdK RS-Ratio: double-smoothed RS trend, rolling Z-normalized around 100 (trend of RS).
+    - JdK RS-Momentum: smoothed multi-bar ROC of RS-Ratio, Z-normalized around 100 (velocity of RS-Ratio).
+    Returns DataFrame with columns ['x', 'y', 'c'] (RS-Ratio, RS-Momentum, asset close) for tail % change.
+    """
+    aligned = pd.DataFrame({"g": group_close, "b": bench_close}).dropna()
+    if len(aligned) < max(30, lookback * 2 + 8):
+        return pd.DataFrame(columns=["x", "y", "c"])
+
+    rs = 100.0 * (aligned["g"] / aligned["b"])
+
+    # Step 1: RS-Ratio (smoothed relative trend normalized around 100)
+    rs_trend = rs.ewm(span=lookback, adjust=False).mean()
+    r_mean = rs_trend.rolling(lookback, min_periods=lookback).mean()
+    r_std = rs_trend.rolling(lookback, min_periods=lookback).std(ddof=0).replace(0.0, np.nan)
+    raw_ratio = 100.0 + 1.5 * ((rs_trend - r_mean) / r_std).clip(-4.5, 4.5)
+    sm_span = max(3, int(round(lookback * 0.35)))
+    rs_ratio = raw_ratio.ewm(span=sm_span, adjust=False).mean()
+
+    # Step 2: RS-Momentum (smoothed velocity of RS-Ratio normalized around 100)
+    roc_step = max(2, int(round(lookback * 0.3)))
+    roc = (rs_ratio / rs_ratio.shift(roc_step) - 1.0) * 100.0
+    roc_sm = roc.ewm(span=max(3, int(round(lookback * 0.4))), adjust=False).mean()
+    m_mean = roc_sm.rolling(lookback, min_periods=lookback).mean()
+    m_std = roc_sm.rolling(lookback, min_periods=lookback).std(ddof=0).replace(0.0, np.nan)
+    raw_mom = 100.0 + 1.5 * ((roc_sm - m_mean) / m_std).clip(-4.5, 4.5)
+    rs_mom = raw_mom.ewm(span=sm_span, adjust=False).mean()
+
+    return pd.DataFrame({"x": rs_ratio, "y": rs_mom, "c": aligned["g"]}).dropna()
+
+
+# ----------------------------------------------------------------------------
+# Swing Trading Setup & Pattern Detectors (Forming, Fresh Breakout, Climbing)
+# ----------------------------------------------------------------------------
+def _classify_stage(c_arr: np.ndarray, pivot: float, ema50_last: float):
+    if pivot <= 0 or len(c_arr) < 10:
+        return None
+    last_c = float(c_arr[-1])
+    if last_c <= pivot:
+        dist = (last_c / pivot - 1.0) * 100.0
+        if dist >= -18.0:
+            return ("forming", 0)
+        return None
+    if math.isfinite(ema50_last) and last_c < ema50_last:
+        return None
+    if last_c < pivot * 0.95:
+        return None
+    look = min(30, len(c_arr) - 1)
+    bars_since = None
+    for k in range(1, look + 1):
+        if c_arr[-1 - k] <= pivot:
+            bars_since = k
+            break
+    if bars_since is None:
+        return None
+    if bars_since <= 5:
+        return ("breakout", bars_since)
+    if bars_since <= 25:
+        return ("climbing", bars_since)
+    return None
+
+
+def detect_setups(
+    df: pd.DataFrame,
+    w_df: pd.DataFrame,
+    ema_d: dict,
+    ema_w: dict,
+    ad_20: float,
+    tight_ratio: float,
+    ath: float,
+) -> dict:
+    """
+    Detect all 10 swing setups and emit minimal geometric coordinates (`geom`) for
+    BananaPatterns-style light chart highlights (zero clutter, mapped cleanly to D/W/M/Q).
+    """
+    out = {}
+    n = len(df)
+    if n < 25:
+        return out
+
+    h = df["h"].to_numpy(dtype=np.float64)
+    l = df["l"].to_numpy(dtype=np.float64)
+    c = df["c"].to_numpy(dtype=np.float64)
+    v = df["v"].to_numpy(dtype=np.float64)
+    dates_s = [t.strftime("%Y-%m-%d") for t in df.index]
+    last_c = float(c[-1])
+    last_d = dates_s[-1]
+    nd = _px_decimals(last_c)
+    e20 = float(ema_d[20][-1]) if len(ema_d[20]) else np.nan
+    e50 = float(ema_d[50][-1]) if len(ema_d[50]) else np.nan
+    e200 = float(ema_d[200][-1]) if len(ema_d[200]) else np.nan
+
+    # 1. Parth's Signature Setup: Weekly Rising Cup + >10W EMA + Swing-High AVWAP
+    nw = len(w_df)
+    if nw >= 14 and len(ema_w[10]) == nw:
+        wc = w_df["c"].to_numpy(dtype=np.float64)
+        wh = w_df["h"].to_numpy(dtype=np.float64)
+        wl = w_df["l"].to_numpy(dtype=np.float64)
+        we10 = float(ema_w[10][-1])
+        we30 = float(ema_array(wc, 30)[-1]) if nw >= 30 else we10
+        prior_ok = (wc[-1] > we10) and (wc[-1] > we30 * 0.98)
+        if prior_ok:
+            win_start = max(0, nw - 24)
+            w_sub = wh[win_start:nw - 2]
+            if len(w_sub) >= 6:
+                pk_rel = int(np.argmax(w_sub))
+                pk_w_idx = win_start + pk_rel
+                piv = float(wh[pk_w_idx])
+                tr_slice = wc[pk_w_idx + 1:nw - 1]
+                if len(tr_slice) >= 2:
+                    tr_rel = int(np.argmin(tr_slice))
+                    tr_w_idx = pk_w_idx + 1 + tr_rel
+                    tr_min = float(tr_slice[tr_rel])
+                    tr_lo = float(wl[tr_w_idx])
+                    depth = (piv - tr_min) / piv * 100.0 if piv > 0 else 0.0
+                    pb_weeks = int(np.sum(tr_slice < wc[pk_w_idx]))
+                    had_pullback = (pb_weeks >= 2) and (tr_min < wc[pk_w_idx] * 0.96)
+
+                    # 3 valid weekly turn/consolidation branches (OR logic)
+                    branch_a = (wc[-1] > wc[-2]) and (wc[-2] > wc[-3])
+                    branch_b = (wc[-1] > wc[-2]) and (not branch_a)
+                    inside_w = (wh[-1] <= wh[-2]) and (wl[-1] >= wl[-2])
+                    tight_pause = (wc[-1] >= wc[-2] * 0.985)
+                    branch_c = (not (wc[-1] > wc[-2])) and (wc[-2] > wc[-3]) and (inside_w or tight_pause)
+
+                    if had_pullback and 5.0 <= depth <= 40.0 and (branch_a or branch_b or branch_c):
+                        pk_w_start = w_df.index[pk_w_idx]
+                        pk_w_end = pk_w_start.to_period("W-SUN").end_time
+                        d_idxs = np.nonzero((df.index >= pk_w_start) & (df.index <= pk_w_end))[0]
+                        if len(d_idxs):
+                            i0 = int(d_idxs[np.argmax(h[d_idxs])])
+                            av_arr = avwap_daily(df, i0)
+                            av_now = float(av_arr[-1]) if math.isfinite(av_arr[-1]) else np.nan
+                            anchor_d = dates_s[i0]
+                            tr_d = w_df.index[tr_w_idx].strftime("%Y-%m-%d")
+                            av_floor = 0.99 if branch_c else 0.97
+                            if math.isfinite(av_now) and av_now > 0 and (last_c >= av_now * av_floor):
+                                stg = _classify_stage(c, piv, e50)
+                                if stg is not None:
+                                    av_dist = (last_c / av_now - 1.0) * 100.0
+                                    if branch_c:
+                                        note_txt = "AVWAP %+.1f%% | IB" % av_dist
+                                    elif branch_b:
+                                        note_txt = "AVWAP %+.1f%% | 1W" % av_dist
+                                    else:
+                                        note_txt = "AVWAP %+.1f%%" % av_dist
+                                    out["rising_cup"] = {
+                                        "stage": stg[0],
+                                        "pivot": round(piv, nd),
+                                        "dist": round((last_c / piv - 1.0) * 100.0, 2),
+                                        "anchor_d": anchor_d,
+                                        "avwap": round(av_now, nd),
+                                        "note": note_txt,
+                                        "geom": {
+                                            "kind": "rising_cup",
+                                            "t1": anchor_d,
+                                            "t_tr": tr_d,
+                                            "t2": last_d,
+                                            "piv": round(piv, nd),
+                                            "lo": round(tr_lo, nd),
+                                            "lbl": "Cup %.0f%%" % depth,
+                                        },
+                                    }
+
+    # 2. IPO Base (< 375 trading days ~ 18 months)
+    if 25 <= n <= 375 and math.isfinite(e20) and last_c > e20:
+        b_start = max(0, n - 90)
+        piv = float(np.max(h[:-1]))
+        lo_base = float(np.min(l[b_start:]))
+        depth = (piv - lo_base) / piv * 100.0 if piv > 0 else 100.0
+        if depth <= 38.0:
+            stg = _classify_stage(c, piv, e20)
+            if stg is not None:
+                out["ipo_base"] = {
+                    "stage": stg[0],
+                    "pivot": round(piv, nd),
+                    "dist": round((last_c / piv - 1.0) * 100.0, 2),
+                    "anchor_d": None,
+                    "avwap": None,
+                    "note": "%d bars | depth %.1f%%" % (n, depth),
+                    "geom": {
+                        "kind": "box",
+                        "t1": dates_s[b_start],
+                        "t2": last_d,
+                        "hi": round(piv, nd),
+                        "lo": round(lo_base, nd),
+                        "lbl": "IPO Base %.0f%%" % depth,
+                    },
+                }
+
+    if n < 120:
+        return out
+
+    hi_252 = float(np.max(h[-HI_LEN:])) if n >= HI_LEN else float(np.max(h))
+
+    # 3. Darvas Box
+    if last_c > e50:
+        win_start = n - 45
+        win_h = h[win_start:]
+        win_l = l[win_start:]
+        for offset in range(3, len(win_h) - 3):
+            cand_top = float(win_h[offset])
+            if cand_top < hi_252 * 0.90:
+                continue
+            if np.max(win_h[offset + 1:]) <= cand_top * 1.002:
+                sub_l = win_l[offset:]
+                if len(sub_l) >= 4:
+                    box_bot = float(np.min(sub_l))
+                    box_ht = (cand_top - box_bot) / cand_top * 100.0
+                    if 2.5 <= box_ht <= 18.0 and last_c >= box_bot * 0.99:
+                        stg = _classify_stage(c, cand_top, e50)
+                        if stg is not None:
+                            out["darvas"] = {
+                                "stage": stg[0],
+                                "pivot": round(cand_top, nd),
+                                "dist": round((last_c / cand_top - 1.0) * 100.0, 2),
+                                "anchor_d": None,
+                                "avwap": None,
+                                "note": "Box %.1f%% (floor %.*f)" % (box_ht, nd, box_bot),
+                                "geom": {
+                                    "kind": "box",
+                                    "t1": dates_s[win_start + offset],
+                                    "t2": last_d,
+                                    "hi": round(cand_top, nd),
+                                    "lo": round(box_bot, nd),
+                                    "lbl": "Darvas %.1f%%" % box_ht,
+                                },
+                            }
+                            break
+
+    # 4. VCP (Volatility Contraction Pattern)
+    if (
+        math.isfinite(e50)
+        and math.isfinite(e200)
+        and last_c > e50 > e200
+        and last_c >= hi_252 * 0.78
+        and (math.isnan(tight_ratio) or tight_ratio <= 0.75)
+    ):
+        i1_a, i1_b = n - 55, n - 28
+        i2_a, i2_b = n - 28, n - 10
+        i3_a, i3_b = n - 10, n
+        s1_hi, s1_lo = float(np.max(h[i1_a:i1_b])), float(np.min(l[i1_a:i1_b]))
+        s2_hi, s2_lo = float(np.max(h[i2_a:i2_b])), float(np.min(l[i2_a:i2_b]))
+        s3_hi, s3_lo = float(np.max(h[i3_a:i3_b])), float(np.min(l[i3_a:i3_b]))
+        d1 = (s1_hi - s1_lo) / s1_hi * 100.0 if s1_hi > 0 else 99
+        d2 = (s2_hi - s2_lo) / s2_hi * 100.0 if s2_hi > 0 else 99
+        d3 = (s3_hi - s3_lo) / s3_hi * 100.0 if s3_hi > 0 else 99
+        if d1 > d2 and d3 <= 11.0 and s2_lo >= s1_lo * 0.98 and s3_lo >= s2_lo * 0.98:
+            piv = max(s1_hi, s2_hi, float(np.max(h[i3_a:n - 1])))
+            stg = _classify_stage(c, piv, e50)
+            if stg is not None:
+                t_pk = dates_s[i1_a + int(np.argmax(h[i1_a:i2_b]))]
+                t_l1 = dates_s[i1_a + int(np.argmin(l[i1_a:i1_b]))]
+                t_l2 = dates_s[i2_a + int(np.argmin(l[i2_a:i2_b]))]
+                t_l3 = dates_s[i3_a + int(np.argmin(l[i3_a:i3_b]))]
+                out["vcp"] = {
+                    "stage": stg[0],
+                    "pivot": round(piv, nd),
+                    "dist": round((last_c / piv - 1.0) * 100.0, 2),
+                    "anchor_d": None,
+                    "avwap": None,
+                    "note": "%.0f%% -> %.0f%% -> %.1f%%" % (d1, d2, d3),
+                    "geom": {
+                        "kind": "vcp",
+                        "t1": t_pk,
+                        "t2": last_d,
+                        "piv": round(piv, nd),
+                        "lows": [
+                            [t_l1, round(s1_lo, nd)],
+                            [t_l2, round(s2_lo, nd)],
+                            [t_l3, round(s3_lo, nd)],
+                        ],
+                        "lbl": "VCP %.0f/%.0f/%.0f%%" % (d1, d2, d3),
+                    },
+                }
+
+    # 5. Cup & Handle
+    if n >= 130 and last_c > e50:
+        c_start = n - 130
+        c_end = n - 12
+        cup_h = h[c_start:c_end]
+        cup_l = l[c_start:c_end]
+        lr_idx = c_start + int(np.argmax(cup_h[:35]))
+        ml_idx = c_start + 25 + int(np.argmin(cup_l[25:-20]))
+        rr_idx = c_end - 25 + int(np.argmax(cup_h[-25:]))
+        left_rim = float(h[lr_idx])
+        mid_lo = float(l[ml_idx])
+        right_rim = float(h[rr_idx])
+        depth = (left_rim - mid_lo) / left_rim * 100.0 if left_rim > 0 else 0.0
+        hdl_lo = float(np.min(l[c_end:]))
+        hdl_depth = (right_rim - hdl_lo) / right_rim * 100.0 if right_rim > 0 else 99.0
+        if 12.0 <= depth <= 42.0 and right_rim >= left_rim * 0.90 and 2.0 <= hdl_depth <= 14.0:
+            piv = right_rim
+            stg = _classify_stage(c, piv, e50)
+            if stg is not None:
+                out["cup_handle"] = {
+                    "stage": stg[0],
+                    "pivot": round(piv, nd),
+                    "dist": round((last_c / piv - 1.0) * 100.0, 2),
+                    "anchor_d": None,
+                    "avwap": None,
+                    "note": "Cup %.0f%% | Hdl %.1f%%" % (depth, hdl_depth),
+                    "geom": {
+                        "kind": "cup_handle",
+                        "t_l": dates_s[lr_idx],
+                        "p_l": round(left_rim, nd),
+                        "t_m": dates_s[ml_idx],
+                        "p_m": round(mid_lo, nd),
+                        "t_r": dates_s[rr_idx],
+                        "p_r": round(right_rim, nd),
+                        "t_he": last_d,
+                        "h_lo": round(hdl_lo, nd),
+                        "lbl": "C&H %.0f%% / %.0f%%" % (depth, hdl_depth),
+                    },
+                }
+
+    # 6. High-Tight / Bull Flag
+    if n >= 45 and last_c > e20:
+        p_start = n - 45
+        f_start = n - 18
+        pole_lo_idx = p_start + int(np.argmin(l[p_start:n - 14]))
+        pole_hi_idx = f_start + int(np.argmax(h[f_start:n - 1]))
+        surge_lo = float(l[pole_lo_idx])
+        flag_hi = float(h[pole_hi_idx])
+        flag_lo = float(np.min(l[n - 14:]))
+        surge_pct = (flag_hi / surge_lo - 1.0) * 100.0 if surge_lo > 0 else 0.0
+        flag_pct = (flag_hi - flag_lo) / flag_hi * 100.0 if flag_hi > 0 else 99.0
+        if surge_pct >= 22.0 and flag_pct <= 15.0:
+            stg = _classify_stage(c, flag_hi, e20)
+            if stg is not None:
+                out["bull_flag"] = {
+                    "stage": stg[0],
+                    "pivot": round(flag_hi, nd),
+                    "dist": round((last_c / flag_hi - 1.0) * 100.0, 2),
+                    "anchor_d": None,
+                    "avwap": None,
+                    "note": "Pole +%.0f%% | Flag -%.1f%%" % (surge_pct, flag_pct),
+                    "geom": {
+                        "kind": "flag",
+                        "t_p1": dates_s[pole_lo_idx],
+                        "p1": round(surge_lo, nd),
+                        "t_p2": dates_s[pole_hi_idx],
+                        "p2": round(flag_hi, nd),
+                        "t_f2": last_d,
+                        "f_lo": round(flag_lo, nd),
+                        "lbl": "Flag +%.0f%% / -%.1f%%" % (surge_pct, flag_pct),
+                    },
+                }
+
+    # 7. Rising Wedge / Converging Coil
+    if n >= 40 and last_c > e50:
+        w1_a, w1_b = n - 30, n - 15
+        w2_a, w2_b = n - 15, n
+        hi1_idx = w1_a + int(np.argmax(h[w1_a:w1_b]))
+        lo1_idx = w1_a + int(np.argmin(l[w1_a:w1_b]))
+        hi2_idx = w2_a + int(np.argmax(h[w2_a:w2_b - 1]))
+        lo2_idx = w2_a + int(np.argmin(l[w2_a:w2_b]))
+        hi_1, lo_1 = float(h[hi1_idx]), float(l[lo1_idx])
+        hi_2, lo_2 = float(h[hi2_idx]), float(l[lo2_idx])
+        w1_r = hi_1 - lo_1
+        w2_r = float(np.max(h[w2_a:w2_b])) - lo_2
+        if w1_r > 0 and (w2_r / w1_r) <= 0.65 and lo_2 > lo_1 and hi_2 >= hi_1 * 0.99:
+            piv = hi_2
+            stg = _classify_stage(c, piv, e50)
+            if stg is not None:
+                out["rising_wedge"] = {
+                    "stage": stg[0],
+                    "pivot": round(piv, nd),
+                    "dist": round((last_c / piv - 1.0) * 100.0, 2),
+                    "anchor_d": None,
+                    "avwap": None,
+                    "note": "Coil -%.0f%% range" % ((1.0 - w2_r / w1_r) * 100.0),
+                    "geom": {
+                        "kind": "wedge",
+                        "t_u1": dates_s[hi1_idx],
+                        "u1": round(hi_1, nd),
+                        "t_u2": dates_s[hi2_idx],
+                        "u2": round(hi_2, nd),
+                        "t_l1": dates_s[lo1_idx],
+                        "l1": round(lo_1, nd),
+                        "t_l2": dates_s[lo2_idx],
+                        "l2": round(lo_2, nd),
+                        "t_end": last_d,
+                        "lbl": "Wedge -%.0f%%" % ((1.0 - w2_r / w1_r) * 100.0),
+                    },
+                }
+
+    # 8. Blue Sky (ATH Base)
+    if ath > 0 and last_c >= ath * 0.90 and last_c > e20:
+        old_ath = float(np.max(h[:-1]))
+        stg = _classify_stage(c, old_ath, e20)
+        if stg is not None:
+            b_start = max(0, n - 40)
+            b_lo = float(np.min(l[b_start:]))
+            out["blue_sky"] = {
+                "stage": stg[0],
+                "pivot": round(old_ath, nd),
+                "dist": round((last_c / old_ath - 1.0) * 100.0, 2),
+                "anchor_d": None,
+                "avwap": None,
+                "note": "ATH %.*f" % (nd, ath),
+                "geom": {
+                    "kind": "box",
+                    "t1": dates_s[b_start],
+                    "t2": last_d,
+                    "hi": round(old_ath, nd),
+                    "lo": round(b_lo, nd),
+                    "lbl": "Blue Sky ATH",
+                },
+            }
+
+    # 9. Multi-Year Breakout
+    if n >= 300 and last_c > e50:
+        lb_start = max(0, n - 500)
+        pk_idx = lb_start + int(np.argmax(h[lb_start:n - 20]))
+        prior_2y = float(h[pk_idx])
+        recent_mid = float(np.max(h[n - 180:n - 20]))
+        if prior_2y > recent_mid * 1.03:
+            stg = _classify_stage(c, prior_2y, e50)
+            if stg is not None:
+                b_lo = float(np.min(l[n - 45:]))
+                out["multi_year"] = {
+                    "stage": stg[0],
+                    "pivot": round(prior_2y, nd),
+                    "dist": round((last_c / prior_2y - 1.0) * 100.0, 2),
+                    "anchor_d": None,
+                    "avwap": None,
+                    "note": "Multi-yr %.*f" % (nd, prior_2y),
+                    "geom": {
+                        "kind": "ceiling",
+                        "t1": dates_s[pk_idx],
+                        "t2": last_d,
+                        "hi": round(prior_2y, nd),
+                        "lo": round(b_lo, nd),
+                        "lbl": "Multi-Yr %.*f" % (nd, prior_2y),
+                    },
+                }
+
+    # 10. Pradeep Bonde 4%+ Momentum Burst
+    if n >= 25:
+        v_sma20 = float(np.mean(v[-21:-1]))
+        for shift in (0, 1):
+            idx = n - 1 - shift
+            chg_bar = (c[idx] / c[idx - 1] - 1.0) * 100.0 if c[idx - 1] > 0 else 0.0
+            rng_bar = h[idx] - l[idx]
+            close_pos = (c[idx] - l[idx]) / rng_bar if rng_bar > 0 else 0.0
+            vol_mult = v[idx] / v_sma20 if v_sma20 > 0 else 0.0
+            if chg_bar >= 4.0 and vol_mult >= 1.5 and close_pos >= 0.65 and last_c >= l[idx]:
+                out["bonde_4pct"] = {
+                    "stage": "breakout" if shift == 0 else "climbing",
+                    "pivot": round(float(l[idx]), nd),
+                    "dist": round(chg_bar, 2),
+                    "anchor_d": dates_s[idx],
+                    "avwap": None,
+                    "note": "+%.1f%% on %.1fx vol" % (chg_bar, vol_mult),
+                    "geom": {
+                        "kind": "burst",
+                        "t_bar": dates_s[idx],
+                        "t2": last_d,
+                        "hi": round(float(h[idx]), nd),
+                        "lo": round(float(l[idx]), nd),
+                        "lbl": "4%%+ (%.1fx)" % vol_mult,
+                    },
+                }
+                break
+
+    return out
+
+
+# ----------------------------------------------------------------------------
+# Master Single-Symbol Computation
+# ----------------------------------------------------------------------------
 def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_anchors=None, idx_meta=None, need_chart: bool = True):
-    """
-    Compute compact summary (~1.2 KB for instant filtering/sorting) and optionally full 4-TF chart payload.
-    Setting need_chart=False during batch metric caching skips packing 80+ bars of OHLC/vol/rail lists.
-    """
     ex, name = tv.split(":", 1)
     c_daily = df["c"].to_numpy(dtype=np.float64)
     h_daily = df["h"].to_numpy(dtype=np.float64)
     l_daily = df["l"].to_numpy(dtype=np.float64)
+    n_d = len(c_daily)
 
-    last_close = round(float(c_daily[-1]), 2)
-    chg = round(float((c_daily[-1] / c_daily[-2] - 1.0) * 100.0), 2) if len(c_daily) > 1 else None
+    nd = _px_decimals(float(c_daily[-1]))
+    last_close = round(float(c_daily[-1]), nd)
+    chg = round(float((c_daily[-1] / c_daily[-2] - 1.0) * 100.0), 2) if n_d > 1 else None
     h52 = float(h_daily[-HI_LEN:].max())
+    l52 = float(l_daily[-HI_LEN:].min())
     pct_52wh = round((float(c_daily[-1]) / h52 - 1.0) * 100.0, 2)
-    perf = [round((float(c_daily[-1]) / float(c_daily[-1 - n]) - 1.0) * 100.0, 2) if len(c_daily) > n else None for n in PERF_LAGS]
+    perf = [round((float(c_daily[-1]) / float(c_daily[-1 - n]) - 1.0) * 100.0, 2) if n_d > n else None for n in PERF_LAGS]
     ath = float(h_daily.max())
     dath = round((float(c_daily[-1]) / ath - 1.0) * 100.0, 2)
     last_day = df.index[-1].strftime("%Y-%m-%d")
+
+    def _rs_raw_at(end_idx: int):
+        if end_idx < 63:
+            return None
+        c0 = c_daily[end_idx]
+        r3 = (c0 / c_daily[end_idx - 63] - 1.0) if end_idx >= 63 else 0.0
+        r6 = (c0 / c_daily[end_idx - 126] - 1.0) if end_idx >= 126 else r3
+        r9 = (c0 / c_daily[end_idx - 189] - 1.0) if end_idx >= 189 else r6
+        r12 = (c0 / c_daily[end_idx - 252] - 1.0) if end_idx >= 252 else r9
+        return round(0.40 * r3 + 0.20 * r6 + 0.20 * r9 + 0.20 * r12, 5)
+
+    rs_raw = _rs_raw_at(n_d - 1)
+    rs_raw_prev = _rs_raw_at(n_d - 22)
+    rs3m_raw = round(float(c_daily[-1] / c_daily[-64] - 1.0), 5) if n_d > 63 else None
 
     ad_d = daily_adr(df, ADR_LEN)
     ad_fast = daily_adr(df, TIGHT_LEN)
@@ -309,14 +873,26 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
 
     disp_name = idx_meta["name"] if idx_meta else name
     hl_ratio_tail = (h_daily / np.where(l_daily > 0, l_daily, np.nan))[-(CANDLES_TF["D"] + 1):]
+
     summary = {
         "tv": tv, "ex": ex, "s": disp_name,
         "last": last_close, "last_day": last_day, "chg": chg,
-        "h52": round(h52, 2), "pct_52wh": pct_52wh, "perf": perf,
+        "h52": round(h52, nd), "pct_52wh": pct_52wh, "perf": perf,
         "ath": round(ath, 4), "dath": dath, "path": path_old_ath,
         "adr20": None if not math.isfinite(ad_d[-1]) else round(float(ad_d[-1]), 2),
         "tight": None if not math.isfinite(tr_d[-1]) else round(float(tr_d[-1]), 3),
         "hlr": [None if not math.isfinite(x) else round(float(x), 5) for x in hl_ratio_tail],
+        "rs_raw": rs_raw,
+        "rs_raw_prev": rs_raw_prev,
+        "rs3m_raw": rs3m_raw,
+        "rs": None,
+        "rs3m": None,
+        "rs_chg": None,
+        "breadth": {
+            "hi52": bool(h_daily[-1] >= h52 * 0.999 and n_d >= 200),
+            "lo52": bool(l_daily[-1] <= l52 * 1.001 and n_d >= 200),
+        },
+        "setups": {},
         "tf": {},
     }
     if idx_meta:
@@ -337,7 +913,7 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
         chart = {
             "tv": tv, "ex": ex, "s": disp_name, "yf": yf_sym,
             "last": last_close, "last_day": last_day, "chg": chg,
-            "h52": round(h52, 2), "pct_52wh": pct_52wh, "perf": perf,
+            "h52": round(h52, nd), "pct_52wh": pct_52wh, "perf": perf,
             "ath": round(ath, 4), "dath": dath, "path": path_old_ath,
         }
         if idx_meta:
@@ -345,6 +921,7 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
             if idx_meta.get("g") == "ind":
                 chart.update({"g": "ind", "mem": idx_meta["mem"]})
 
+    ema_full_by_tf = {}
     for tf in timeframes:
         fr, forming, st, en, _ = res[tf]
         cnt = CANDLES_TF[tf]
@@ -358,27 +935,26 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
 
         ema_dict = {}
         ema_tail8 = {}
+        ema_full_by_tf[tf] = {}
         for n in EMAS:
             ea = ema_array(fc, n)
-            ema_tail8[str(n)] = tail_round(ea, 2, 7)
+            ema_full_by_tf[tf][n] = ea
+            ema_tail8[str(n)] = tail_round(ea, nd, 7)
             if need_chart:
-                ema_dict[str(n)] = tail_round(ea, 2, cnt)
+                ema_dict[str(n)] = tail_round(ea, nd, cnt)
 
         ib_c = inside_flags(fh, fl, cnt if need_chart else 7)
         ib_h = inside_flags(ha[1], ha[2], cnt if need_chart else 7)
-        hd_tail8 = tail_sig(hd_v, 7)
-        hs_tail8 = tail_sig(hs_v, 7)
-        r_tail8 = tail_round(sp[tf], 2, 7)
 
         summary["tf"][tf] = {
             "f": 1 if forming else 0,
-            "cc": [round(float(x), 2) for x in fc[-8:]],
-            "ch": [round(float(x), 2) for x in fh[-8:]],
-            "hc": [round(float(x), 2) for x in ha[3][-8:]],
+            "cc": [round(float(x), nd) for x in fc[-8:]],
+            "ch": [round(float(x), nd) for x in fh[-8:]],
+            "hc": [round(float(x), nd) for x in ha[3][-8:]],
             "e": ema_tail8,
-            "r": r_tail8,
-            "hd": hd_tail8,
-            "hs": hs_tail8,
+            "r": tail_round(sp[tf], 2, 7),
+            "hd": tail_sig(hd_v, 7),
+            "hs": tail_sig(hs_v, 7),
             "ib": ib_c[-8:],
             "ibh": ib_h[-8:],
         }
@@ -388,8 +964,8 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
             f_tail = fr.iloc[-(cnt + 1):]
             dates = [d.strftime("%Y-%m-%d") for d in f_tail.index]
             n_tail = len(dates)
-            c_mat = np.round(np.column_stack([fo[-n_tail:], fh[-n_tail:], fl[-n_tail:], fc[-n_tail:]]), 2).tolist()
-            h_mat = np.round(np.column_stack([ha[0][-n_tail:], ha[1][-n_tail:], ha[2][-n_tail:], ha[3][-n_tail:]]), 2).tolist()
+            c_mat = np.round(np.column_stack([fo[-n_tail:], fh[-n_tail:], fl[-n_tail:], fc[-n_tail:]]), nd).tolist()
+            h_mat = np.round(np.column_stack([ha[0][-n_tail:], ha[1][-n_tail:], ha[2][-n_tail:], ha[3][-n_tail:]]), nd).tolist()
             v_ser = pd.Series(fv)
             vs_dict = {str(n): tail_round(v_ser.rolling(n).mean().to_numpy(dtype=np.float64), 0, cnt) for n in VOL_SMAS}
             ad_tf = ad_d if tf == "D" else ad_d[en]
@@ -412,6 +988,26 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
                 "f": 1 if forming else 0,
             }
 
+    if not idx_meta:
+        ed = ema_full_by_tf["D"]
+        ew = ema_full_by_tf["W"]
+        summary["breadth"].update({
+            "e10": bool(n_d >= 10 and last_close > float(ed[10][-1])),
+            "e20": bool(n_d >= 20 and last_close > float(ed[20][-1])),
+            "e50": bool(n_d >= 50 and last_close > float(ed[50][-1])),
+            "e200": bool(n_d >= 200 and last_close > float(ed[200][-1])),
+            "w10": bool(len(res["W"][0]) >= 10 and float(res["W"][0]["c"].iat[-1]) > float(ew[10][-1])),
+        })
+        summary["setups"] = detect_setups(
+            df=df,
+            w_df=res["W"][0],
+            ema_d=ed,
+            ema_w=ew,
+            ad_20=float(ad_d[-1]) if math.isfinite(ad_d[-1]) else np.nan,
+            tight_ratio=float(tr_d[-1]) if math.isfinite(tr_d[-1]) else np.nan,
+            ath=ath,
+        )
+
     if need_chart and av_anchors:
         av_out = {}
         for a_ in av_anchors:
@@ -425,7 +1021,6 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
 
 
 def bar_final(d: date, market: str = "", now=None) -> bool:
-    """True when daily bar of date d is finished (India after 16:30 IST, US after 21:30 UTC)."""
     now = now or datetime.now(timezone.utc)
     hh, mm = (21, 30) if market else (11, 0)
     return now >= datetime(d.year, d.month, d.day, hh, mm, tzinfo=timezone.utc)
