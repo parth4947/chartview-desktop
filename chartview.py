@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py - Local Chartview v14:
+chartview.py - Local Chartview v15:
   - Full 1,400-1,500+ stock universe support (SQLite WAL + incremental metrics_cache v13)
   - Overview / Market Pulse (breadth gauges, adv/dec, 52W highs/lows, top rotating sectors, setup counts)
   - Sector Rotation RRG (Julius de Kempenaer Relative Rotation Graph with trailing tails & drill-down)
@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 
 from chart_cache import ChartCache
+from research import Research
 from indicators import (
     ADR_LEN,
     AV_SRC,
@@ -368,7 +369,7 @@ def _clean_fresh(con: sqlite3.Connection, fresh: list[str], syms: list[str]) -> 
 
 
 # ----------------------------------------------------------------------------
-# Chartview v14 Engine
+# Chartview v15 Engine
 # ----------------------------------------------------------------------------
 class ChartviewEngine:
     def __init__(self, market: str = "", backup_dir_cli: str = None, workers: int = WORKERS):
@@ -421,6 +422,7 @@ class ChartviewEngine:
         self.sync_state: dict = {"running": False, "phase": "idle", "done": 0, "total": 0, "message": "Ready", "logs": []}
 
         self._init_db()
+        self.research = Research(self, ROOT)
 
     def bat(self, kind: str) -> str:
         return "%s_%s.bat" % (self.market or "india", kind)
@@ -855,12 +857,16 @@ class ChartviewEngine:
         return allsyms, counts
 
     # ---------- Fast SQLite reading ----------
-    def load_prices_df(self, con: sqlite3.Connection, tv: str, adj: dict = None, auto: bool = None, log=None):
+    def load_prices_df(self, con: sqlite3.Connection, tv: str, adj: dict = None, auto: bool = None, log=None, through=None):
         if tv == "IDX:UNIVERSE" and self.universe_df is not None:
             return self.universe_df.copy(), []
         if tv in self.idx_data:
             return self.idx_data[tv]["df"].copy(), []
-        rows = con.execute("SELECT d, o, h, l, c, v FROM daily WHERE sym=? ORDER BY d", (tv,)).fetchall()
+        sql = "SELECT d, o, h, l, c, v FROM daily WHERE sym=?"
+        if through:
+            rows = con.execute(sql + " AND d<=? ORDER BY d", (tv, through)).fetchall()
+        else:
+            rows = con.execute(sql + " ORDER BY d", (tv,)).fetchall()
         if not rows:
             return None, []
         dates = [r[0] for r in rows]
@@ -1126,6 +1132,10 @@ class ChartviewEngine:
         # Rank 1-99 RS Rating across the entire universe in < 2ms
         self._compute_universe_rs_ratings()
 
+        try:
+            self.research.capture()
+        except (sqlite3.Error, OSError) as exc:
+            self._log("Could not save Radar snapshot: %s" % exc, console)
         self._log("Building equal-weight indices, industries & RRG benchmark...", console, "indices")
         idx_notes = self.rebuild_indices(inds=inds)
         issues.extend(idx_notes)
@@ -2328,8 +2338,10 @@ class ChartviewEngine:
 
         return True
 
-    def query_view(self, view: str, wl: str, fc: str, alv: str, mem: str, flt: dict, sort_spec: str, setup_id: str = "", setup_stage: str = "all", setup_scope: str = "all") -> dict:
+    def query_view(self, view: str, wl: str, fc: str, alv: str, mem: str, flt: dict, sort_spec: str, setup_id: str = "", setup_stage: str = "all", setup_scope: str = "all", queue=None) -> dict:
         raw_syms = self.get_view_symbols(view, wl, fc, alv, mem, setup_id=setup_id, setup_stage=setup_stage, setup_scope=setup_scope)
+        if view == "queue":
+            raw_syms = list(dict.fromkeys(tv for tv in (queue or []) if tv in self.summaries))
         tot = len(raw_syms)
         f_on = self._filter_on(flt)
         matched = [tv for tv in raw_syms if self._passes(self.summaries[tv], flt)] if f_on else list(raw_syms)
@@ -2748,6 +2760,18 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send_json(400, {"error": str(e)})
 
+        if path.startswith("/api/study/"):
+            action = path.split("/")[-1]
+            if action not in {"radar", "journal", "record", "compare", "replay"}:
+                return self._send_json(404, {"error": "Unknown research tool."})
+            try:
+                result = getattr(eng.research, action)(body)
+            except (KeyError, ValueError, TypeError, IndexError) as exc:
+                return self._send_json(400, {"error": str(exc) or "Check selection."})
+            except (sqlite3.Error, OSError):
+                return self._send_json(503, {"error": "Cannot access local research data."})
+            return self._send_json(200, result)
+
         if path == "/api/query":
             setup_id = body.get("setup_id", "")
             setup_stage = body.get("setup_stage", "all")
@@ -2763,6 +2787,7 @@ class Handler(BaseHTTPRequestHandler):
                 setup_id=setup_id,
                 setup_stage=setup_stage,
                 setup_scope=setup_scope,
+                queue=body.get("queue"),
             )
             per_page = int(body.get("per_page", 4))
             page = max(0, int(body.get("page", 0)))
@@ -2796,7 +2821,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 for tv in syms:
                     anchor_d = None
-                    if setup_id == "rising_cup":
+                    if setup_id == "rising_cup" or tv in body.get("preview_symbols", []):
                         hit = ((eng.summaries.get(tv) or {}).get("setups") or {}).get("rising_cup")
                         if hit:
                             anchor_d = hit.get("anchor_d")
@@ -2939,7 +2964,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
         print("Close the other black window (or press Ctrl+C in it), then run again.")
         print("!" * 70)
         return
-    print("\nChartview v14 is running at %s" % url)
+    print("\nChartview v15 is running at %s" % url)
     print("Keep this window open while you work. Close it to stop. Fast open later: %s" % eng.bat("open"))
     if open_browser:
         webbrowser.open(url)
@@ -2951,7 +2976,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
 
 def main():
     global ENGINE
-    ap = argparse.ArgumentParser(description="Local Chartview v14: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
+    ap = argparse.ArgumentParser(description="Local Chartview v15: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
     ap.add_argument("--input", help="input file (default: newest file in input/)")
     ap.add_argument("--no-fetch", action="store_true", help="skip download and backup, open fast from cache")
     ap.add_argument("--full", action="store_true", help="download full 30-year history again for every symbol")

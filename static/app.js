@@ -1,4 +1,4 @@
-/* Chartview v14 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
+/* Chartview v15 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
 (function () {
   const LW = window.LightweightCharts;
   const MAXC = 9;
@@ -64,7 +64,7 @@
   };
 
   try {
-    const sv = JSON.parse(localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
+    const sv = JSON.parse(localStorage.getItem('chartview.v15') || localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
     Object.assign(state, sv, {
       page: 0, focus: null, forming: true,
       ema: Object.assign({}, state.ema, sv.ema || {}),
@@ -73,14 +73,15 @@
     });
     if (!LAYOUTS[state.layout]) state.layout = '2x2';
     if (!TYPES.includes(state.type)) state.type = 'ha';
-    if (!['chartview', 'overview', 'rrg', 'setups'].includes(state.tab)) state.tab = 'chartview';
+    if (!['chartview', 'overview', 'rrg', 'setups', 'radar', 'journal'].includes(state.tab)) state.tab = 'chartview';
   } catch (_) {}
 
   function saveState() {
     try {
       const copy = Object.assign({}, state, { page: 0, focus: null });
       delete copy.setupOrder;
-      localStorage.setItem('chartview.v14', JSON.stringify(copy));
+      if (copy.view === 'queue') copy.view = 'list';
+      localStorage.setItem('chartview.v15', JSON.stringify(copy));
     } catch (_) {}
   }
 
@@ -128,6 +129,7 @@
     document.querySelectorAll('#g-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tabName));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
     saveState();
+    lab.show(tabName);
     if (tabName === 'overview') loadOverview();
     else if (tabName === 'rrg') loadRrg();
     else if (tabName === 'setups') loadSetups(true);
@@ -794,12 +796,14 @@
       }
     }
     let setupInline = '';
-    if (state.view === 'setup' && s.setups && s.setups[state.setupId]) {
-      const hit = s.setups[state.setupId];
+    const sid = patternId(s);
+    if (sid && s.setups?.[sid]) {
+      const hit = s.setups[sid];
       const stLbl = hit.stage === 'breakout' ? 'Breakout' : cap(hit.stage);
       setupInline = '<span class="setup-inline"><span class="q-badge st-' + esc(hit.stage) + '">' + esc(stLbl) + '</span>' +
         (hit.note ? '<span class="muted">' + esc(hit.note) + '</span>' : '') +
-        '<button class="dis-x" data-cv-dis="' + esc(s.tv) + '" title="Remove this stock from the current setup screen">x</button></span>';
+        (state.view === 'queue' ? '<b>' + esc(SETUP_CATALOG.find(m => m.id === sid)?.name) + '</b></span>' :
+        '<button class="dis-x" data-cv-dis="' + esc(s.tv) + '" title="Remove this stock from the current setup screen">x</button></span>');
     }
 
     c.h1.innerHTML =
@@ -811,6 +815,7 @@
       '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml + rsHtml + '<span class="actions">' +
       '<span class="act-icon flag" data-cell="' + c.i + '" title="' + (fl ? 'Flag: ' + fl + ' (click to change)' : 'Quick flag ' + state.dc + ' (key X). Right-click: palette') + '">' + flagSvg(fl) + '</span>' +
       (ix ? '' : '<span class="act-icon wl" data-cell="' + c.i + '" title="' + (il.length ? 'Watchlists: ' + esc(il.join(', ')) : 'Add to watchlist') + '">' + wlSvg(il.length > 0) + '</span>') +
+      (ix ? '' : '<button class="act-icon cv-note" title="Add observation (K) or replay (B)" aria-label="Study ' + esc(s.s) + '" data-cell="' + c.i + '">' + icon('book') + '</button>') +
       '<span class="act-icon bell" data-cell="' + c.i + '" title="' + bTip + '">' + bellSvg(bCol, bFill) + '</span>' +
       '</span>' + setupInline + alRow;
     paintHv(c, c.hi);
@@ -960,11 +965,11 @@
 
   function drawPatternShape(c, s) {
     if (!c.patOv) return;
-    if (!state.pat || !s || state.view !== 'setup' || !s.setups || !s.setups[state.setupId]) {
+    if (!state.pat || !s?.setups?.[patternId(s)]) {
       c.patOv.setSpec(null);
       return;
     }
-    const g = s.setups[state.setupId].geom;
+    const g = s.setups[patternId(s)].geom;
     if (!g) { c.patOv.setSpec(null); return; }
     const b = c.bars, m = d => mapDateToBarIdx(b, d);
     let spec = null;
@@ -1067,9 +1072,9 @@
   // late response under a different setup, or across a data refresh.
   const pending = new Map();
   let epoch = 0, renderSeq = 0, loadingPage = false, loadingQuery = false;
-  const setupKey = () => state.view === 'setup' ? state.setupId : '';
+  const setupKey = () => state.view === 'setup' ? state.setupId : state.view === 'queue' ? queue.patterns : '';
   // Only the Rising Cup response adds an anchored VWAP preview.
-  const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'rising_cup' ? setup : '');
+  const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'rising_cup' || setup?.[tv] === 'rising_cup' ? 'rising_cup' : '');
   function clearCharts() {
     epoch++; ++renderSeq; ++prefetchSeq; foreground = null; pending.clear(); chartCache.clear();
     Object.keys(avc).forEach(key => delete avc[key]);
@@ -1106,7 +1111,8 @@
     if (missing.length) {
       const job = fetch('/api/page', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({symbols: missing, setup_id: setup})
+        body: JSON.stringify({symbols: missing, setup_id: typeof setup === 'string' ? setup : '',
+          preview_symbols: missing.filter(tv => setup?.[tv] === 'rising_cup')})
       }).then(r => {
         if (!r.ok) throw new Error('Page unavailable');
         return r.json();
@@ -1231,22 +1237,23 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        queue: state.view === 'queue' ? queue.symbols : undefined,
         view: state.view, wl: state.wl, fc: state.fc, alv: state.alv, mem: state.mem,
         flt: state.flt, sort: state.sort, per_page: PER, page: state.page, focus: state.focus,
-        setup_id: setup, setup_stage: state.setupStage, setup_scope: state.setupScope || 'all',
+        setup_id: typeof setup === 'string' ? setup : '', setup_stage: state.setupStage, setup_scope: state.setupScope || 'all',
         include_charts: !setup
       })
     });
     if (!r.ok) throw new Error('Query failed');
     const data = await r.json();
     if (seq !== querySeq) return;
-    lastScreen = setup ? screenKey() : null;
+    lastScreen = state.view === 'setup' ? screenKey() : null;
     curSyms = data.symbols || [];
     symNames = data.names || {};
     totalInView = data.total || 0;
     if (data.asof) META.asof = data.asof;
     cacheCharts(data, setup);
-    if (setup && state.setupOrder?.key === screenKey()) {
+    if (state.view === 'setup' && state.setupOrder?.key === screenKey()) {
       const rank = new Map(state.setupOrder.symbols.map((tv,i) => [tv,i]));
       curSyms = curSyms.filter(tv => rank.has(tv));
       if (!state.sort) curSyms.sort((a,b) => rank.get(a) - rank.get(b));
@@ -2096,9 +2103,7 @@
     switchTab('setups');
   }
 
-  function paintSetupScopeSelect() {
-    const sel = $('setup-scope');
-    if (!sel) return;
+  function scopeOptions() {
     const fCnt = Object.keys(flags).length;
     const fByCol = {};
     Object.values(flags).forEach(c => { fByCol[c] = (fByCol[c] || 0) + 1; });
@@ -2133,7 +2138,11 @@
         '</optgroup>';
     }
 
-    sel.innerHTML = h;
+    return h;
+  }
+  function paintSetupScopeSelect() {
+    const sel = $("setup-scope");
+    sel.innerHTML = scopeOptions();
     // Validate saved scope still exists in options
     const hasOpt = Array.from(sel.options).some(o => o.value === state.setupScope);
     if (!hasOpt) state.setupScope = 'all';
@@ -3014,6 +3023,8 @@
 
   // Grid Click & Contextmenu
   gridEl.addEventListener('click', async e => {
+    const note = e.target.closest('.cv-note');
+    if (note) { if (!gridBusy()) lab.note(cells[+note.dataset.cell].sym); return; }
     const dx = e.target.closest('[data-cv-dis]');
     if (dx) {
       e.stopPropagation();
@@ -3064,9 +3075,14 @@
   // Toolbar UI Sync
   function updateToolbarUI() {
     const market = META.market ? META.market.toUpperCase() : 'India';
-    document.title = 'Chartview v14 | ' + market;
-    $('context').hidden = !['wl','alert','flag','setup'].includes(state.view);
-    $('s-sort').options[0].textContent = state.view === 'setup' ? 'Setup order' : 'Export order';
+    document.title = 'Chartview v15 | ' + market;
+    $('context').hidden = !['wl','alert','flag','setup','queue'].includes(state.view);
+    $('queue-back').hidden = $('queue-info').hidden = state.view !== 'queue';
+    if (state.view === 'queue') {
+      $('queue-back').textContent = 'Back to ' + cap(queue.from);
+      $('queue-info').textContent = queue.title + ' / ' + curSyms.length + ' stocks' + (activeFilterCount() ? ' / Chart filters active' : '');
+    }
+    $('s-sort').options[0].textContent = state.view === 'setup' ? 'Setup order' : state.view === 'queue' ? cap(queue.from) + ' order' : 'Export order';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', !state.focus && b.dataset.tf === state.tf));
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
     document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
@@ -3267,12 +3283,13 @@
 
   // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
-    if ($('shortcuts').open || $('modal-bg').style.display !== 'none') return;
+    if ($('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
     const k = e.key;
     if (k === '?') { e.preventDefault(); $('keys').click(); return; }
+    if (state.tab === 'radar' && lab.key(e)) return;
     if (k === 'Escape') {
       if (anyPopOpen()) closePops();
       else if ($('filter-drawer').classList.contains('open')) $('filter-drawer').classList.remove('open');
@@ -3302,6 +3319,14 @@
     }
     if (state.tab !== 'chartview') return;
     if (k === ' ' && (tag === 'BUTTON' || tag === 'INPUT')) return;
+    if (['b', 'k'].includes(k.toLowerCase())) {
+      if (e.repeat || gridBusy()) return;
+      const target = (hov || cells[0])?.sym;
+      if (!target || target.k === 'idx') return toast('Point to a stock chart.');
+      if (k.toLowerCase() === 'b') lab.replay(target.tv);
+      else lab.note(target);
+      return;
+    }
     if (gridBusy() && ['x','a','p'].includes(k.toLowerCase())) return;
     const command = {' ': 'mark', n:'resume', u:'undo-review', j:'page', z:'zen'}[k.toLowerCase()];
     if (command) {
@@ -3376,13 +3401,13 @@
   // Explicit review marks. A page visit alone never marks a symbol.
   let reviewKey = '', checked = new Set(), undo = [], selectedTv = null;
   function readReview() {
-    const key = 'chartview.v14.review.' + (META.market || 'in');
+    const key = 'chartview.v15.review.' + (META.market || 'in');
     const stamp = key + '|' + META.asof;
     if (reviewKey === stamp) return;
     reviewKey = stamp;
     checked.clear(); undo = [];
     try {
-      const saved = JSON.parse(localStorage.getItem(key));
+      const saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(key.replace("v15","v14")));
       if (saved && saved.date === META.asof) checked = new Set(saved.symbols);
     } catch (_) {}
   }
@@ -3475,6 +3500,7 @@
     if (e.detail && e.target.closest('button') === document.activeElement) document.activeElement.blur();
   }, true);
   const shortcuts = {
+    'Research': [['K','Record a chart in Journal'],['B','Replay a stock'],['Up / Down','Select in Radar'],['Enter','Focus Radar selection'],['Space','Compare Radar selection'],['Left / Right','Step through replay']],
     'Review': [['Space','Mark visible and advance'],['N','First unchecked symbol'],['U','Undo last review'],['J','Jump to page or stock'],['/','Find symbol'],['Left / Right','Previous / next'],['Home / End','First / last']],
     'Charts': [['D W M Q','Timeframe'],['C H L','Candles, HA, line'],['Up / Down','Cycle chart type'],['G','Cycle grid'],['F','Focus on hovered stock'],['V','Cycle views'],['Z','Maximize charts']],
     'Indicators': [['1 2 3 4','EMA 10, 20, 50, 200'],['R','RSI spread'],['T','haDelta'],['[ ]','Pane height'],['S','Values'],['I / O','Inside bars / patterns'],['Y','52-week high distance']],
@@ -3488,11 +3514,13 @@
 
   // Small inline icons stay available without a network connection.
   const glyphs = {
+    radar:'M20 9a9 9 0 1 1-5-5M17 12a5 5 0 1 1-5-5M12 12l9-9',
+    book:'M5 4a2 2 0 0 1 2-2h12v20H7a2 2 0 0 1-2-2zM5 19a2 2 0 0 1 2-2h12M9 7h6M9 11h4',
     grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     pulse:'M2 12h5l3-9 4 18 3-9h5',
     orbit:'M20 7a9 9 0 1 0 1 8M20 2v5h-5M12 9v6M9 12h6',
     scan:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M6 15l4-5 4 3 4-5',
-    keys:'M2 5h20v14H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
+    keys:'M2 5h20v15H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
     chevron:'M6 9l6 6 6-6', left:'M15 5l-7 7 7 7', right:'M9 5l7 7-7 7',
     filter:'M3 5h18l-7 8v6l-4 2v-8z', search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6',
     expand:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',
@@ -3502,13 +3530,53 @@
   };
   const icon = name => '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="' + glyphs[name] + '"/></svg>';
   const icons = {'#keys':'keys','#display':'sliders','#b-sync-menu':'chevron','#review-menu':'chevron','#mark':'check','#b-prev':'left','#b-next':'right','#b-filter':'filter','#b-focus':'focus','#zen':'expand','.search-box':'search','#sort-icon':'sort'};
-  document.querySelectorAll('#g-tabs button').forEach((b,i) => b.insertAdjacentHTML('afterbegin',icon(['grid','pulse','orbit','scan'][i])));
+  document.querySelectorAll('#g-tabs button').forEach((b,i) => b.insertAdjacentHTML('afterbegin',icon(['grid','radar','pulse','orbit','scan','book'][i])));
   Object.entries(icons).forEach(([selector,name]) => {
     const el = document.querySelector(selector);
     if (el.title && !el.textContent.trim()) el.setAttribute('aria-label',el.title);
     el.insertAdjacentHTML('afterbegin',icon(name));
   });
 
+
+  let queue = {symbols:[], patterns:{}};
+  const patternId = s => state.view === 'queue' ? queue.patterns[s.tv] : state.view === 'setup' ? state.setupId : null;
+  $('queue-back').onclick = () => switchTab(queue.from);
+  const lab = window.createResearch({
+    $, esc, priceText, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, switchTab,
+    context: () => ({meta:META, catalog:SETUP_CATALOG, seen:checked}),
+    list(symbols) {
+      if (wls.length >= 60 || symbols.length > 5000) return toast('Watchlist limit reached.');
+      openModal({title:'Create watchlist',desc:'Save '+symbols.length+' stocks in their current order.',okText:'Create',
+        onOk: raw => {
+          const name=raw.trim().slice(0,40);
+          if(!name || wls.some(l=>l.name.toLowerCase()===name.toLowerCase())) return toast('Choose a unique name.');
+          wls.push({name, symbols});saveWls();updateToolbarUI();
+          toast('Added '+name+' to watchlists.');
+        }});
+    },
+    pivotAlert(row, level) {
+      if (alerts.length>=500) return toast('Alert limit reached.');
+      if (alerts.some(a=>a.tv===row.tv && a.type==='price' && a.tf==='D' && a.dir==='above' && a.level===level))
+        return toast('This daily alert is already set.');
+      alerts.push({id:'a'+Date.now().toString(36),tv:row.tv,type:'price',dir:'above',level,
+        tf:'D',live:false,repeat:false,from:row.last_day,created:todayIso()});
+      saveAlerts();cells.forEach(c=>{if(c.sym?.tv===row.tv)paintHead(c);});
+      toast(row.s+' / Daily close crossing above '+priceText(level));
+    },
+    async charts(rows, focus, title) {
+      queue = {symbols:rows.map(r => r.tv), patterns:Object.fromEntries(rows.map(r => [r.tv, r.main?.id])), from:state.tab, title};
+      state.view = 'queue';
+      state.focus = null;
+      state.sort = '';
+      openingResults = true;
+      switchTab('chartview');
+      openingResults = false;
+      await runQuery(false);
+      if (state.view !== 'queue' || state.tab !== 'chartview') return;
+      if (focus && curSyms.includes(focus)) enterFocus(focus);
+      else if (activeFilterCount()) toast('Chart filters are active. Use Filter to adjust the results.');
+    }
+  });
 
   // Boot
   async function bootstrap() {
@@ -3533,6 +3601,8 @@
 
     refreshSetupBadge();
 
+    if (state.view === 'queue') state.view = 'list';
+    readReview();
     switchTab(state.tab);
     await runQuery(false);
     const nu = aevents.filter(e => !e.seen).length;

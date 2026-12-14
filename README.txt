@@ -1,4 +1,78 @@
-CHARTVIEW v14
+CHARTVIEW v15
+
+A first pass through Radar
+  Start in Charts as usual. Select Radar, then Load screen and HA coils
+  near pivot. You can edit all five starter screens in Filters.
+  Use Up / Down to inspect stocks, Enter to see the selected stock in
+  Focus, or Open charts to review the ordered results as a grid. The
+  original chart filters still apply. Back to Radar returns to your screen.
+  B opens Replay. K records an observation in Journal. Both shortcuts also
+  work on the stock under the mouse in Charts. The book icon opens a note.
+
+Radar
+  Each row is one stock. The label identifies the qualifying setup nearest
+  its pivot by absolute percentage distance. The + count includes other
+  active setups. The inspector lists all matches. Dismissed setups are
+  excluded. Sorting by Pivot % uses absolute distance. Signed distance is
+  real close / pivot - 1, expressed as a percentage.
+  Near pivot requires a forming setup with a pivot at or above the close
+  within one daily ADR(20). To pivot shows (pivot / close - 1) * 100 / ADR%.
+  Breakouts use the existing scanner stage. Overlap requires at least two
+  active setups on a stock. Changes shows new matches and changed stages
+  compared with the preceding saved market date. It excludes symbols with
+  no comparable bar on either date. Exited setups are omitted.
+  The matrix runs D, W, M, Q from left to right. Top is the sign of haDelta,
+  bottom is the sign of RSI(5) - RSI(14) on real closes. Grey is zero or
+  unavailable. An asterisk marks a forming bar. Closed bars uses completed
+  readings for these two signals and their filters. Price, chart preview
+  and setup detectors keep their own normal bar rules.
+  Filters combines HA, RSI, 12M RS, 1M rank change, ADR, tightness, stage,
+  and any/all of the selected patterns. The daily turn requires a daily
+  spread cross above zero with a positive weekly spread. RS ranks are
+  computed across the universe before scope filtering. Unreviewed uses the
+  same daily progress marks as Charts. Save screen stores the rules and
+  order in this browser by market. Reset restores the full-universe view.
+  + Watchlist saves the filtered results as a new permanent list. Export
+  TXT downloads those results in TradingView order. An alert under the
+  preview uses a fixed one-time daily close crossing above that pivot.
+  Use the checkboxes or Space to select up to six stocks, including across
+  scopes. Compare rebases real closes at the first shared date. The periods
+  use 21, 63, 126 and 252 shared intervals where available. Drawdown uses
+  the highest preceding close in that window. Relative change is in
+  percentage points vs the stored market index or equal-weight fallback.
+
+Replay
+  By default, Replay starts 63 sessions back when available. Use a date,
+  slider, Play or Left / Right with steps of 1, 5 or 21 sessions. A holiday
+  resolves to the preceding available day. Each step reads the entire
+  stored history through that date before computing D/W/M/Q and setups.
+  The blue line is EMA 20. Switch between real and HA candles. Choose RSI
+  spread, haDelta with SMA 3 or price only. Anchor starts an OHLC4 VWAP
+  weighted by daily volume and measures real-close change from the chosen
+  session. This anchor disappears on exit and leaves drawings untouched.
+  Replay uses today's stored price history, which can reflect corrections
+  and corporate actions. It cannot recreate a historical universe or RS
+  rank. The Replay view shows a stock's scanner hits before dismissals.
+
+Journal
+  Save a dated observation with Watching, Priority, Passed or Archived status.
+  You can edit the note and status later. The initial price and setup snapshot
+  stay fixed. Each stock can have one entry per session. Active combines
+  Watching and Priority. Use the source selector to separate live reviews
+  from retrospective Replay observations. Export all CSV includes all rows.
+  Subsequent 5, 10 and 20 session returns use the original session's real
+  close as the base, with both ends from the current adjusted price series.
+  High, low and latest cover all sessions after the recorded date. Median
+  and positive counts use only rows with enough data for that horizon.
+  These describe the selected observations, without simulated executions.
+
+Local files
+  v15/workspace/india.sqlite and us.sqlite hold local journal entries and
+  up to 60 market-date snapshots. Opening or syncing the same date updates
+  that date. Preserve this folder when moving v15. The shared v14 backup
+  routine does not upload the v15 workspace. Use CSV for a portable record.
+  Saved screens and Compare selections are local to the current browser.
+  v15/.cache is disposable. Removing it does not delete the Journal.
 
 Open the existing database
   Close the previous Chartview server for that market first.
@@ -7,10 +81,10 @@ Open the existing database
   The *_open.bat launchers skip downloads and backups.
   Use *_run.bat or Sync EOD when you want to update prices.
   This folder uses the same data, input, optional backup configuration and
-  local Lightweight Charts v5 library as v13. Keep it beside that folder.
+  local Lightweight Charts v5 library as v14. Keep it beside that folder.
   Opening the app can refresh caches and alert state. Changes you make to
   flags, lists, alerts, drawings and dismissed setups are shared across versions.
-  v14 imports your browser settings from v13 on first use, then saves separately.
+  v15 imports your browser settings from v14 or v13 on first use, then saves separately.
 
 Daily review
   Space     Mark visible symbols reviewed and go to the next unchecked symbol.
@@ -41,9 +115,9 @@ Charts
 Fast paging
   Left and Right load nearby grids in the direction you are moving. Holding
   a key skips requests for intermediate pages. Paging uses local prices only.
-  When Sync EOD recalculates a symbol, v14 saves the chart in its own .cache
+  When Sync EOD recalculates a symbol, v15 saves the chart in its own .cache
   folder for future sessions. A missing chart is built on first view.
-  India and US have separate chart caches. You can remove .cache with v14
+  India and US have separate chart caches. You can remove .cache with v15
   closed if you manually edit or replace the price database. Your prices,
   drawings and watchlists live outside this folder.
 
@@ -69,7 +143,7 @@ HA Coil screens
   box depth, prior run and RSI spread sign when available.
 
 Compatibility
-  v14 shares the v13_5 metrics and index cache format with v13_7. If the
+  v15 shares the v13_5 metrics and index cache format with v13_7. If the
   current cache is older, the first open rebuilds it from local prices.
   Python dependencies are listed in requirements.txt.
 
