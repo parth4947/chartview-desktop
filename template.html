@@ -86,6 +86,18 @@
   .pop select { font:inherit; border:1px solid var(--line); border-radius:4px; padding:2px 4px; background:#fff; }
   .pop hr { border:0; border-top:1px solid var(--soft); margin:6px 0; }
   .pop .foot { display:flex; justify-content:space-between; align-items:center; gap:12px; color:var(--muted); padding-top:2px; }
+  .bell { pointer-events:auto; cursor:pointer; margin-left:5px; display:inline-flex; vertical-align:middle; }
+  .bell.off { opacity:.35; cursor:not-allowed; }
+  .legend .alrow { display:block; font-size:12px; line-height:1.5; }
+  .legend .alrow .bdg { margin-left:0; margin-right:8px; }
+  .legend .bdg.dn, .pop .tg.dn { color:var(--down); }
+  .pop .tg.up { color:var(--up); }
+  .pop .alr { display:flex; align-items:center; gap:8px; padding:3px 4px; max-width:340px; }
+  .pop .alr.done { color:var(--muted); }
+  .pop .alr .tg { font-weight:700; }
+  .pop .alr .x { margin-left:auto; cursor:pointer; color:var(--muted); border:0; background:transparent; font:inherit; padding:0 4px; }
+  .pop .alr .x:hover { color:var(--down); }
+  .grp button.hot { color:#e65100; font-weight:700; }
 </style>
 </head>
 <body>
@@ -127,6 +139,7 @@
       <div class="grp" id="g-view">
         <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
         <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
+        <button data-view="alert" id="b-alview" title="Stocks with new alert triggers (key V)">Alerts</button>
       </div>
       <select class="sel" id="s-wl" title="Your custom watchlists. They stay when you change the input file."></select>
       <div class="grp" id="g-wl">
@@ -135,6 +148,10 @@
         <button id="b-wl-exp" title="Download this watchlist as a TradingView watchlist file">Export watchlist</button>
       </div>
       <div class="grp" id="g-fc"></div>
+      <span id="g-al" style="display:none;align-items:center;gap:6px">
+        <select class="sel" id="s-alv" title="Which stocks the Alerts view shows"><option value="new">New triggers</option><option value="all">All stocks with alerts</option></select>
+        <button class="btn" id="b-al-seen" title="Mark every trigger as seen">Mark all seen</button>
+      </span>
       <button class="btn" id="b-export" title="Download the flagged stocks as a TradingView watchlist file">Export flags</button>
       <button class="btn" id="b-52" title="Show the distance to the 52-week high in the chart header (key Y)">52WH</button>
       <button class="btn" id="b-vc">Vol Color</button>
@@ -160,6 +177,7 @@
   <div id="wlp"></div>
   <div id="emp" class="pop"></div>
   <div id="flp" class="pop"></div>
+  <div id="alp" class="pop"></div>
   <div id="toast"></div>
 </div>
 
@@ -171,7 +189,7 @@
   if (DATA.meta.market) document.title = 'Chartview ' + DATA.meta.market.toUpperCase();   // tells two open windows apart
   const LW = LightweightCharts;
   const NTF = DATA.meta.candles, MAXC = 6, syms = DATA.symbols;
-  const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2], '2x1': [2, 1], '1x1': [1, 1] };
+  const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2], '2x1': [2, 1], '1x1': [1, 1]};
   let PER = 4;
   const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
   // v5 volume colors: dry-up below 0.5 x volume SMA, climax (bullish bar) from 2.0 x volume SMA (SMA 10, 20 or 50, chosen in the toolbar). For cyan use '#00e5ff' instead of the purple.
@@ -189,14 +207,14 @@
   const ADRLEN = DATA.meta.adr_len || 20;
   // v5 filter rules: e* = price above EMAs, a* = ADR% minimum, i* = inside bar. Nothing is active by default.
   const newFlt = () => ({ eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D' });
-  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt() };
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new' };
   try {
     const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
     Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); if (!LAYOUTS[state.layout]) state.layout = '2x2';
   } catch (e) {}
-  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt })); } catch (e) {} }
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv })); } catch (e) {} }
 
-  let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1, hov = null, fltInfo = '';
+  let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1, hov = null, fltInfo = '', alerts = [], aevents = [], astate = {}, alOK = false;
   const byTv = new Map(syms.map(s => [s.tv, s]));
   const esc = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const grid = document.getElementById('grid'), pal = document.getElementById('pal'), wlp = document.getElementById('wlp');
@@ -331,7 +349,7 @@
       '<span class="hv"></span>' + wh52(s) +
       '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
       (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change or clear)' : 'Quick flag with ' + state.dc + ' (click). Right-click or Shift+click: pick another color') : 'Flags need the local server: start with run.bat or open.bat') + '">' + flagSvg(fl) + '</span>' +
-      '<span class="wl' + (wlOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + (wlOK ? (il.length ? 'In watchlists: ' + esc(il.join(', ')) : 'Add to a watchlist') : 'Watchlists need the local server: start with run.bat or open.bat') + '">' + wlSvg(il.length > 0) + '</span>';
+      '<span class="wl' + (wlOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + (wlOK ? (il.length ? 'In watchlists: ' + esc(il.join(', ')) : 'Add to a watchlist') : 'Watchlists need the local server: start with run.bat or open.bat') + '">' + wlSvg(il.length > 0) + '</span>' + bellHtml(c);
       paintHv(c, c.hi);
   }
 
@@ -379,6 +397,13 @@
     else if (state.view === 'wl') {
       const l = wls.find(l => l.name === state.wl);
       cur = l ? l.symbols.map(t => byTv.get(t)).filter(Boolean) : [];
+    } else if (state.view === 'alert') {
+      // newest trigger first. "New triggers": stocks with an unseen trigger. "All": every stock with an alert or a trigger.
+      const un = {}, any = {};
+      aevents.forEach(e => { if (!any[e.tv] || e.date > any[e.tv]) any[e.tv] = e.date; if (!e.seen && (!un[e.tv] || e.date > un[e.tv])) un[e.tv] = e.date; });
+      alerts.forEach(a => { if (!(a.tv in any)) any[a.tv] = ''; });
+      cur = Object.keys(state.alv === 'all' ? any : un).map(t => byTv.get(t)).filter(Boolean)
+        .sort((a, b) => (un[b.tv] || '').localeCompare(un[a.tv] || '') || (any[b.tv] || '').localeCompare(any[a.tv] || ''));
     } else {
       cur = syms.filter(s => flags[s.tv] && (state.fc === 'all' || flags[s.tv] === state.fc));
       if (state.fc === 'all') cur.sort((a, b) => FC.indexOf(flags[a.tv]) - FC.indexOf(flags[b.tv]));
@@ -436,11 +461,12 @@
     const emp = document.getElementById('empty');
     emp.style.display = cur.length ? 'none' : 'flex';
     emp.textContent = filterOn() ? 'No stocks match the filter. Change or clear it with the Filter button.' : state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.'
-      : state.view === 'wl' ? 'This watchlist has no stocks with data. Click the bookmark icon on a chart to add one.' : 'No symbols with data.';
+      : state.view === 'wl' ? 'This watchlist has no stocks with data. Click the bookmark icon on a chart to add one.' : 'No symbols with data.'; if (state.view === 'alert' && !filterOn()) emp.textContent = 'No alert triggers here. Alerts are checked each time you run Chartview. Set one with the bell icon on a chart (key A).';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
     syncEmp();
     document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
+    paintAlBadge();
     document.getElementById('s-layout').value = state.layout;
     document.getElementById('b-rsi').classList.toggle('on', state.rsi);
     document.getElementById('b-vals').classList.toggle('on', state.vals);
@@ -468,7 +494,7 @@
   function paintStatus() {
     const m = DATA.meta;
     document.getElementById('status').textContent = 'Data to ' + m.asof + '  |  ' + m.shown + ' charts  |  ' +
-      Object.keys(flags).length + ' flagged' + (fltInfo ? '  |  filter ' + fltInfo : '') + (flagsOK ? '' : '  |  flags OFF (use run.bat)');
+      Object.keys(flags).length + ' flagged' + (fltInfo ? '  |  filter ' + fltInfo : '') + (alerts.length ? '  |  ' + alerts.length + ' alert' + (alerts.length === 1 ? '' : 's') : '') + (flagsOK ? '' : '  |  flags OFF (use run.bat)');
   }
 
   function go(p) { state.page = Math.min(pages - 1, Math.max(0, p)); render(); }
@@ -476,7 +502,7 @@
   function setType(t) { state.type = t; render(); }
   function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; state.page = 0; refilter(); render(); }
   function viewCycle() {
-    const seq = [['list'], ['flag']].concat(wls.map(l => ['wl', l.name]));
+    const seq = [['list'], ['flag'], ['alert']].concat(wls.map(l => ['wl', l.name]));
     let k = seq.findIndex(q => q[0] === state.view && (q[0] !== 'wl' || q[1] === state.wl));
     const nx = seq[(k + 1) % seq.length]; setView(nx[0], nx[1]);
   }
@@ -524,8 +550,8 @@
   document.getElementById('b-next').onclick = () => go(state.page + 1);
 
   // ---- v5: popovers (EMAs, filter), sort, scan filter, quick flag --------------------------------
-  const emp = document.getElementById('emp'), flp = document.getElementById('flp');
-  function closePops() { [pal, wlp, emp, flp].forEach(p => { p.style.display = 'none'; }); }
+  const emp = document.getElementById('emp'), flp = document.getElementById('flp'), alp = document.getElementById('alp');
+  function closePops() { [pal, wlp, emp, flp, alp].forEach(p => { p.style.display = 'none'; }); }
   function openPop(btn, p) {
     const was = p.style.display === 'block';
     closePops(); if (was) return;
@@ -624,6 +650,147 @@
     saveFlags(); paintHead(c); paintChips(); paintStatus();
   }
 
+  // ---- v6: alerts ----------------------------------------------------------------------------------
+  // Alerts are saved by the local server (alerts.json). Chartview.py checks them at every run on FINISHED daily bars
+  // and writes the triggers to alert_log.json. This page shows the triggers and lets you set, delete and dismiss.
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const TFL = { D: 'Daily', W: 'Weekly', M: 'Monthly' };
+  const shortDate = s => { const p = String(s).split('-'); return p.length === 3 ? p[2] + ' ' + MON[+p[1] - 1] : s; };
+  const alOf = tv => alerts.filter(a => a.tv === tv);
+  const evOf = tv => aevents.filter(e => e.tv === tv);
+  const isDone = a => !!(astate[a.id] && astate[a.id].done);
+  function ruleText(a) {        // works for an alert and for a trigger (same fields)
+    const tail = a.tf === 'D' ? '' : (a.live ? (a.type === 'rsi' ? ', running candle counts' : ', any daily close counts') : ', finished bar only');
+    return a.type === 'rsi' ? TFL[a.tf] + ' RSI spread crosses ' + a.dir + ' 0' + tail : TFL[a.tf] + ' close ' + a.dir + ' ' + a.level + tail;
+  }
+  const evTag = e => (e.type === 'rsi' ? (e.dir === 'above' ? 'BUY' : 'SELL') : (e.dir === 'above' ? 'BREAKOUT' : 'BREAKDOWN'));
+  const evText = e => ruleText(e) + ' on ' + shortDate(e.date) + (e.val != null ? ' (' + (e.type === 'rsi' ? 'spread ' : 'close ') + e.val + ')' : '');
+  function bellSvg(col, fill) {
+    return '<svg width="15" height="15" viewBox="0 0 16 16"><path d="M8 1.8c-2.4 0-4 1.8-4 4.2v2.4L2.8 10.6v.9h10.4v-.9L12 8.4V6c0-2.4-1.6-4.2-4-4.2z" fill="' + (fill ? col : 'none') +
+      '" stroke="' + col + '" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 13.2a1.7 1.7 0 0 0 3.2 0" fill="none" stroke="' + col + '" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  }
+  // bell in the chart header: grey = none, blue = waiting, green or red = new trigger (above or below). In the Alerts view the triggers show as a line.
+  function bellHtml(c) {
+    const s = c.sym, un = evOf(s.tv).filter(e => !e.seen), wait = alOf(s.tv).filter(a => !isDone(a));
+    let col = '#9aa0ad', fill = false, tip = 'Set an alert (key A)';
+    if (un.length) { col = un[0].dir === 'above' ? '#089981' : '#f23645'; fill = true; tip = un.length + ' new trigger' + (un.length === 1 ? '' : 's') + '. Click to see'; }
+    else if (wait.length) { col = '#2962ff'; fill = true; tip = wait.length + ' alert' + (wait.length === 1 ? '' : 's') + ' waiting. Click to edit'; }
+    if (!alOK) tip = 'Alerts need the local server: start with run.bat or open.bat';
+    let row = '';
+    if (state.view === 'alert') {
+      const l = (state.alv === 'all' ? evOf(s.tv) : un).slice(0, 2);
+      if (l.length) row = '<span class="alrow">' + l.map(e => '<span class="bdg ' + (e.dir === 'above' ? 'up' : 'dn') + '"><span class="k">' + evTag(e) + '</span>' + esc(evText(e)) + '</span>').join('') + '</span>';
+    }
+    return '<span class="bell' + (alOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + tip + '">' + bellSvg(col, fill) + '</span>' + row;
+  }
+  function paintHeads() { cells.forEach(c => { if (c.sym) paintHead(c); }); }
+  function paintAlBadge() {
+    const n = aevents.filter(e => !e.seen).length, b = document.getElementById('b-alview');
+    b.textContent = 'Alerts' + (n ? ' (' + n + ')' : ''); b.classList.toggle('hot', n > 0);
+    document.getElementById('g-al').style.display = state.view === 'alert' ? 'inline-flex' : 'none';
+    document.getElementById('s-alv').value = state.alv;
+  }
+  const lastDay = s => s.D.c[s.D.c.length - 1][0];
+  const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()); };
+
+  // The "new alert" form. It remembers your last choices.
+  let alf = { type: 'rsi', tf: 'W', dir: 'above', level: '', live: true, repeat: false };
+  function curVal(s, f) {       // the value the alert would see now: RSI spread or real close of the latest finished or running bar
+    const x = s[f.tf], i = x.c.length - 1, running = f.tf === 'D' || f.live, k = (!running && x.f) ? i - 1 : i;
+    return f.type === 'rsi' ? x.r[k] : (x.c[k] ? x.c[k][4] : null);
+  }
+  function satisfied(f, v) {
+    if (v == null) return false;
+    const t = f.type === 'rsi' ? 0 : +f.level;
+    return f.dir === 'above' ? v > t : (f.type === 'rsi' ? v <= t : v < t);
+  }
+  function hintText(s) {
+    const f = alf, v = curVal(s, f);
+    if (f.type === 'price' && !(+f.level > 0)) return 'Enter a price level.';
+    if (v == null) return 'Not enough history for this timeframe.';
+    return (f.type === 'rsi' ? 'Spread now ' + (v > 0 ? '+' : '') : 'Close now ') + v.toFixed(2) + '. ' +
+      (satisfied(f, v) ? 'Already ' + f.dir + ': it fires only after a new cross.' : 'Waiting for the cross.');
+  }
+  function paintAlp() {
+    const s = byTv.get(alp.dataset.tv); if (!s) return;
+    const f = alf, un = evOf(s.tv).filter(e => !e.seen), mine = alOf(s.tv);
+    const opt = (v, t, cur) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>';
+    let h = '<div class="h">Alerts for ' + esc(s.s) + '. Checked at each run, on finished daily bars.</div>';
+    if (un.length) h += '<div class="h">Triggered</div>' + un.slice(0, 6).map(e => '<div class="alr"><span class="tg ' + (e.dir === 'above' ? 'up' : 'dn') + '">' + evTag(e) + '</span><span>' +
+      esc(evText(e)) + '</span><button class="x" data-seen="' + esc(e.id) + '" title="Dismiss">x</button></div>').join('');
+    if (mine.length) h += '<div class="h">Set</div>' + mine.map(a => '<div class="alr' + (isDone(a) ? ' done' : '') + '"><span>' + esc(ruleText(a)) + '</span><span>' +
+      (isDone(a) ? 'fired ' + shortDate(astate[a.id].done) : (a.repeat ? 'keeps watching' : 'waiting')) + '</span><button class="x" data-del="' + esc(a.id) + '" title="Delete this alert">x</button></div>').join('');
+    h += '<hr><div class="h">New alert</div>' +
+      '<div class="ln"><select data-a="type">' + opt('rsi', 'RSI spread', f.type) + opt('price', 'Price close', f.type) + '</select>' +
+      '<select data-a="tf">' + opt('D', 'Daily', f.tf) + opt('W', 'Weekly', f.tf) + opt('M', 'Monthly', f.tf) + '</select>' +
+      '<select data-a="dir">' + opt('above', f.type === 'rsi' ? 'crosses above 0 (buy)' : 'closes above', f.dir) + opt('below', f.type === 'rsi' ? 'crosses below 0 (sell)' : 'closes below', f.dir) + '</select></div>';
+    if (f.type === 'price') h += '<div class="ln">Level <input type="number" step="any" min="0" data-a="level" value="' + esc(f.level) + '"></div>';
+    if (f.tf !== 'D') h += '<div class="ln"><label><input type="checkbox" data-a="live"' + (f.live ? ' checked' : '') + '>' +
+      (f.type === 'rsi' ? 'Count the running ' + (f.tf === 'W' ? 'week' : 'month') + ' (checked at every daily close)' : 'Any daily close counts (running candle). Unchecked: only the finished ' + (f.tf === 'W' ? 'weekly' : 'monthly') + ' close') + '</label></div>';
+    h += '<div class="ln"><label><input type="checkbox" data-a="repeat"' + (f.repeat ? ' checked' : '') + '>Keep watching after it fires</label></div>' +
+      '<div class="ln" id="alhint" style="color:var(--muted);max-width:320px">' + esc(hintText(s)) + '</div>' +
+      '<div class="foot"><span></span><button class="btn" data-a="add">Create alert</button></div>';
+    alp.innerHTML = h;
+  }
+  function saveAlerts() {
+    if (!alOK) return;
+    fetch('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: alerts }) })
+      .then(r => { if (!r.ok) throw 0; }).catch(() => { toast('Could not save alerts. Is the Chartview window still open?'); });
+  }
+  function postLog(body) {
+    fetch('/api/alertlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(r => { if (!r.ok) throw 0; }).catch(() => { toast('Could not save the alert log. Is the Chartview window still open?'); });
+  }
+  alp.addEventListener('click', e => {
+    e.stopPropagation();
+    const t = e.target.closest('[data-del],[data-seen],[data-a="add"]'); if (!t) return;
+    const s = byTv.get(alp.dataset.tv); if (!s) return;
+    if (t.dataset.del) {
+      alerts = alerts.filter(a => a.id !== t.dataset.del); saveAlerts(); paintAlp(); paintHeads(); paintAlBadge();
+      if (state.view === 'alert' && state.alv === 'all') { refilter(); render(); }
+    } else if (t.dataset.seen) {
+      const ev = aevents.find(x => x.id === t.dataset.seen); if (ev) ev.seen = true;
+      postLog({ seen: [t.dataset.seen] });
+      if (state.view === 'alert' && state.alv === 'new') { closePops(); refilter(); render(); } else { paintAlp(); paintHeads(); paintAlBadge(); }
+    } else {
+      const f = alf;
+      if (f.type === 'price' && !(+f.level > 0)) { toast('Enter a price level above 0'); return; }
+      if (alerts.length >= 500) { toast('Too many alerts. The limit is 500.'); return; }
+      const a = { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, type: f.type, tf: f.tf, dir: f.dir,
+        level: f.type === 'price' ? +f.level : null, live: f.tf !== 'D' && !!f.live, repeat: !!f.repeat, from: lastDay(s), created: todayIso() };
+      alerts.push(a); saveAlerts(); paintAlp(); paintHeads(); paintAlBadge();
+      toast('Alert set: ' + ruleText(a) + '. It is checked the next time you run Chartview.');
+    }
+  });
+  alp.addEventListener('change', e => {
+    const t = e.target, k = t.dataset.a; if (!k || k === 'add') return;
+    if (k === 'level') { alf.level = t.value; return; }                  // no repaint: the Create button must stay under the mouse
+    alf[k] = t.type === 'checkbox' ? t.checked : t.value;
+    if (k === 'type') alf.live = alf.type === 'rsi';
+    paintAlp();
+  });
+  alp.addEventListener('input', e => {
+    const t = e.target; if (t.dataset.a !== 'level') return;
+    alf.level = t.value; const h = document.getElementById('alhint'), s = byTv.get(alp.dataset.tv); if (h && s) h.textContent = hintText(s);
+  });
+  function openAlertFor(c) {
+    if (!c || !c.sym) return;
+    if (!alOK) { toast('Alerts need the local server. Start the page with run.bat or open.bat.'); return; }
+    const b = c.h1.querySelector('.bell'); if (!b) return;
+    alp.dataset.tv = c.sym.tv; alf.level = String(+c.sym.last); paintAlp(); openPop(b, alp);
+  }
+  function onBell(e) {
+    const b = e.target.closest('.bell'); if (!b) return false;
+    e.stopPropagation();
+    const c = cells[+b.dataset.cell]; if (c) openAlertFor(c);
+    return true;
+  }
+  document.getElementById('s-alv').onchange = e => { state.alv = e.target.value; e.target.blur(); state.page = 0; refilter(); render(); };
+  document.getElementById('b-al-seen').onclick = () => {
+    if (!aevents.some(e => !e.seen)) { toast('No new triggers'); return; }
+    aevents.forEach(e => { e.seen = true; }); postLog({ seen: 'all' }); refilter(); render(); toast('All triggers marked as seen');
+  };
+
   // flags
   pal.innerHTML = FC.map(c => '<button data-c="' + c + '" title="' + cap(c) + '" style="background:' + FHEX[c] + '"></button>').join('') + '<button class="clr" data-c="">Clear</button>';
   function openPal(f) {
@@ -647,7 +814,7 @@
     toast(c.sym.s + ' flagged ' + state.dc + '. Click the flag again to change or clear.');
     return true;
   }
-  grid.addEventListener('click', e => { if (onFlag(e, e.shiftKey)) return; onList(e); });
+  grid.addEventListener('click', e => { if (onFlag(e, e.shiftKey)) return; if (onBell(e)) return; onList(e); });
   grid.addEventListener('contextmenu', e => { onFlag(e, true); });
   pal.addEventListener('click', e => {
     e.stopPropagation();
@@ -801,6 +968,7 @@
     else if (k === 'i' || k === 'I') toggleIb();
     else if (k === 'y' || k === 'Y') toggleWh();
     else if (k === 'x' || k === 'X') quickFlag();
+    else if (k === 'a' || k === 'A') openAlertFor(hov);
     else if (k === '[') setRh(state.rh - 5);
     else if (k === ']') setRh(state.rh + 5);
     else if (k >= '1' && k <= '4') toggleEma(EMAS[+k - 1]);
@@ -826,7 +994,12 @@
   Promise.all([
     gj('/api/flags').then(f => { flags = f; flagsOK = true; }).catch(() => { flagsOK = false; }),
     gj('/api/watchlists').then(w => { wls = w.lists || []; wlOK = true; }).catch(() => { wlOK = false; }),
-  ]).then(() => { refilter(); render(); });
+    gj('/api/alerts').then(a => { alerts = a.alerts || []; aevents = a.events || []; astate = a.state || {}; alOK = true; }).catch(() => { alOK = false; }),
+  ]).then(() => {
+    refilter(); render();
+    const nu = aevents.filter(e => !e.seen).length;
+    if (nu) toast(nu + ' new alert trigger' + (nu === 1 ? '' : 's') + '. Open the Alerts view (key V).');
+  });
 })();
 </script>
 </body>

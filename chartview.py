@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v5: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v6: India and US).
 
 What it does (in this order):
   1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -19,15 +19,17 @@ import argparse
 import csv
 import gzip
 import json
+import math
 import re
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -69,6 +71,10 @@ TEMPLATE = ROOT / "template.html"
 LIB = ROOT / "lib" / "lightweight-charts.standalone.production.js"
 OUT_HTML = OUT_DIR / "chartview.html"
 FLAGS = DATA_DIR / "flags.json"
+ALERTS = DATA_DIR / "alerts.json"          # v6: alert definitions (saved by the page through the server)
+ALERTLOG = DATA_DIR / "alert_log.json"     # v6: triggered alerts and check progress (written at every run)
+MAX_ALERTS = 500       # v6: most alerts in total
+LOG_KEEP = 400         # v6: seen alert events kept in the log (unseen ones are always kept)
 WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
 MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
 
@@ -566,6 +572,228 @@ def watch_symbols():
     return [t for l in read_watchlists()["lists"] for t in l["symbols"]]
 
 
+# ----------------------------------------------------------------------------
+# v6. Alerts: RSI spread crossing 0, and close above or below a price level
+#     Checked at every run on FINISHED daily bars only. Because the check replays the stored history,
+#     a cross that happened while Chartview was closed is still found, with its real date.
+# ----------------------------------------------------------------------------
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+LOG_LOCK = threading.Lock()
+
+
+def clean_alerts(d):
+    """Validate alert definitions. Shape: {"alerts": [{id, tv, type, tf, dir, level, live, repeat, from, created}]}.
+    type: "rsi" (spread crosses 0) or "price" (close crosses a level). tf: D, W or M. dir: above or below.
+    live: the running (forming) W or M candle counts, checked on every daily close.
+    repeat: keep watching after the first trigger. from: last daily bar the page knew. Only later bars can trigger."""
+    out, seen = [], set()
+    items = d.get("alerts", []) if isinstance(d, dict) else []
+    for it in (items if isinstance(items, list) else [])[:MAX_ALERTS]:
+        try:
+            aid, tv = str(it["id"]), str(it["tv"])
+            typ, tf, dr = it["type"], it["tf"], it["dir"]
+            if not ID_RE.match(aid) or aid in seen or not TV_RE.match(tv):
+                continue
+            if typ not in ("rsi", "price") or tf not in ("D", "W", "M") or dr not in ("above", "below"):
+                continue
+            level = None
+            if typ == "price":
+                level = float(it["level"])
+                if not math.isfinite(level) or level <= 0:
+                    continue
+            frm = str(it["from"])
+            if not DATE_RE.match(frm):
+                continue
+            cr = str(it.get("created", frm))[:10]
+            seen.add(aid)
+            out.append({"id": aid, "tv": tv, "type": typ, "tf": tf, "dir": dr, "level": level,
+                        "live": bool(it.get("live")) and tf != "D", "repeat": bool(it.get("repeat")),
+                        "from": frm, "created": cr if DATE_RE.match(cr) else frm})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return {"alerts": out}
+
+
+def read_alerts():
+    try:
+        return clean_alerts(json.loads(ALERTS.read_text(encoding="utf-8")))
+    except Exception:
+        return {"alerts": []}
+
+
+def _write_json(path, obj):
+    DATA_DIR.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def write_alerts(d):
+    _write_json(ALERTS, d)
+
+
+def alert_symbols():
+    return [a["tv"] for a in read_alerts()["alerts"]]
+
+
+def read_alertlog():
+    try:
+        d = json.loads(ALERTLOG.read_text(encoding="utf-8"))
+        ev = [e for e in d.get("events", []) if isinstance(e, dict) and "id" in e]
+        st = d.get("state", {})
+        return {"events": ev, "state": st if isinstance(st, dict) else {}}
+    except Exception:
+        return {"events": [], "state": {}}
+
+
+def write_alertlog(d):
+    _write_json(ALERTLOG, d)
+
+
+def update_alertlog(body):
+    """Page requests: {"seen": [event ids]} or {"seen": "all"} marks events as seen. {"purge": true} deletes seen events."""
+    with LOG_LOCK:
+        lg = read_alertlog()
+        s = body.get("seen")
+        for e in lg["events"]:
+            if s == "all" or (isinstance(s, list) and e["id"] in s):
+                e["seen"] = True
+        if body.get("purge"):
+            lg["events"] = [e for e in lg["events"] if not e.get("seen")]
+        write_alertlog(lg)
+
+
+def alerts_payload():
+    lg = read_alertlog()
+    ev = sorted(lg["events"], key=lambda e: (str(e.get("date", "")), str(e.get("det", ""))), reverse=True)
+    st = {k: {"done": v.get("done"), "upto": v.get("upto")} for k, v in lg["state"].items() if isinstance(v, dict)}
+    return {"alerts": read_alerts()["alerts"], "events": ev, "state": st}
+
+
+def bar_final(d, now=None):
+    """True when the daily bar of date d is certainly finished (Yahoo can show an unfinished bar for a while).
+    India: after 16:30 IST. Any other market: after 21:30 UTC (after the US close in summer and winter time)."""
+    now = now or datetime.now(timezone.utc)
+    hh, mm = (21, 30) if MARKET else (11, 0)
+    return now >= datetime(d.year, d.month, d.day, hh, mm, tzinfo=timezone.utc)
+
+
+def _period_info(df, tf):
+    """Group the daily rows into weekly (W-SUN) or monthly periods, like resample().
+    Returns (period code of each daily row, close of each period, last trading day of each period, is each period finished).
+    A week is finished when its last bar is a Friday or later. A month is finished when the next business day is in the next month."""
+    key = df.index.to_period("W-SUN" if tf == "W" else "M")
+    codes, _ = pd.factorize(key)
+    pclose = pd.Series(df["c"].values.astype(float)).groupby(codes).last().values
+    lastday = pd.Series(df.index).groupby(codes).last().values
+    complete = np.ones(len(pclose), dtype=bool)
+    ld = pd.Timestamp(lastday[-1])
+    complete[-1] = ld.weekday() >= 4 if tf == "W" else (ld + pd.offsets.BDay(1)).month != ld.month
+    return codes, pclose, lastday, complete
+
+
+def alert_points(df, a, since):
+    """Check points of one alert, oldest first: a list of (date, value). Value = RSI spread or close, as it stood at that point.
+    df holds FINISHED daily bars only. RSI spread always uses the REAL closes of the timeframe.
+      D                        every daily close
+      price, W or M, running   every daily close (the running candle closes at the daily close)
+      W or M, finished only    the last trading day of each finished week or month
+      RSI, W or M, running     every daily close: the weekly or monthly bar so far, ending with that close"""
+    c = df["c"].values.astype(float)
+    dates = [t.date() for t in df.index]
+    if a["type"] == "price" and (a["tf"] == "D" or a["live"]):
+        return list(zip(dates, c))
+    if a["type"] == "rsi" and a["tf"] == "D":
+        return list(zip(dates, spread(c)))
+    codes, pclose, lastday, complete = _period_info(df, a["tf"])
+    if not a["live"]:
+        v = pclose if a["type"] == "price" else spread(pclose)
+        return [(pd.Timestamp(lastday[k]).date(), v[k]) for k in range(len(pclose)) if complete[k]]
+    i0 = max(0, int(np.searchsorted(df.index.values, np.datetime64(since, "ns"), side="right")) - 1)
+    return [(dates[i], spread(np.append(pclose[:codes[i]], c[i]))[-1]) for i in range(i0, len(c))]
+
+
+def find_events(pts, a, since):
+    """Crossings between consecutive check points. Only points after `since` can trigger.
+    RSI: above = spread > 0, below = spread <= 0 (the same rule as the green and red line). Price: above = close > level, below = close < level.
+    A cross needs a known previous point on the other side. Without one (history too short), nothing triggers."""
+    thr = a["level"] if a["type"] == "price" else 0.0
+    if a["dir"] == "above":
+        test = lambda v: v > thr
+    elif a["type"] == "price":
+        test = lambda v: v < thr
+    else:
+        test = lambda v: v <= thr
+    out, prev = [], None
+    for d, v in pts:
+        v = float(v)
+        if math.isnan(v):
+            prev = None
+            continue
+        if prev is not None and d > since and test(v) and not test(prev):
+            out.append((d, v))
+        prev = v
+    return out
+
+
+def alert_text(e):
+    """One line for the console (and for a later phone message)."""
+    run = " (running candle)" if e.get("live") and e["tf"] != "D" else ""
+    if e["type"] == "rsi":
+        what, tag = "RSI spread crossed %s 0" % e["dir"], "BUY" if e["dir"] == "above" else "SELL"
+    else:
+        what, tag = "closed %s %g" % (e["dir"], e["level"]), "BREAKOUT" if e["dir"] == "above" else "BREAKDOWN"
+    return "%s %s%s on %s  [%s]" % (e["tf"], what, run, e["date"], tag)
+
+
+def check_alerts(con, today=None, now=None):
+    """Evaluate every alert on finished daily bars and write alert_log.json. Returns (alert count, list of new events).
+    Progress per alert is kept as a date ("upto"), so each run checks only the days since the last run.
+    An alert without "repeat" is done after its first trigger."""
+    today = today or date.today()
+    al = read_alerts()["alerts"]
+    new, frames = [], {}
+    with LOG_LOCK:
+        lg = read_alertlog()
+        st, have = lg["state"], {e["id"] for e in lg["events"]}
+        for k in [k for k in st if k not in {a["id"] for a in al}]:
+            del st[k]                                    # alert was deleted in the page
+        for a in al:
+            s = st.setdefault(a["id"], {})
+            if s.get("done"):
+                continue
+            if a["tv"] not in frames:
+                df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(a["tv"],))
+                if len(df):
+                    df.index = pd.to_datetime(df.pop("d"))
+                frames[a["tv"]] = df if len(df) else None
+            df = frames[a["tv"]]
+            if df is None:
+                continue
+            fin = df if bar_final(df.index[-1].date(), now) else df.iloc[:-1]
+            if len(fin) < 30:
+                continue
+            since = date.fromisoformat(s.get("upto") or a["from"])
+            evs = find_events(alert_points(fin, a, since), a, since)
+            if evs and not a["repeat"]:
+                evs = evs[:1]
+            for d, v in evs:
+                eid = "%s:%s:%s" % (a["id"], d.isoformat(), a["dir"])
+                if eid in have:
+                    continue
+                new.append({"id": eid, "aid": a["id"], "tv": a["tv"], "type": a["type"], "tf": a["tf"], "dir": a["dir"],
+                            "level": a["level"], "live": a["live"], "date": d.isoformat(), "val": round(v, 2),
+                            "det": today.isoformat(), "seen": False})
+            s["upto"] = fin.index[-1].date().isoformat()
+            if evs and not a["repeat"]:
+                s["done"] = evs[0][0].isoformat()
+        ev = lg["events"] + new
+        lg["events"] = [e for e in ev if not e.get("seen")] + [e for e in ev if e.get("seen")][-LOG_KEEP:]
+        write_alertlog(lg)
+    return len(al), new
+
+
 BACKUP_DIR = None
 
 
@@ -606,6 +834,15 @@ def mirror_watchlists():
             pass
 
 
+def mirror_alerts():
+    """Copy alerts.json to the backup folder at once."""
+    if BACKUP_DIR and ALERTS.exists():
+        try:
+            shutil.copy2(ALERTS, BACKUP_DIR / "alerts_latest.json")
+        except OSError:
+            pass
+
+
 def do_backup(bdir):
     keep = max(1, int(load_config().get("backup_keep", 5)))
     stamp = date.today().isoformat()
@@ -632,6 +869,13 @@ def do_backup(bdir):
         shutil.copy2(WATCH, bdir / ("watchlists_%s.json" % stamp))
         for old in sorted(bdir.glob("watchlists_2*.json"))[:-30]:
             old.unlink()
+    if ALERTS.exists():
+        shutil.copy2(ALERTS, bdir / "alerts_latest.json")
+        shutil.copy2(ALERTS, bdir / ("alerts_%s.json" % stamp))
+        for old in sorted(bdir.glob("alerts_2*.json"))[:-30]:
+            old.unlink()
+    if ALERTLOG.exists():
+        shutil.copy2(ALERTLOG, bdir / "alert_log_latest.json")
     for ov in (OVERRIDES, OVERRIDES_OLD):
         if ov.exists():
             shutil.copy2(ov, bdir / "symbol_overrides.csv")
@@ -647,7 +891,8 @@ def do_restore(bdir):
     DATA_DIR.mkdir(exist_ok=True)
     with gzip.open(files[-1], "rb") as g, open(DB, "wb") as f:
         shutil.copyfileobj(g, f, 1 << 20)
-    for name, dest in (("flags_latest.json", FLAGS), ("watchlists_latest.json", WATCH), ("symbol_overrides.csv", OVERRIDES)):
+    for name, dest in (("flags_latest.json", FLAGS), ("watchlists_latest.json", WATCH), ("alerts_latest.json", ALERTS),
+                       ("alert_log_latest.json", ALERTLOG), ("symbol_overrides.csv", OVERRIDES)):
         if (bdir / name).exists() and not dest.exists():
             shutil.copy2(bdir / name, dest)
     print("Restored %s into %s" % (files[-1].name, DATA_DIR))
@@ -670,13 +915,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(read_flags()).encode(), "application/json")
         elif p == "/api/watchlists":
             self._send(200, json.dumps(read_watchlists()).encode(), "application/json")
+        elif p == "/api/alerts":
+            self._send(200, json.dumps(alerts_payload()).encode(), "application/json")
         else:
             self._send(404)
 
     def do_POST(self):
         port = self.server.server_port
         origin = self.headers.get("Origin")
-        if self.path not in ("/api/flags", "/api/watchlists") or \
+        if self.path not in ("/api/flags", "/api/watchlists", "/api/alerts", "/api/alertlog") or \
                 (origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port)):
             return self._send(403)
         try:
@@ -687,6 +934,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/flags":
                 write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
                 mirror_flags()
+            elif self.path == "/api/alerts":
+                write_alerts(clean_alerts(d))
+                mirror_alerts()
+            elif self.path == "/api/alertlog":
+                update_alertlog(d)
             else:
                 write_watchlists(clean_watchlists(d))
                 mirror_watchlists()
@@ -800,13 +1052,14 @@ def main():
     ap.add_argument("--backup-dir", help="backup folder (default: backup_dir in config.json)")
     ap.add_argument("--market", default="", help="separate data set, for example: us (uses data_us, input_us, output_us)")
     a = ap.parse_args()
-    global BACKUP_DIR, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, FLAGS, WATCH, MARKET
+    global BACKUP_DIR, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, FLAGS, WATCH, MARKET, ALERTS, ALERTLOG
     m = re.sub(r"[^a-z0-9_-]", "", a.market.lower())
     if m:
         MARKET = m
         INPUT_DIR, DATA_DIR, OUT_DIR = REPO / ("input_" + m), REPO / ("data_" + m), ROOT / ("output_" + m)
         OUT_HTML, DB = OUT_DIR / "chartview.html", DATA_DIR / "prices.sqlite"
         OVERRIDES, FLAGS, WATCH = DATA_DIR / "symbol_overrides.csv", DATA_DIR / "flags.json", DATA_DIR / "watchlists.json"
+        ALERTS, ALERTLOG = DATA_DIR / "alerts.json", DATA_DIR / "alert_log.json"
         INPUT_DIR.mkdir(exist_ok=True)
         print("Market: %s  (data folder: %s)" % (m, DATA_DIR.name))
     BACKUP_DIR = get_backup_dir(a.backup_dir)
@@ -839,7 +1092,7 @@ def main():
     issues = []
     flagged = read_flags()
     allsyms = list(symbols)    # export symbols first, then flagged stocks and watchlist stocks (kept up to date too)
-    for t in list(flagged) + watch_symbols():
+    for t in list(flagged) + watch_symbols() + alert_symbols():
         if t not in allsyms:
             allsyms.append(t)
     if not a.no_fetch:
@@ -851,6 +1104,14 @@ def main():
         if not any(i["kind"] == "failed" for i in issues):
             con.execute("INSERT OR REPLACE INTO meta VALUES ('history_years', ?)", (str(HISTORY_YEARS),))
             con.commit()
+    try:
+        n_al, new_al = check_alerts(con)
+        if n_al:
+            print("\nAlerts: %d set, %d new trigger%s (checked on finished daily bars)" % (n_al, len(new_al), "" if len(new_al) == 1 else "s"))
+            for e in new_al:
+                print("  %-18s %s" % (e["tv"], alert_text(e)))
+    except Exception as ex:
+        print("Alert check FAILED: %s" % ex)
     shown = build(con, allsyms, issues, path.name, date.today(), set(symbols))
     con.close()
     if BACKUP_DIR and not a.no_fetch:
