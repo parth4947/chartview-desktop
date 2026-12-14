@@ -790,9 +790,9 @@ kbd {font:600 11px/1.35 "Segoe UI",sans-serif;color:#495e78;border:1px solid #d3
 .setup-pill-btn.on {border-color:#649cf3;background:#e1edff}
 #setup-desc-text {font-size:12.5px}
 #tab-setups .table-wrap {max-height:calc(100vh - 410px);min-height:260px}
-#tab-setups .data-table :is(th,td):nth-child(n+3):nth-child(-n+11) {text-align:right}
-#tab-setups .data-table :is(th,td):nth-child(12) {padding-left:22px}
-#tab-setups td [data-sc-chart] {color:var(--accent);background:var(--accent-soft)}
+#tab-setups .data-table :is(th,td):nth-child(n+6):nth-child(-n+14) {text-align:right}
+#tab-setups .data-table :is(th,td):nth-child(15) {padding-left:22px}
+#tab-setups td [data-sc-chart] {color:#1a4c89}
 #tab-setups td [data-sc-dismiss]:hover {background:#ffe5e9;color:var(--down)}
 #tab-setups td .rs-pill {font-size:12px}
 #setup-tbody[inert] {opacity:.45}

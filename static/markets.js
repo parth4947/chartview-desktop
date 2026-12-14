@@ -3,7 +3,7 @@ window.createMarkets = function createMarkets(host) {
   'use strict';
   const {$,esc,fmt,fpct,toast,downloadTxt,context,charts}=host;
   const root=$('tab-markets'), modal=$('pockets');
-  const types={major:'Major',Broad:'Broad market',Sector:'Sectors',Theme:'Themes',ref:'All market series',idx:'My IDX',ind:'Industries'};
+  const types={major:'Major',Broad:'Broad market',Sector:'Sectors',Theme:'Themes',ref:'All markets',idx:'My IDX',ind:'Industries'};
   // Keys are stable across dates, rank changes, subsets, and saved views.
   const colors=new Map();
   function paintSeries(tickers,hex){
@@ -100,12 +100,12 @@ window.createMarkets = function createMarkets(host) {
       selected.querySelector('span').animate([{translate:dx+'px'}, {translate:'0px'}],opts);
     }
   }
-  const storeKey=()=>'chartview.v16.performance.'+(context().meta.market||'in');
+  const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
   const load=()=>{
     if(cfg)return;
     cfg={colors:'series',group:'major',mode:'bars',rank:'return',span:10,day:null,q:'',sort:'period',dir:-1,favorites:[],only:false};
-    try{Object.assign(cfg,JSON.parse(localStorage.getItem(storeKey()))||{});}catch{}
+    try{Object.assign(cfg,JSON.parse(localStorage.getItem(storeKey())||localStorage.getItem(storeKey().replace("v16_2","v16")))||{});}catch{}
   };
   function stop(){clearInterval(timer);timer=null;if($('perf-play'))$('perf-play').innerHTML=paused;}
   function show(tab){

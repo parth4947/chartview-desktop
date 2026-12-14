@@ -1,5 +1,5 @@
-# Chartview v16
+# Chartview v16_2
 
-Add market groups, performance replay and strength analysis.
+Log alerts, surface memberships and adjust historical prices.
 
 See [release instructions](README.txt). Run from this directory. This is a reconstructed source snapshot. Local data is excluded.

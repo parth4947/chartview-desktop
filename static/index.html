@@ -2,12 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Chartview v16</title>
+<title>Chartview v16_2</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/research.css">
 <script src="/lib/lw.js" onerror="this.onerror=null;this.src='https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js'"></script>
 <link rel="stylesheet" href="/static/markets.css">
+<link rel="stylesheet" href="/static/refine.css">
 </head>
 <body>
 <div id="app">
@@ -25,12 +26,13 @@
         <button data-tab="overview" title="Market Pulse, Breadth, Leading Sectors & Setup Counts">Overview</button>
         <button data-tab="rrg" title="Julius de Kempenaer Relative Rotation Graph (RRG) for Sectors & Industries">Rotation</button>
         <button data-tab="setups" title="Swing Setup Screens: Rising Cup + AVWAP, Weekly/Monthly/Quarterly HA Coils, Darvas, VCP, Cup & Handle, Flags, Blue Sky, Bonde 4%">
-          Setups <span class="badge-pill" id="tab-setups-cnt" style="display:none">0</span>
+          Setups
         </button>
         <button data-tab="journal" title="Your observations and forward returns">Journal</button>
       </div>
     </div>
     <div class="nav-right">
+      <button id="b-alview" class="btn" title="Alert log (Shift+A)" aria-label="Alert log"></button>
       <button id="keys" class="btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"></button>
       <span id="status" class="status-pill" title="Data date, universe count, flags, filter and alerts"></span>
       <input type="file" id="file-input" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden>
@@ -54,6 +56,7 @@
   <section id="tab-chartview" class="tab-pane active">
     <header class="bar bar-top">
       <div class="bar-left">
+        <button id="identity" hidden title="Stock memberships (Shift+I)"></button>
         <div class="seg" id="g-tf">
           <button data-tf="D" title="Daily (key D)">D</button>
           <button data-tf="W" title="Weekly (key W)">W</button>
@@ -81,11 +84,8 @@
         <button class="btn" id="b-ema" title="Choose EMAs to draw (keys 1 to 4)">EMA 50</button>
         <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
         <button class="btn" id="b-hd" title="haDelta (Dan Valcu) pane, Heiken Ashi values only (key T)">haDelta</button>
-        <button class="btn" id="b-ib" title="Highlight inside bars (key I)">Inside Bar</button>
-        <button class="btn" id="b-av" title="Toggle AVWAP lines (set via P or Alt+click on a bar)">AVWAP</button>
-        <button class="btn" id="b-pat" title="Show setup outlines in scanner charts (key O)">Pattern</button>
         <button class="btn" id="b-vol" title="Volume coloring, SMA length and SMA line">Volume</button>
-        <button class="btn" id="display" title="Chart labels, ATH line and indicator pane height">Display</button>
+        <button class="btn" id="display" title="Chart overlays, labels and indicator heights">Display</button>
       </div>
       <div class="bar-right">
         <label class="search-box"><input id="q" list="symlist" aria-label="Find symbol in this view" placeholder="Find symbol" autocomplete="off">
@@ -97,12 +97,12 @@
     <nav class="bar bar-sub">
       <div class="bar-left">
         <div class="seg" id="g-view">
-          <button data-view="list" title="Stocks of the current export / universe (key V)">Export list</button>
+          <button data-view="list" title="Stocks of the current export / universe (key V)">Universe</button>
           <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
-          <button data-view="alert" id="b-alview" title="Alert triggers (key V)">Alerts</button>
+
         </div>
 
-        <select class="sel" id="s-idx" title="Equal-weight indices or industries (key V)"></select>
+        <select class="sel" id="s-idx" title="Market indices, ETFs, custom indices and industries (V)"></select>
 
         <select class="sel" id="s-wl" title="Permanent custom watchlists"></select>
         <span class="vdiv"></span>
@@ -164,9 +164,9 @@
         <span id="g-al" class="ctx-group" style="display:none">
           <select class="sel sel-sm" id="s-alv">
             <option value="new">New triggers</option>
-            <option value="all">All alerts</option>
+            <option value="all">All alert stocks</option>
           </select>
-          <button class="btn btn-sm" id="b-al-seen">Mark all seen</button>
+          <button class="btn btn-sm" id="b-al-seen">Mark all read</button>
         </span>
 
 <span id="setup-ctx-bar" class="ctx-pill" style="display:none">
@@ -356,7 +356,7 @@
       <div class="sec-header">
         <div>
           <h2>Setup scanner</h2>
-          <p class="muted">Review each stage or hide a match with x. Hidden matches can be restored.</p>
+
         </div>
         <div class="sec-actions">
           <span class="lbl">Scope</span>
@@ -387,7 +387,8 @@
               <input type="checkbox" id="chk-show-dismissed">
               <span id="lbl-hidden-cnt">Show hidden (0)</span>
             </label>
-            <input type="text" id="setup-search" class="inp-sm" placeholder="Filter symbol...">
+            <input type="search" id="setup-search" class="inp-sm" placeholder="Stock, sector or group" aria-label="Search stocks and memberships">
+            <button class="btn" id="setup-columns">Columns &#8964;</button>
           </div>
         </div>
 
@@ -396,6 +397,9 @@
             <thead id="setup-thead">
               <tr>
                 <th class="sortable" data-ssort="s">Symbol <span class="sort-ind"></span></th>
+                <th class="sortable member-col" data-ssort="sector">Sector <span class="sort-ind"></span></th>
+                <th class="sortable member-col" data-ssort="industry">Industry <span class="sort-ind"></span></th>
+                <th class="sortable member-col" data-ssort="groups" title="Sort by number of index and ETF memberships">Groups <span class="sort-ind"></span></th>
                 <th class="sortable on" data-ssort="stage">Stage <span class="sort-ind">^</span></th>
                 <th class="sortable" data-ssort="rs">RS 12M <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="rs3m">RS 3M <span class="sort-ind"></span></th>
@@ -406,7 +410,7 @@
                 <th class="sortable" data-ssort="adr">ADR % <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="pivot">Pivot <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="dist">Dist % <span class="sort-ind"></span></th>
-                <th>Setup Structure &amp; AVWAP</th>
+                <th>Structure</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -475,7 +479,12 @@
 
 <!-- Popovers -->
 <div class="pop" id="rotation-actions"></div>
+<div class="pop" id="column-pop"></div>
 <div class="pop" id="display-pop">
+  <div class="pop-h">Overlays</div>
+  <div class="display-grid overlays"><button class="btn" id="b-ib" title="Highlight inside bars (key I)">Inside Bar</button>
+<button class="btn" id="b-av" title="Toggle AVWAP lines (set via P or Alt+click on a bar)">AVWAP</button>
+<button class="btn" id="b-pat" title="Show setup outlines in scanner charts (key O)">Pattern</button></div>
   <div class="pop-h">Chart details</div>
   <div class="display-grid"><button class="btn" id="b-rsb" title="Show 1-99 RS Rating badge in chart header">RS</button>
         <button class="btn" id="b-52" title="Show distance to 52-week high in chart header (key Y)">52WH</button>
@@ -534,6 +543,9 @@
 <script src="/static/research.js"></script>
 <dialog id="pockets" class="lab study-dialog"></dialog>
 <script src="/static/markets.js"></script>
+<dialog id="alert-history" class="cv-sheet" aria-labelledby="log-heading"></dialog>
+<dialog id="company" class="cv-sheet" aria-labelledby="co-heading"></dialog>
+<script src="/static/refine.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* Chartview v16 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
+/* Chartview v16_2 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
 (function () {
   const LW = window.LightweightCharts;
   const MAXC = 9;
@@ -64,8 +64,8 @@
   };
 
   try {
-    const sv = JSON.parse(localStorage.getItem('chartview.v16') || localStorage.getItem('chartview.v15') || localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
-    if (!localStorage.getItem('chartview.v16')) {sv.rrgGroup='major';sv.rrgParent='';}
+    const sv = JSON.parse(localStorage.getItem('chartview.v16_2') || localStorage.getItem('chartview.v16') || localStorage.getItem('chartview.v15') || localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
+    if (!localStorage.getItem('chartview.v16_2') && !localStorage.getItem('chartview.v16')) {sv.rrgGroup='major';sv.rrgParent='';}
     Object.assign(state, sv, {
       page: 0, focus: null, forming: true,
       ema: Object.assign({}, state.ema, sv.ema || {}),
@@ -82,7 +82,7 @@
       const copy = Object.assign({}, state, { page: 0, focus: null });
       delete copy.setupOrder;
       if (copy.view === 'queue') copy.view = 'list';
-      localStorage.setItem('chartview.v16', JSON.stringify(copy));
+      localStorage.setItem('chartview.v16_2', JSON.stringify(copy));
     } catch (_) {}
   }
 
@@ -173,7 +173,7 @@
   });
 
   // Popovers
-  const ALL_POPS = ['rotation-actions', 'review-pop', 'display-pop', 'emp', 'vlp', 'pop-sync', 'pal', 'wlp', 'alp', 'pvp'];
+  const ALL_POPS = ['column-pop','rotation-actions', 'review-pop', 'display-pop', 'emp', 'vlp', 'pop-sync', 'pal', 'wlp', 'alp', 'pvp'];
   const anyPopOpen = () => ALL_POPS.some(id => { const el = $(id); return el && el.style.display && el.style.display !== 'none'; });
   function closePops(e) {
     ALL_POPS.forEach(id => {
@@ -791,7 +791,7 @@
       brHtml = '<span class="bdg' + (s.br[0] * 2 > s.br[1] ? ' up' : '') + '" title="Members above 10-week EMA">' + s.br[0] + '/' + s.br[1] + ' &gt;10W</span>';
     }
     let alRow = '';
-    if (state.view === 'alert') {
+    if (state.view === 'alert' && (!state.focus || c.i===0)) {
       const list = (state.alv === 'all' ? evOf(s.tv) : un).slice(0, 2);
       if (list.length) {
         alRow = '<div class="alrow">' + list.map(e => '<span class="bdg ' + (e.dir === 'above' ? 'up' : 'dn') + '"><span class="k">' + evTag(e) + '</span>' + esc(evText(e)) + '</span>').join(' ') + '</div>';
@@ -799,7 +799,7 @@
     }
     let setupInline = '';
     const sid = patternId(s);
-    if (sid && s.setups?.[sid]) {
+    if (sid && s.setups?.[sid] && (!state.focus || c.i===0)) {
       const hit = s.setups[sid];
       const stLbl = hit.stage === 'breakout' ? 'Breakout' : cap(hit.stage);
       setupInline = '<span class="setup-inline"><span class="q-badge st-' + esc(hit.stage) + '">' + esc(stLbl) + '</span>' +
@@ -813,7 +813,8 @@
         ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (['ind','ref'].includes(s.g) ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
         : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
       (s.link ? '<a class="ref-link" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(s.link)+'" target="_blank" rel="noopener" title="TradingView / '+esc(s.link)+'">'+esc(s.link.split(':')[1])+' &#8599;</a>' : '') +
-      '<span class="meta">' + (s.g==='ref' ? s.available+'/'+s.n+' local' : ix ? s.n + ' stocks' : esc(s.ex)) + '</span>' +
+      (ix ? '<span class="meta">' + (s.g==='ref' ? s.available+'/'+s.n+' local' : s.n + ' stocks') + '</span>' :
+       '<button class="stock-info" data-company="'+esc(s.tv)+'" aria-label="Memberships for '+esc(s.s)+'" title="Sector, industry and memberships (Shift+I)">'+esc(s.ex)+'<span> &#8964;</span></button>') +
       '<span class="tf-tag">' + TFNAME[tf] + '</span>' +
       '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml + rsHtml + '<span class="actions">' +
       '<span class="act-icon flag" data-cell="' + c.i + '" title="' + (fl ? 'Flag: ' + fl + ' (click to change)' : 'Quick flag ' + state.dc + ' (key X). Right-click: palette') + '">' + flagSvg(fl) + '</span>' +
@@ -1318,10 +1319,6 @@
 
     // Setup summary cards
     const cards = d.setups || [];
-    const uniqSetups = d.unique_setups != null ? d.unique_setups : cards.reduce((acc, x) => acc + x.total, 0);
-    $('tab-setups-cnt').style.display = uniqSetups ? '' : 'none';
-    $('tab-setups-cnt').textContent = uniqSetups;
-
     const maxCount = Math.max(1, ...cards.map(c => c.total));
     const stages = ['forming','breakout','climbing'];
     $('ov-setups').innerHTML =
@@ -2214,13 +2211,15 @@
 
     setupRows = d.rows || [];
     setupCounts = d.counts || setupCounts;
+    $('lbl-hidden-cnt').parentElement.hidden=!state.showDismissed&&!d.hidden_count;
     $('lbl-hidden-cnt').textContent = 'Show hidden (' + (d.hidden_count || 0) + ')';
 
     $('setup-selector').innerHTML = SETUP_CATALOG.map(s => {
       const cnt = setupCatalogCounts[s.id] != null ? setupCatalogCounts[s.id] : 0;
       const cls = 'setup-pill-btn' + (s.id === state.setupId ? ' on' : '') + (cnt === 0 ? ' zero' : '');
-      return '<button class="' + cls + '" data-sid="' + esc(s.id) + '">' +
-        esc(s.name) + ' <span class="pill-cnt">' + cnt + '</span></button>';
+      const short=s.name.replace('Weekly Rising Cup + AVWAP','Weekly Cup + AVWAP').replace('VCP (Volatility Contraction)','VCP').replace('Bonde 4%+ Momentum Burst','Bonde 4%+').replace('High-Tight / Bull Flag','Bull Flag').replace('Rising Wedge / Coil','Rising Wedge');
+      return '<button title="'+esc(s.name)+'" class="' + cls + '" data-sid="' + esc(s.id) + '">' +
+        esc(short) + ' <span class="pill-cnt">' + cnt + '</span></button>';
     }).join('');
 
     const meta = SETUP_CATALOG.find(s => s.id === state.setupId);
@@ -2246,6 +2245,8 @@
     const dir = state.setupSortDir || 1;
     const valOf = r => {
       if (k === 's') return (r.s || '').toLowerCase();
+      if(k==='sector'||k==='industry')return refine.info(r.tv)[k]||null;
+      if(k==='groups')return refine.info(r.tv).groups.length;
       if (k === 'stage') return STAGE_RANK[r.stage] || 9;
       return r[k];
     };
@@ -2260,6 +2261,47 @@
     return list;
   }
 
+  // Optional columns stay in the original result order and never change the scan.
+  const setupFields=['s','sector','industry','groups','stage','rs','rs3m','last','chg','p1w','p1m','adr','pivot','dist','note','actions'];
+  const columnsKey=()=>'chartview.v16_2.columns.'+(META.market||'in');
+  const hiddenColumns=()=>{
+    try{return new Set(JSON.parse(localStorage.getItem(columnsKey()))||['p1w','p1m','note']);}
+    catch{return new Set(['p1w','p1m','note']);}
+  };
+  function applyColumns(){
+    const hidden=hiddenColumns();
+    for(const row of $('setup-thead').parentElement.rows){
+      if(row.cells.length!==setupFields.length)continue;
+      for(const key of hidden){
+        const i=setupFields.indexOf(key);
+        if(i>0&&i<setupFields.length-1)row.cells[i].hidden=true;
+      }
+    }
+    Array.from($('setup-thead').rows[0].cells).forEach((th,i)=>th.hidden=hidden.has(setupFields[i]));
+  }
+  $('setup-columns').onclick=e=>{
+    e.stopPropagation();
+    togglePop(e.currentTarget,'column-pop',p=>{
+      const hidden=hiddenColumns();
+      const names=['','Sector','Industry','Groups','Stage','12M RS','3M RS','Close','Today %','1W %','1M %','ADR %','Pivot','Distance %','Structure'];
+      p.innerHTML='<div class="pop-h">Setup columns</div><div class="column-list">'+setupFields.slice(1,-1).map((key,i)=>
+        '<label><input type="checkbox" data-field="'+key+'" '+(hidden.has(key)?'':'checked')+'>'+names[i+1]+'</label>').join('')+'</div>';
+    });
+  };
+  $('column-pop').onclick=e=>e.stopPropagation();
+  $('column-pop').onchange=()=>{
+    const hidden=Array.from($('column-pop').querySelectorAll('[data-field]:not(:checked)'),el=>el.dataset.field);
+    localStorage.setItem(columnsKey(),JSON.stringify(hidden));
+    if(hidden.includes(state.setupSortKey)){state.setupSortKey='s';state.setupSortDir=1;saveState();}
+    renderSetupTable();
+  };
+  function membershipCells(tv){
+    const {sector,industry,groups,title}=refine.info(tv);
+    const label=groups.length?groups[0].name.replace(/^Nifty /,'').replace(/ Index$/,''):'';
+    const group=groups.length?'<span>'+esc(label==='50'?'Nifty 50':label)+'</span>'+(groups.length>1?'<b>+'+(groups.length-1)+'</b>':''):'—';
+    const text=v=>'<td class="member-col"><span title="'+esc(v)+'">'+esc(v||'—')+'</span></td>';
+    return text(sector)+text(industry)+'<td class="member-col"><button class="group-cell" data-company="'+esc(tv)+'" title="'+esc(title||'Stock details')+'">'+group+'</button></td>';
+  }
   function renderSetupTable() {
     document.querySelectorAll('#setup-thead th.sortable').forEach(th => {
       const k = th.dataset.ssort;
@@ -2270,7 +2312,7 @@
     });
 
     const q = ($('setup-search').value || '').trim().toUpperCase();
-    const raw = q ? setupRows.filter(r => r.s.toUpperCase().includes(q) || r.tv.toUpperCase().includes(q)) : setupRows.slice();
+    const raw = q ? setupRows.filter(r => r.s.toUpperCase().includes(q) || r.tv.toUpperCase().includes(q) || refine.info(r.tv).search.includes(q)) : setupRows.slice();
     const list = sortSetupList(raw);
     activeResults = list.filter(r => !r.dismissed).map(r => r.tv);
     $('b-setup-open-cv').textContent = 'Open charts (' + activeResults.length + ')';
@@ -2280,8 +2322,9 @@
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
       return '<tr class="' + (r.dismissed ? 'dismissed' : '') + '">' +
-        '<td><b>' + esc(r.s) + '</b> <span class="muted">' + esc(r.ex) + '</span></td>' +
-        '<td><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
+        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" title="Open chart &middot; '+esc(r.tv)+'">'+esc(r.s)+'</button></td>' +
+        membershipCells(r.tv) +
+        '<td title="'+esc(r.note||'')+'"><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
         '<td title="12M RS: ' + (r.rs ?? '-') + ' | 1M Delta: ' + (r.rs_chg != null ? (r.rs_chg >= 0 ? '+' : '') + r.rs_chg : '-') + '"><span class="rs-pill' + ((r.rs || 0) >= 80 ? ' hi' : '') + '">' + (r.rs ?? '-') + '</span>' +
           (r.rs_chg != null ? ' <span class="muted">(' + (r.rs_chg >= 0 ? '+' : '') + r.rs_chg + ')</span>' : '') + '</td>' +
         '<td><span class="rs-pill' + ((r.rs3m || 0) >= 85 ? ' hi' : '') + '">' + (r.rs3m ?? '-') + '</span></td>' +
@@ -2294,13 +2337,13 @@
         '<td class="' + ((r.dist || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.dist) + '</td>' +
         '<td class="muted">' + esc(r.note) + '</td>' +
         '<td>' +
-          '<button class="btn btn-sm" data-sc-chart="' + esc(r.tv) + '">Chart</button> ' +
           '<button class="btn btn-sm" data-sc-flag="' + esc(r.tv) + '" title="Toggle Flag">' + (fl ? cap(fl) : 'Flag') + '</button> ' +
           (r.dismissed
             ? '<button class="btn btn-sm" data-sc-restore="' + esc(r.tv) + '">Restore</button>'
             : '<button class="btn btn-sm" data-sc-dismiss="' + esc(r.tv) + '" title="Remove from this screen result">x</button>') +
         '</td></tr>';
-    }).join('') || '<tr><td colspan="13" class="muted">No stocks found for this setup and stage.</td></tr>';
+    }).join('') || '<tr><td colspan="16" class="muted">No stocks found for this setup and stage.</td></tr>';
+    applyColumns();
   }
 
   $('setup-thead').addEventListener('click', e => {
@@ -2310,7 +2353,7 @@
       state.setupSortDir = -state.setupSortDir;
     } else {
       state.setupSortKey = k;
-      state.setupSortDir = (k === 's' || k === 'stage') ? 1 : -1;
+      state.setupSortDir = (['s','stage','sector','industry'].includes(k)) ? 1 : -1;
     }
     saveState();
     renderSetupTable();
@@ -2381,7 +2424,6 @@
         body: JSON.stringify({ setup_id: state.setupId, tv, dismissed: true })
       });
       toast('Removed ' + tv.split(':')[1] + ' from this screen');
-      refreshSetupBadge();
       loadSetups();
       return;
     }
@@ -2393,7 +2435,6 @@
         body: JSON.stringify({ setup_id: state.setupId, tv, dismissed: false })
       });
       toast('Restored ' + tv.split(':')[1]);
-      refreshSetupBadge();
       loadSetups();
     }
   });
@@ -2679,8 +2720,8 @@
         if (!d.sync.running) {
           clearInterval(syncTimer);
           clearCharts();
+          refine.refresh();refine.repaint();
           state.setupOrder = null;
-          refreshSetupBadge();
           if (['markets','radar','journal'].includes(state.tab)) {markets.show(state.tab);lab.show(state.tab);}
           else if (state.tab === 'overview') await loadOverview();
           else if (state.tab === 'rrg') await loadRrg();
@@ -2821,13 +2862,20 @@
     if (state.view === 'flag') runQuery(true);
   }
 
+  const isBasket=l=>/^IDX /i.test(l.name);
+  function watchChoices(tv){
+    const rows=custom=>wls.map((l,k)=>isBasket(l)===custom?
+      '<label><input type="checkbox" data-k="'+k+'"'+(l.symbols.includes(tv)?' checked':'')+'>'+esc(l.name)+'</label>':'').join('');
+    const baskets=rows(true);
+    return rows(false)+(baskets?'<details><summary>Custom index lists ('+wls.filter(isBasket).length+')</summary>'+baskets+'</details>':'');
+  }
   function openWlPop(anchor, cellIdx) {
     const c = cells[cellIdx]; if (!c || !c.sym) return;
     const tv = c.sym.tv;
     togglePop(anchor, 'wlp', p => {
       p.dataset.cell = cellIdx;
       p.innerHTML = '<div class="pop-h">' + esc(c.sym.s) + ' in watchlists</div>' +
-        wls.map((l, k) => '<label><input type="checkbox" data-k="' + k + '"' + (l.symbols.includes(tv) ? ' checked' : '') + '>' + esc(l.name) + '</label>').join('') +
+        watchChoices(tv) +
         '<hr><div class="pop-item" data-new="1" style="color:var(--accent);font-weight:600">+ New watchlist with this stock</div>';
     });
   }
@@ -2862,9 +2910,9 @@
     const s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
     const f = alf, un = evOf(s.tv).filter(e => !e.seen), mine = alOf(s.tv);
     const opt = (v, t, cur) => '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + t + '</option>';
-    let h = '<div class="pop-h">Alerts for ' + esc(s.s) + '</div>';
+    let h = '<div class="pop-h">Alerts for ' + esc(s.s) + '<button class="log-link">History</button></div>';
     if (un.length) h += un.slice(0, 5).map(e => '<div class="pop-row"><span class="' + (e.dir === 'above' ? 'up' : 'down') + '" style="font-weight:700">' + evTag(e) + '</span><span>' + esc(evText(e)) + '</span><button class="pop-x" data-seen="' + esc(e.id) + '">x</button></div>').join('') + '<hr>';
-    if (mine.length) h += mine.map(a => '<div class="pop-row" style="justify-content:space-between"><span>' + esc(ruleText(a)) + '</span><button class="pop-x" data-del="' + esc(a.id) + '">x</button></div>').join('') + '<hr>';
+    if (mine.length) h += mine.map(a => '<div class="pop-row" style="justify-content:space-between"><span>' + (isDone(a)?'Fired &middot; ':'') + esc(ruleText(a)) + '</span><button class="pop-x" data-del="' + esc(a.id) + '">x</button></div>').join('') + '<hr>';
     h += '<div class="pop-h">New alert</div>' +
       '<div class="pop-row"><select data-a="type">' + opt('rsi', 'RSI spread', f.type) + opt('hd', 'haDelta', f.type) + opt('price', 'Price close', f.type) + '</select>' +
       '<select data-a="tf">' + opt('D', 'Daily', f.tf) + opt('W', 'Weekly', f.tf) + opt('M', 'Monthly', f.tf) + '</select>' +
@@ -2885,14 +2933,12 @@
   $('alp').addEventListener('click', e => {
     e.stopPropagation();
     const p = $('alp'), s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
+    if(e.target.closest('.log-link')){refine.log(s.tv);return;}
     const t = e.target.closest('[data-del],[data-seen],[data-a="add"]'); if (!t) return;
     if (t.dataset.del) {
       alerts = alerts.filter(a => a.id !== t.dataset.del); saveAlerts(); paintAlertPop(p); cells.forEach(c => { if (c.sym) paintHead(c); }); updateToolbarUI();
     } else if (t.dataset.seen) {
-      const ev = aevents.find(x => x.id === t.dataset.seen); if (ev) ev.seen = true;
-      fetch('/api/alertlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seen: [t.dataset.seen] }) });
-      paintAlertPop(p); cells.forEach(c => { if (c.sym) paintHead(c); }); updateToolbarUI();
-      if (state.view === 'alert') runQuery(true);
+      setSeen([t.dataset.seen]).then(()=>paintAlertPop(p)).catch(()=>toast('Could not update alert history.'));
     } else {
       if (alf.type === 'price' && !(+alf.level > 0)) { toast('Enter a price level above 0'); return; }
       const a = {
@@ -3051,7 +3097,6 @@
         const i = curSyms.indexOf(tv);
         state.focus = curSyms[i + 1] || curSyms[i - 1] || null;
       }
-      refreshSetupBadge();
       runQuery(true);
       return;
     }
@@ -3088,8 +3133,8 @@
   // Toolbar UI Sync
   function updateToolbarUI() {
     const market = META.market ? META.market.toUpperCase() : 'India';
-    document.title = 'Chartview v16 | ' + market;
-    $('grid-pockets').disabled=!curSyms.some(t=>!t.startsWith('IDX:'));
+    document.title = 'Chartview v16_2 | ' + market;
+    $('grid-pockets').hidden=!curSyms.some(t=>!t.startsWith('IDX:'));
     $('context').hidden = !['wl','alert','flag','setup','queue'].includes(state.view);
     $('queue-back').hidden = $('queue-info').hidden = state.view !== 'queue';
     if (state.view === 'queue') {
@@ -3141,7 +3186,9 @@
     $('flt-badge').textContent = fc;
 
     const unseen = aevents.filter(e => !e.seen).length;
-    $('b-alview').textContent = 'Alerts' + (unseen ? ' (' + unseen + ')' : '');
+    $('b-alview').innerHTML = bellSvg('currentColor',false)+'<span>Alerts</span>'+(unseen?'<b>'+unseen+'</b>':'');
+    $('b-alview').setAttribute('aria-label','Alert log, '+unseen+' unread');
+    refine.identity(state.focus);
     $('b-alview').classList.toggle('hot', unseen > 0);
 
     const idxSel = $('s-idx');
@@ -3155,9 +3202,11 @@
     idxSel.classList.toggle('on', !!idxSel.value);
 
     const wlSel = $('s-wl');
-    wlSel.innerHTML = '<option value="">Watchlists (' + wls.length + ')</option>' +
-      wls.map((l, k) => '<option value="' + k + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('') +
-      '<option value="+">+ New watchlist...</option>';
+    const options = custom => wls.map((l,k)=>isBasket(l)===custom?
+      '<option value="'+k+'">'+esc(l.name)+' ('+l.symbols.length+')</option>':'').join('');
+    const baskets=options(true);
+    wlSel.innerHTML='<option value="">Watchlists</option><option value="+">+ New watchlist...</option>'+
+      options(false)+(baskets?'<optgroup label="Custom index lists">'+baskets+'</optgroup>':'');
     const wk = state.view === 'wl' ? wls.findIndex(l => l.name === state.wl) : -1;
     wlSel.value = wk >= 0 ? String(wk) : '';
     wlSel.classList.toggle('on', wk >= 0);
@@ -3221,11 +3270,7 @@
   };
   $('g-fc').onclick = e => { const b = e.target.closest('button'); if (!b) return; state.fc = b.dataset.fc; runQuery(false); };
   $('s-alv').onchange = e => { state.alv = e.target.value; e.target.blur(); runQuery(false); };
-  $('b-al-seen').onclick = () => {
-    aevents.forEach(e => { e.seen = true; });
-    fetch('/api/alertlog', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seen: 'all' }) });
-    runQuery(false); toast('All triggers marked as seen');
-  };
+  $('b-al-seen').onclick = () => setSeen(aevents.filter(e=>!e.seen).map(e=>e.id)).then(()=>toast('Triggers marked read')).catch(()=>toast('Could not update alert history.'));
 
   $('s-wl').onchange = e => {
     const v = e.target.value; e.target.blur();
@@ -3298,11 +3343,12 @@
 
   // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
-    if ($('pockets').open || $('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
+    if ($('company').open || $('alert-history').open || $('pockets').open || $('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
     const k = e.key;
+    if(e.shiftKey&&k.toLowerCase()==='a'){e.preventDefault();refine.log();return;}
     if (k === '?') { e.preventDefault(); $('keys').click(); return; }
     if (state.tab === 'radar' && lab.key(e)) return;
     if (state.tab === 'markets' && markets.key(e)) return;
@@ -3334,6 +3380,7 @@
       return;
     }
     if (state.tab !== 'chartview') return;
+    if(e.shiftKey&&k.toLowerCase()==='i'){e.preventDefault();refine.profile(state.focus||hov?.sym?.tv);return;}
     if (k === ' ' && (tag === 'BUTTON' || tag === 'INPUT')) return;
     if (['b', 'k'].includes(k.toLowerCase())) {
       if (e.repeat || gridBusy()) return;
@@ -3406,24 +3453,16 @@
     if (state.tab === 'rrg') { drawBenchmarkStrip(); drawSmoothRrgCanvas(rrgLastList); }
   });
 
-  function refreshSetupBadge() {
-    fetch('/api/overview?count=1').then(res => res.json()).then(ov => {
-      const tot = ov.unique_setups != null ? ov.unique_setups : (ov.setups || []).reduce((acc, x) => acc + x.total, 0);
-      $('tab-setups-cnt').style.display = tot ? '' : 'none';
-      $('tab-setups-cnt').textContent = tot;
-    }).catch(() => {});
-  }
-
   // Explicit review marks. A page visit alone never marks a symbol.
   let reviewKey = '', checked = new Set(), undo = [], selectedTv = null;
   function readReview() {
-    const key = 'chartview.v16.review.' + (META.market || 'in');
+    const key = 'chartview.v16_2.review.' + (META.market || 'in');
     const stamp = key + '|' + META.asof;
     if (reviewKey === stamp) return;
     reviewKey = stamp;
     checked.clear(); undo = [];
     try {
-      const saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(key.replace("v16","v15")));
+      const saved = JSON.parse(localStorage.getItem(key) || localStorage.getItem(key.replace("v16_2","v16")));
       if (saved && saved.date === META.asof) checked = new Set(saved.symbols);
     } catch (_) {}
   }
@@ -3520,7 +3559,7 @@
     'Review': [['Space','Mark visible and advance'],['N','First unchecked symbol'],['U','Undo last review'],['J','Jump to page or stock'],['/','Find symbol'],['Left / Right','Previous / next'],['Home / End','First / last']],
     'Charts': [['D W M Q','Timeframe'],['C H L','Candles, HA, line'],['Up / Down','Cycle chart type'],['G','Cycle grid'],['F','Focus on hovered stock'],['V','Cycle views'],['Z','Maximize charts']],
     'Indicators': [['1 2 3 4','EMA 10, 20, 50, 200'],['R','RSI spread'],['T','haDelta'],['[ ]','Pane height'],['S','Values'],['I / O','Inside bars / patterns'],['Y','52-week high distance']],
-    'Actions': [['X','Quick flag'],['A','Alert'],['P','Pivot / AVWAP'],['?','Keyboard shortcuts'],['Esc','Back or close'],['Up / Down','Spotlight in rotation'],['Space','Play / pause rotation']]
+    'Actions': [['X','Quick flag'],['A','Alert'],['Shift+A','Alert log'],['Shift+I','Stock memberships'],['P','Pivot / AVWAP'],['?','Keyboard shortcuts'],['Esc','Back or close'],['Up / Down','Spotlight in rotation'],['Space','Play / pause rotation']]
   };
   $('key-list').innerHTML = Object.entries(shortcuts).map(([title,rows]) =>
     '<section><h4>' + title + '</h4>' + rows.map(([keys,action]) =>
@@ -3573,6 +3612,7 @@
   const lab = window.createResearch({
     $, esc, priceText, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, switchTab,
     strength:markets.strength,
+    info:tv=>refine.info(tv),membershipCells,
     context: () => ({meta:META, catalog:SETUP_CATALOG, seen:checked}),
     list(symbols) {
       if (wls.length >= 60 || symbols.length > 5000) return toast('Watchlist limit reached.');
@@ -3608,6 +3648,36 @@
     }
   });
 
+  async function setSeen(ids,read=true){
+    if(!ids.length)return;
+    const r=await fetch('/api/alertlog',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({[read?'seen':'unseen']:ids})});
+    if(!r.ok)throw Error('Alert history unavailable');
+    const d=await r.json();
+    aevents=d.events;astate=d.state;
+    cells.forEach(c=>{if(c.sym)paintHead(c);});
+    updateToolbarUI();
+    if(state.view==='alert')runQuery(true);
+  }
+  const refine=window.createRefinements({
+    $,esc,closePops,toast,ruleText,setSeen,openGroupInChartView,
+    refreshSetups(){
+      if(state.tab==='setups'&&setupRows.length)renderSetupTable();
+      if(state.tab==='radar')lab.refreshMemberships();
+    },
+    context:()=>({events:aevents,alerts,astate,focus:state.focus,wls,market:META.market}),
+    replay:(tv,day)=>lab.replay(tv,day),
+    showAlerts(tv,mode){
+      state.view='alert';state.alv=mode;state.focus=null;
+      switchTab('chartview');
+      runQuery(false).then(()=>{
+        if(!tv)return;
+        if(curSyms.includes(tv))enterFocus(tv);
+        else toast('Stock unavailable here. Check local prices and chart filters.');
+      });
+    }
+  });
+
   // Boot
   async function bootstrap() {
     const r = await fetch('/api/bootstrap');
@@ -3615,6 +3685,7 @@
     META = d.meta || {};
     SETUP_CATALOG = d.setup_catalog || [];
     GROUPS = d.groups || [];
+    refine.refresh();
     NTF = META.candles || NTF;
     INPUT_FILES = d.input_files || [];
     ISSUES = d.issues || [];
@@ -3629,15 +3700,15 @@
     paintOpsDrawer(d.sync);
     if (d.sync && d.sync.running) startSyncPoll();
 
-    refreshSetupBadge();
 
     if (state.view === 'queue') state.view = 'list';
     readReview();
     switchTab(state.tab);
     await runQuery(false);
     const nu = aevents.filter(e => !e.seen).length;
-    if (nu) toast(nu + ' new alert trigger' + (nu === 1 ? '' : 's') + '. Open Alerts (key V).');
+    if (nu) toast(nu + ' new alert trigger' + (nu === 1 ? '' : 's') + '. Open Alerts (Shift+A).');
   }
 
   bootstrap();
 })();
+

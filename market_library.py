@@ -126,6 +126,26 @@ class MarketLibrary:
             sm.update(s=item["name"],rs=meta["med_rs"])
             eng.summaries[tv]=sm
 
+    def memberships(self):
+        """Compact reverse map refreshed after sync, independent of chart paging."""
+        with self.engine.lock:
+            stocks = {tv: [self.sectors.get(tv), self.industries.get(tv), []]
+                      for tv in self.engine.summaries if not tv.startswith(("IDX:", "BENCH:"))}
+            groups = []
+            for tv, g in self.engine.idx_data.items():
+                if g["g"] != "ref":
+                    continue
+                idx = len(groups)
+                groups.append({key: g.get(key) for key in
+                               ("name", "kind", "link", "category", "source", "major", "n")} | {"tv": tv})
+                for member in g["mem"]:
+                    if member in stocks:
+                        stocks[member][2].append(idx)
+            fixes = dict(self.engine.verified_prices)
+            if self.engine.supplement:
+                fixes.update(self.engine.supplement.verified_prices)
+            return {"groups": groups, "stocks": stocks, "corrections": fixes}
+
     def performance(self,group):
         # Date keys align instruments on exact endpoints, never forward-fill a missing session.
         groups=self.engine.idx_data

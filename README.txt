@@ -1,7 +1,18 @@
-CHARTVIEW v16
+CHARTVIEW v16_2
+
+  Shift+A or the bell opens the alert log with read and unread events.
+  History shows the selected stock. Triggers use EOD checks, not live ticks.
+  The log keeps unread entries and up to 400 read events.
+  Shift+I opens stock memberships. Setups has sortable sector, industry
+  and group fields. Use Columns for 1W%, 1M% and notes. Radar offers
+  optional memberships. Look in Display for overlay controls.
+
+  Guarded historical price corrections include the Raymond demergers.
+  The underlying shared prices remain intact. See HANDOFF.md for limits.
+  Open learning/Chartview.html for the interactive product handbook.
 
   Close the previous server for that market. Use india_open.bat or
-  us_open.bat from v16. Markets, Rotation and Strength work offline with
+  us_open.bat from v16_2. Markets, Rotation and Strength work offline with
   the installed history. The open launchers skip downloads.
 
 Follow a moving sector
@@ -59,11 +70,11 @@ Market data and maintenance
   unpriced names can appear in View all without a local chart.
   Sync EOD updates stock and market prices. Check the price end dates
   after sync. The initial index histories end on 11 Dec 2026, and local
-  US stocks initially end on 10 Dec. To refresh memberships close the
+  US stocks initially end on 11 Dec. To refresh memberships close the
   app, run india_members.bat or us_members.bat, then reopen it. These
   scripts only update membership and classification files. Add missing
   listings to a tracked list and sync to request their price history.
-  The v16/markets folder stores the market library and 416 supplemental
+  The v16_2/markets folder stores the market library and 416 supplemental
   US price histories. Retain it with your workspace. US RS rankings use
   all stored, priced stocks before filtering, including the supplemental
   names. The full-universe scan still uses the chosen export. Journals
@@ -136,12 +147,12 @@ Journal
   These describe the selected observations, without simulated executions.
 
 Local files
-  v16/workspace/india.sqlite and us.sqlite hold local journal entries and
+  v16_2/workspace/india.sqlite and us.sqlite hold local journal entries and
   up to 60 market-date snapshots. Opening or syncing the same date updates
-  that date. Preserve this folder when moving v16. The shared v14 backup
-  routine does not upload the v16 workspace. Use CSV for a portable record.
+  that date. Preserve this folder when moving v16_2. The shared v14 backup
+  routine does not upload the v16_2 workspace. Use CSV for a portable record.
   Saved screens and Compare selections are local to the current browser.
-  v16/.cache is disposable. Removing it does not delete the Journal.
+  v16_2/.cache is disposable. Removing it does not delete the Journal.
 
 Open the existing database
   Close the previous Chartview server for that market first.
@@ -153,7 +164,7 @@ Open the existing database
   local Lightweight Charts v5 library as v14. Keep it beside that folder.
   Opening the app can refresh caches and alert state. Changes you make to
   flags, lists, alerts, drawings and dismissed setups are shared across versions.
-  v16 imports your browser settings from v15, v14 or v13 on first use, then saves separately.
+  v16_2 imports your browser settings from v16, v15, v14 or v13 on first use, then saves separately.
 
 Daily review
   Space     Mark visible symbols reviewed and go to the next unchecked symbol.
@@ -184,9 +195,9 @@ Charts
 Fast paging
   Left and Right load nearby grids in the direction you are moving. Holding
   a key skips requests for intermediate pages. Paging uses local prices only.
-  When Sync EOD recalculates a symbol, v16 saves the chart in its own .cache
+  When Sync EOD recalculates a symbol, v16_2 saves the chart in its own .cache
   folder for future sessions. A missing chart is built on first view.
-  India and US have separate chart caches. You can remove .cache with v16
+  India and US have separate chart caches. You can remove .cache with v16_2
   closed if you manually edit or replace the price database. Your prices,
   drawings and watchlists live outside this folder.
 
@@ -212,7 +223,7 @@ HA Coil screens
   box depth, prior run and RSI spread sign when available.
 
 Compatibility
-  v16 reads the shared stock price database. If the
+  v16_2 reads the shared stock price database. If the
   current cache is older, the first open rebuilds it from local prices.
   Python dependencies are listed in requirements.txt.
 

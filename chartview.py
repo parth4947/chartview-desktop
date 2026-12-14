@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py - Local Chartview v16:
+chartview.py - Local Chartview v16_2:
   - Full 1,400-1,500+ stock universe support (SQLite WAL + incremental metrics_cache v13)
   - Overview / Market Pulse (breadth gauges, adv/dec, 52W highs/lows, top rotating sectors, setup counts)
   - Sector Rotation RRG (Julius de Kempenaer Relative Rotation Graph with trailing tails & drill-down)
@@ -20,6 +20,7 @@ import math
 import re
 import shutil
 import sqlite3
+import price_history
 import sys
 import threading
 import time
@@ -370,7 +371,7 @@ def _clean_fresh(con: sqlite3.Connection, fresh: list[str], syms: list[str]) -> 
 
 
 # ----------------------------------------------------------------------------
-# Chartview v16 Engine
+# Chartview v16_2 Engine
 # ----------------------------------------------------------------------------
 class ChartviewEngine:
     def __init__(self, market: str = "", backup_dir_cli: str = None, workers: int = WORKERS):
@@ -427,6 +428,7 @@ class ChartviewEngine:
         self.library = MarketLibrary(self)
         self.supplement = None
         self.extra_symbols = set()
+        self.verified_prices = {}
 
     def bat(self, kind: str) -> str:
         return "%s_%s.bat" % (self.market or "india", kind)
@@ -545,7 +547,7 @@ class ChartviewEngine:
         self.invalidate_symbol(tv)
 
     def _adj_sig(self, tv: str, adj: dict) -> str:
-        raw = json.dumps([CACHE_SCHEMA, adj.get(tv, []), self.auto_adjust_on()], separators=(",", ":"))
+        raw = json.dumps([CACHE_SCHEMA, price_history.signature(tv, adj, self.verified_prices), self.auto_adjust_on()], separators=(",", ":"))
         return hashlib.md5(raw.encode()).hexdigest()[:12]
 
     # ---------- JSON Stores ----------
@@ -698,16 +700,19 @@ class ChartviewEngine:
         with self.log_lock:
             lg = self.read_alertlog()
             s = body.get("seen")
+            unread = set(x for x in body.get("unseen", []) if isinstance(x, str))
             for e in lg["events"]:
                 if s == "all" or (isinstance(s, list) and e["id"] in s):
                     e["seen"] = True
+                elif e["id"] in unread:
+                    e["seen"] = False
             if body.get("purge"):
                 lg["events"] = [e for e in lg["events"] if not e.get("seen")]
             self.write_alertlog(lg)
 
     def alerts_payload(self) -> dict:
         lg = self.read_alertlog()
-        ev = sorted(lg["events"], key=lambda e: (str(e.get("date", "")), str(e.get("det", ""))), reverse=True)
+        ev = sorted(lg["events"], key=lambda e: (str(e.get("date", "")), str(e.get("detected_at") or e.get("det", ""))), reverse=True)
         st = {k: {"done": v.get("done"), "upto": v.get("upto")} for k, v in lg["state"].items() if isinstance(v, dict)}
         return {"alerts": self.read_alerts()["alerts"], "events": ev, "state": st}
 
@@ -881,6 +886,8 @@ class ChartviewEngine:
         df = pd.DataFrame(arr, columns=["o", "h", "l", "c", "v"], index=pd.to_datetime(dates))
         adj = self.read_adjustments() if adj is None else adj
         auto = self.auto_adjust_on() if auto is None else auto
+        if tv in self.verified_prices:
+            price_history.apply(df, self.verified_prices[tv])
         return prepare_prices(df, tv, adj, auto, log)
 
     def invalidate_symbol(self, tv: str):
@@ -1269,9 +1276,22 @@ class ChartviewEngine:
             auto = self.auto_adjust_on()
             today = date.today()
 
+            rules = price_history.resolve(con, adj)
+            with self.lock:
+                self.verified_prices = rules
+            # Keep version-specific summaries separate from the common stock database.
+            corrected = ROOT / ".cache" / ("basis_" + self.db_path.stem + "_" + (self.market or "in") + ".sqlite")
+            corrected.parent.mkdir(exist_ok=True)
+            con.execute("ATTACH DATABASE ? AS basis", (str(corrected),))
+            con.execute("CREATE TABLE IF NOT EXISTS basis.summaries (sym TEXT PRIMARY KEY, last_d TEXT, adj_sig TEXT, summary_json TEXT)")
             cached = {}
             for sym, ld, sig, sj in con.execute("SELECT sym, last_d, adj_sig, summary_json FROM metrics_cache"):
                 cached[sym] = (ld, sig, sj)
+            for sym, ld, revision, sj in con.execute("SELECT * FROM basis.summaries"):
+                if sym in rules:
+                    sig = self._adj_sig(sym, adj)
+                    if revision == self.prepared.revision(con, sym, sig):
+                        cached[sym] = (ld, sig, sj)
 
             db_max = dict(con.execute("SELECT sym, MAX(d) FROM daily GROUP BY sym").fetchall())
             yf_map = dict(con.execute("SELECT tv, yf FROM symbols").fetchall())
@@ -1360,7 +1380,11 @@ class ChartviewEngine:
                             issues.append({"tv": tv, "kind": "check", "cliff": line_, "tv_sym": tv, "ex": str(d_), "fac": fac_, "pct": -pct_, "msg": "Price fell %.0f%% on %s. Possible unadjusted demerger, split or bonus." % (-pct_, d_)})
 
                     if idx_i % 50 == 0 or idx_i == len(to_compute):
-                        con.executemany("INSERT OR REPLACE INTO metrics_cache VALUES (?,?,?,?)", batch_rows)
+                        con.executemany("INSERT OR REPLACE INTO metrics_cache VALUES (?,?,?,?)",
+                                        (r for r in batch_rows if r[0] not in rules))
+                        con.executemany("INSERT OR REPLACE INTO basis.summaries VALUES (?,?,?,?)",
+                                        ((s, d, self.prepared.revision(con, s, signature), payload)
+                                         for s, d, signature, payload in batch_rows if s in rules))
                         con.commit()
                         batch_rows.clear()
                         self._log("Metrics %d/%d" % (idx_i, len(to_compute)), False, "metrics", done=idx_i, total=len(to_compute))
@@ -1526,7 +1550,7 @@ class ChartviewEngine:
                 cached_idx[k_tv] = (k_sig, m_json, blob)
 
             def _group_sig(syms_list):
-                parts = [(s, db_max.get(s, ""), adj.get(s, [])) for s in syms_list if s in db_max]
+                parts = [(s, db_max.get(s, ""), price_history.signature(s, adj, self.verified_prices)) for s in syms_list if s in db_max]
                 return hashlib.md5(json.dumps([CACHE_SCHEMA, auto, parts], separators=(",", ":")).encode()).hexdigest()[:16]
 
             # Assign unique tv keys first
@@ -2135,6 +2159,8 @@ class ChartviewEngine:
                             "level": a["level"], "ref": a.get("ref"), "ad": a.get("ad"), "live": a["live"],
                             "date": d.isoformat(), "val": round(v, 2) if a["type"] != "hd" else float("%.4g" % v),
                             "det": today.isoformat(), "seen": False,
+                            "detected_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                            "repeat": a["repeat"],
                         })
                     s["upto"] = alert_progress(fin, a)
                     if evs and not a["repeat"]:
@@ -2740,6 +2766,8 @@ class Handler(BaseHTTPRequestHandler):
                 "sync": eng.sync_state,
             })
 
+        if path == "/api/memberships":
+            return self._send_json(200,eng.library.memberships())
         if path == "/api/performance":
             return self._send_json(200,eng.library.performance(qs.get("group","major")))
         if path == "/api/components":
@@ -2988,7 +3016,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/alertlog":
             eng.update_alertlog(body)
-            return self._send_json(200, {"ok": True})
+            return self._send_json(200, eng.alerts_payload())
 
         if path in ("/api/flags", "/api/watchlists", "/api/alerts", "/api/pivots", "/api/avwaps"):
             name = path[5:]
@@ -3027,7 +3055,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
         print("Close the other black window (or press Ctrl+C in it), then run again.")
         print("!" * 70)
         return
-    print("\nChartview v16 is running at %s" % url)
+    print("\nChartview v16_2 is running at %s" % url)
     print("Keep this window open while you work. Close it to stop. Fast open later: %s" % eng.bat("open"))
     if open_browser:
         webbrowser.open(url)
@@ -3039,7 +3067,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
 
 def main():
     global ENGINE
-    ap = argparse.ArgumentParser(description="Local Chartview v16: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
+    ap = argparse.ArgumentParser(description="Local Chartview v16_2: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
     ap.add_argument("--input", help="input file (default: newest file in input/)")
     ap.add_argument("--no-fetch", action="store_true", help="skip download and backup, open fast from cache")
     ap.add_argument("--full", action="store_true", help="download full 30-year history again for every symbol")
