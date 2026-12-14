@@ -98,6 +98,20 @@
   .pop .alr .x { margin-left:auto; cursor:pointer; color:var(--muted); border:0; background:transparent; font:inherit; padding:0 4px; }
   .pop .alr .x:hover { color:var(--down); }
   .grp button.hot { color:#e65100; font-weight:700; }
+  .legend .idxn { pointer-events:auto; cursor:pointer; color:var(--fg); font-weight:700; font-size:14px; }
+  .legend .idxn:hover { color:var(--accent); text-decoration:underline; }
+  /* v9.1: compact filter panel. One line per rule: name on the left, settings on the right, a short note under them. */
+  #flp { width:620px; max-width:calc(100vw - 16px); max-height:calc(100vh - 90px); overflow:auto; padding:8px 10px; }
+  #flp .fs { color:var(--muted); font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; margin:8px 0 2px 6px; }
+  #flp .fr { display:grid; grid-template-columns:150px 1fr; align-items:center; column-gap:10px; padding:3px 6px; border-radius:6px; }
+  #flp .fr:hover { background:var(--soft); }
+  #flp .fr.on { background:#eef3ff; box-shadow:inset 2px 0 0 var(--accent); }
+  #flp .fn { font-weight:600; padding:2px 0; }
+  #flp .fc { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; }
+  #flp .fc label { padding:0; gap:3px; }
+  #flp .fh { grid-column:2; color:var(--muted); font-size:11px; line-height:1.3; }
+  #flp input[type=number] { width:52px; }
+  #flp .h { max-width:none; }
 </style>
 </head>
 <body>
@@ -132,9 +146,11 @@
         <option value="p6m:-1">6 month %: high to low</option><option value="p6m:1">6 month %: low to high</option>
         <option value="p1y:-1">1 year %: high to low</option><option value="p1y:1">1 year %: low to high</option>
         <option value="h52:-1">52WH: closest first</option>
+        <option value="ath:-1">ATH: closest first</option>
         <option value="adr:-1">ADR%: high to low</option>
+        <option value="tr:1">Tight: ADR5/ADR20 low to high</option>
       </select>
-      <button class="btn" id="b-filter" title="Show only the stocks that pass your rules: price above EMA, ADR%, inside bar">Filter</button>
+      <button class="btn" id="b-filter" title="Show only the stocks that pass your rules: price above EMA, ADR%, tightness, inside bar, RSI spread and haDelta crosses">Filter</button>
       <button class="btn" id="b-ib" title="Highlight inside bars: high at or below the previous high and low at or above the previous low (key I)">Inside Bar</button>
       <span id="spacer"></span>
       <span id="status"></span>
@@ -144,6 +160,7 @@
         <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
         <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
         <button data-view="alert" id="b-alview" title="Stocks with new alert triggers (key V)">Alerts</button>
+        <button data-view="idx" title="Equal-weight indices from your IDX lists. Click an index name to see its members (key V)">Indices</button>
       </div>
       <select class="sel" id="s-wl" title="Your custom watchlists. They stay when you change the input file."></select>
       <div class="grp" id="g-wl">
@@ -158,6 +175,7 @@
       </span>
       <button class="btn" id="b-export" title="Download the flagged stocks as a TradingView watchlist file">Export flags</button>
       <button class="btn" id="b-52" title="Show the distance to the 52-week high in the chart header (key Y)">52WH</button>
+      <button class="btn" id="b-athl" title="Draw the all-time high (highest daily high of the history) on every chart. It is in view when the price is within 15 percent of it">ATH line</button>
       <button class="btn" id="b-vol">Volume</button>
       <button class="btn" id="b-vals" title="Show or hide the OHLC, EMA and RSI values in all legends. Chg, ADR and 52WH in the top row stay (key S)">Values</button>
       <div class="grp">
@@ -178,6 +196,7 @@
   <div id="flp" class="pop"></div>
   <div id="alp" class="pop"></div>
   <div id="vlp" class="pop"></div>
+  <div id="pvp" class="pop"></div>
   <div id="toast"></div>
 </div>
 
@@ -195,8 +214,10 @@
   const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
   // v5 volume colors: dry-up below 0.5 x volume SMA, climax (bullish bar) from 2.0 x volume SMA (SMA 10, 20 or 50, chosen in the toolbar). For cyan use '#00e5ff' instead of the purple.
   const VDRY = 0.5, VCLX = 2.0, VDRYC = 'rgba(148,163,184,0.4)', VCLXC = '#7c4dff';
-  // v5 inside bar colors: bars in the past, and the current (last shown) bar
-  const IBH = { fill: '#ffe082', edge: '#f9a825' }, IBC = { fill: '#ff9100', edge: '#e65100' };
+  // v5 inside bar colors: bars in the past, and the current (last shown) bar. Up = close >= open (HA values on HA charts).
+  // Up inside bars blue, down inside bars amber: never green or red, so they stay apart from normal candles. Change here.
+  const IB = { up: { past: { fill: '#90caf9', edge: '#1e88e5' }, now: { fill: '#1e88e5', edge: '#0d47a1' } },
+               dn: { past: { fill: '#ffe082', edge: '#f9a825' }, now: { fill: '#ff9100', edge: '#e65100' } } };
   const TFNAME = { D: '1D', W: '1W', M: '1M', Q: '3M' };
   const EMAS = [10, 20, 50, 200];
   const ECOL = { 10: '#000000', 20: '#2962ff', 50: '#e53935', 200: '#2e7d32' };
@@ -206,14 +227,15 @@
 
   const RAIL_TOP = 0.93;   // rail band height = (1 - RAIL_TOP) of the RSI pane. Raise it (0.95) for a thinner rail.
   const ADRLEN = DATA.meta.adr_len || 20;
-  // v5 filter rules: e* = price above EMAs, a* = ADR% minimum, i* = inside bar. Nothing is active by default.
-  const newFlt = () => ({ eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D', hds: false, hdz: false, htf: 'W', hda: 0, ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0 });
-  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new' };
+  // Filter rules: e* = price above EMAs, a* = ADR% minimum, i* = inside bar, t* = tightness, r* = RSI spread, hd* = haDelta,
+  // v9.1: s* = EMAs stacked (slen, stf, sdir up or dn), at* = ATH (atr = range, attf = timeframe of the old ATH). Nothing is active by default.
+  const newFlt = () => ({ rson: false, rsd: 'pos', rstf: 'W', rsrun: true, hson: false, hsd: 'neg', hstf: 'W', son: false, slen: [10, 20], stf: 'D', sdir: 'up', aton: false, atr: 'b10', attf: 'W', ton: false, tmax: 0.6, eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D', ida: 0, isrc: 'ha', hds: false, hdz: false, htf: 'W', hda: 0, ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0 });
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new', athl: false };
   try {
     const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
     Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); state.forming = true; if (!LAYOUTS[state.layout]) state.layout = '2x2';
   } catch (e) {}
-  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv })); } catch (e) {} }
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv, athl: state.athl })); } catch (e) {} }
 
   let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1, hov = null, fltInfo = '', alerts = [], aevents = [], astate = {}, alOK = false;
   const byTv = new Map(syms.map(s => [s.tv, s]));
@@ -260,6 +282,7 @@
     });
     const candle = chart.addSeries(LW.CandlestickSeries, {
       upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
+      autoscaleInfoProvider: orig => pivotScale(orig(), cells[i]),     // v9: a pivot line near the candles stays in view
     });
     const vol = chart.addSeries(LW.HistogramSeries, {
       priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
@@ -272,13 +295,18 @@
     const vsma = chart.addSeries(LW.LineSeries, {      // v5: volume SMA line, on the same scale as the volume bars
       color: '#455a64', lineWidth: 1, priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
     });
-    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, vsma, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null };
+    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, vsma, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null, tr: [], pls: [], pvl: [] };
     cell.addEventListener('mouseenter', () => { hov = c; });                 // v5: key X flags the hovered chart
     cell.addEventListener('mouseleave', () => { if (hov === c) hov = null; });
     chart.subscribeCrosshairMove(p => {
       let idx = -1;
       if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
       paintRow(c, idx < 0 ? c.bars.length - 1 : idx);
+    });
+    chart.subscribeClick(p => {                        // v9: Alt+click on a bar sets (or removes) a pivot line
+      if (!p || !p.time || !p.sourceEvent || !p.sourceEvent.altKey) return;
+      const t = fmtTime(p.time), k = c.bars.findIndex(r => r[0] === t);
+      if (k >= 0) openPivot(c, k);
     });
     new ResizeObserver(() => requestAnimationFrame(() => applyRange(c))).observe(el);
     cells.push(c);
@@ -303,6 +331,7 @@
   // so a change of the indicator set rebuilds the indicator series of that chart (the data is set again in the same render).
   // haDelta colors. The LAST NUMBER of each rgba() is the opacity: 1 = solid, 0.5 = 50 percent, 0 = invisible. Change them here.
   const HD_LINE = 'rgba(0,0,0,0.5)', HD_SMA = 'rgba(255,82,82,0.5)';          // haDelta line (black) and SMA 3 line (red): 50 percent
+  const HD_ZERO_UP = 'rgba(8,153,129,0.9)', HD_ZERO_DN = 'rgba(242,54,69,0.9)', HD_ZERO_W = 4;   // zero line: green while haDelta > 0, red at or below 0, width in pixels
   const HD_BLUE = 'rgba(41,98,255,0.30)', HD_RED = 'rgba(255,82,82,0.30)';    // fill between them (Valcu: 70 percent transparent): haDelta >= SMA blue, below red
   function fmtD(v) { return v.toFixed(2); }     // v8: always two decimals, as in the project rules (v7 showed three below 1)
   const indN = () => (state.rsi ? 1 : 0) + (state.hd ? 1 : 0);
@@ -360,7 +389,7 @@
     const sig = (state.rsi ? 'r' : '') + (state.hd ? 'h' : '');
     if (c.ind === sig) return;
     if (c.rs) { c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null; }
-    if (c.hd) { c.chart.removeSeries(c.hd.line); c.chart.removeSeries(c.hd.sma); c.hd = null; }
+    if (c.hd) { c.chart.removeSeries(c.hd.line); c.chart.removeSeries(c.hd.sma); c.chart.removeSeries(c.hd.zero); c.hd = null; }
     if (typeof c.chart.removePane === 'function') {          // no empty pane may stay behind
       const p = c.chart.panes();
       for (let k = p.length - 1; k >= 1; k--) if (typeof p[k].getSeries === 'function' && p[k].getSeries().length === 0) c.chart.removePane(k);
@@ -384,6 +413,9 @@
     }
     if (state.hd) {
       const fmt3 = { type: 'custom', formatter: fmtD, minMove: 0.01 };   // v8: two decimals
+      const zero = c.chart.addSeries(LW.LineSeries, {          // zero line, colored by the sign of haDelta. Added first, so it lies under the lines
+        lineWidth: HD_ZERO_W, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt3,
+      }, pane);
       const line = c.chart.addSeries(LW.LineSeries, {
         color: HD_LINE, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt3,
         autoscaleInfoProvider: orig => {                       // the zero line is always inside the visible range
@@ -392,13 +424,12 @@
         },
       }, pane);
       line.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.12 } });
-      line.createPriceLine({ price: 0, color: '#787b86', lineWidth: 2, lineStyle: LW.LineStyle.Dotted, axisLabelVisible: false });
       const sma = c.chart.addSeries(LW.LineSeries, {
         color: HD_SMA, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt3,
       }, pane);
       let prim = null;
       try { prim = new HdFill(); line.attachPrimitive(prim); } catch (e) { prim = null; }     // without the fill the lines still work
-      c.hd = { line, sma, prim };
+      c.hd = { line, sma, prim, zero };
     }
     applyRsiH(c);
   }
@@ -427,16 +458,27 @@
       (p > 0 ? '+' : '') + p.toFixed(1) + '%</span>';
   }
 
+  // v9: breadth of an index: members whose last close is above their 10-week EMA. Green when more than half.
+  function brBadge(s) {
+    if (!s.br) return '';
+    return '<span class="bdg' + (s.br[0] * 2 > s.br[1] ? ' up' : '') + '" title="Members whose last close is above their 10-week EMA">' +
+      s.br[0] + '/' + s.br[1] + ' &gt;10W</span>';
+  }
+
   function paintHead(c) {
     const s = c.sym; if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; return; }
-    const url = 'https://in.tradingview.com/chart/?symbol=' + encodeURIComponent(s.tv);
+    const TV_LAYOUT = 'CdG6RFvg';                    // your TradingView layout id (the code after /chart/ in its URL). '' = the last layout you used
+    const url = 'https://in.tradingview.com/chart/' + (TV_LAYOUT ? TV_LAYOUT + '/' : '') + '?symbol=' + encodeURIComponent(s.tv) +
+      '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[state.tf];      // opens on the same timeframe as Chartview
     const fl = flags[s.tv], il = inLists(s.tv);
-    c.h1.innerHTML = '<a href="' + url + '" target="_blank" rel="noopener" title="Open in TradingView">' + s.s + '</a>' +
-      '<span class="meta">' + s.ex + ' &middot; ' + TFNAME[state.tf] + '</span>' +
-      '<span class="hv"></span>' + wh52(s) +
+    const ix = s.k === 'idx';                    // v9: an equal-weight index. Its name opens the list of its members
+    c.h1.innerHTML = (ix ? '<span class="idxn" data-list="' + esc(s.list) + '" title="Open the ' + s.n + ' members of this index">' + esc(s.s) + '</span>'
+      : '<a href="' + url + '" data-tv="' + s.tv + '" target="_blank" title="Click: copy the symbol for TradingView. Ctrl+click: open it in TradingView in a new tab">' + s.s + '</a>') +
+      '<span class="meta">' + (ix ? s.n + ' stocks' : s.ex) + ' &middot; ' + TFNAME[state.tf] + '</span>' +
+      '<span class="hv"></span>' + wh52(s) + (state.flt.aton ? athBadge(s) : '') + (ix ? brBadge(s) : '') +
       '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
       (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change or clear)' : 'Quick flag with ' + state.dc + ' (click). Right-click or Shift+click: pick another color') : 'Flags need the local server: start with ' + RUNBAT + '') + '">' + flagSvg(fl) + '</span>' +
-      '<span class="wl' + (wlOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + (wlOK ? (il.length ? 'In watchlists: ' + esc(il.join(', ')) : 'Add to a watchlist') : 'Watchlists need the local server: start with ' + RUNBAT + '') + '">' + wlSvg(il.length > 0) + '</span>' + bellHtml(c);
+      (ix ? '' : '<span class="wl' + (wlOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + (wlOK ? (il.length ? 'In watchlists: ' + esc(il.join(', ')) : 'Add to a watchlist') : 'Watchlists need the local server: start with ' + RUNBAT + '') + '">' + wlSvg(il.length > 0) + '</span>') + bellHtml(c);
       paintHv(c, c.hi);
   }
 
@@ -446,7 +488,7 @@
     const el = c.h1.querySelector('.hv'); if (!el) return;
     const pc = c.pc[i], ad = c.ad[i];
     el.innerHTML = '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of the real close against the previous candle"><span class="k">Chg</span>' + fpct(pc) + '</span>' +
-      '<span title="Average daily range %, from daily real prices"><span class="k">ADR</span>' + (ad == null ? '-' : ad.toFixed(2) + '%') + '</span>';
+      '<span title="Average daily range %, from daily real prices' + (c.tr && c.tr[i] != null ? '. Tightness ADR(5)/ADR(20) = ' + c.tr[i].toFixed(2) + ' (below 1: ranges contracting)' : '') + '"><span class="k">ADR</span>' + (ad == null ? '-' : ad.toFixed(2) + '%') + '</span>';
   }
 
   function paintRow(c, i) {
@@ -475,12 +517,12 @@
   function series(s) {
     const N = NTF[state.tf];
     const x = s[state.tf], key = state.type === 'ha' ? 'h' : 'c';
-    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]), ad = x.a, ib = x[state.type === 'ha' ? 'ibh' : 'ib'], vs = x.vs[state.vl] || x.vs['20'], hd = x.hd, hs = x.hs;
+    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]), ad = x.a, ib = x[state.type === 'ha' ? 'ibh' : 'ib'], vs = x.vs[state.vl] || x.vs['20'], hd = x.hd, hs = x.hs, t = x.t || [];
     EMAS.forEach(n => { e[n] = x.e[n]; });
-    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); ad = ad.slice(0, -1); ib = ib.slice(0, -1); vs = vs.slice(0, -1); hd = hd.slice(0, -1); hs = hs.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
+    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); ad = ad.slice(0, -1); ib = ib.slice(0, -1); vs = vs.slice(0, -1); hd = hd.slice(0, -1); hs = hs.slice(0, -1); t = t.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
     EMAS.forEach(n => { e[n] = e[n].slice(-N); });
     const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));   // needs the candle before the window
-    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), ad: ad.slice(-N), ib: ib.slice(-N), vs: vs.slice(-N), hd: hd.slice(-N), hs: hs.slice(-N), fm: !!(x.f && state.forming), e };
+    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), ad: ad.slice(-N), ib: ib.slice(-N), vs: vs.slice(-N), hd: hd.slice(-N), hs: hs.slice(-N), t: t.slice(-N), fm: !!(x.f && state.forming), e };
   }
 
   function refilter() {
@@ -489,6 +531,8 @@
     else if (state.view === 'wl') {
       const l = wls.find(l => l.name === state.wl);
       cur = l ? l.symbols.map(t => byTv.get(t)).filter(Boolean) : [];
+    } else if (state.view === 'idx') {
+      cur = syms.filter(s => s.k === 'idx');                // v9: the equal-weight indices
     } else if (state.view === 'alert') {
       // newest trigger first. "New triggers": stocks with an unseen trigger. "All": every stock with an alert or a trigger.
       const un = {}, any = {};
@@ -518,13 +562,13 @@
       ensureRsi(c);
       c.cell.style.visibility = s ? 'visible' : 'hidden';
       c.sym = s || null;
-      if (!s) { c.bars = []; c.ema = {}; c.pc = []; c.ad = []; continue; }
+      if (!s) { c.bars = []; c.ema = {}; c.pc = []; c.ad = []; drawPivots(c, null); continue; }
       const d = series(s);
-      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs;
+      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
       const last = d.b.length - 1;
       c.candle.setData(d.b.map((r, k) => {
         const p = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] };
-        if (state.ib && d.ib[k] === '1') { const z = k === last ? IBC : IBH; p.color = z.fill; p.borderColor = z.edge; p.wickColor = z.edge; }
+        if (state.ib && d.ib[k] === '1') { const z = (r[4] >= r[1] ? IB.up : IB.dn)[k === last ? 'now' : 'past']; p.color = z.fill; p.borderColor = z.edge; p.wickColor = z.edge; }
         return p;
       }));
       c.vol.setData(d.b.map((r, k) => {
@@ -551,8 +595,11 @@
         // haDelta comes from Heiken Ashi values only (see chartview.py hadelta()). The chart type does not change it.
         c.hd.line.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
         c.hd.sma.setData(d.b.map((r, j) => (d.hs[j] == null ? { time: r[0] } : { time: r[0], value: d.hs[j] })));
+        // zero line: each point takes the color of the NEXT point (as the RSI spread line), so the color changes on the candle where haDelta crosses 0
+        c.hd.zero.setData(d.b.map((r, j) => { const v = d.hd[j + 1] != null ? d.hd[j + 1] : d.hd[j]; return v == null ? { time: r[0] } : { time: r[0], value: 0, color: v > 0 ? HD_ZERO_UP : HD_ZERO_DN }; }));
         if (c.hd.prim) c.hd.prim.setRows(d.b.map((r, j) => ({ t: r[0], a: d.hd[j], b: d.hs[j] })).filter(q => q.a != null && q.b != null));
       }
+      drawPivots(c, s);
       applyRange(c);
       paintHead(c); paintRow(c, d.b.length - 1);
     }
@@ -560,6 +607,7 @@
     emp.style.display = cur.length ? 'none' : 'flex';
     emp.textContent = filterOn() ? 'No stocks match the filter. Change or clear it with the Filter button.' : state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.'
       : state.view === 'wl' ? 'This watchlist has no stocks with data. Click the bookmark icon on a chart to add one.' : 'No symbols with data.'; if (state.view === 'alert' && !filterOn()) emp.textContent = 'No alert triggers here. Alerts are checked each time you run Chartview. Set one with the bell icon on a chart (key A).';
+    if (state.view === 'idx' && !filterOn()) emp.textContent = 'No indices yet. Put a list file named like "IDX Nifty IT.csv" in ' + (DATA.meta.lists || 'the lists folder') + ' and run ' + BAT + '_run.bat.';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
     syncEmp();
@@ -572,6 +620,7 @@
     document.getElementById('b-ib').classList.toggle('on', state.ib);
     syncVol();
     document.getElementById('b-52').classList.toggle('on', state.wh);
+    document.getElementById('b-athl').classList.toggle('on', state.athl);
     document.getElementById('b-filter').classList.toggle('on', filterOn());
     document.getElementById('s-sort').value = state.sort;
     document.getElementById('rhw').style.display = (state.rsi || state.hd) ? '' : 'none';
@@ -595,7 +644,7 @@
   function setType(t) { state.type = t; if (filterOn()) refilter(); render(); }
   function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; state.page = 0; refilter(); render(); }
   function viewCycle() {
-    const seq = [['list'], ['flag'], ['alert']].concat(wls.map(l => ['wl', l.name]));
+    const seq = [['list'], ['flag'], ['alert'], ['idx']].concat(wls.map(l => ['wl', l.name]));
     let k = seq.findIndex(q => q[0] === state.view && (q[0] !== 'wl' || q[1] === state.wl));
     const nx = seq[(k + 1) % seq.length]; setView(nx[0], nx[1]);
   }
@@ -626,6 +675,7 @@
   document.getElementById('b-ib').onclick = toggleIb;
   document.getElementById('b-vol').onclick = e => { e.stopPropagation(); openPop(e.currentTarget, vlp); };
   document.getElementById('b-52').onclick = toggleWh;
+  document.getElementById('b-athl').onclick = () => { state.athl = !state.athl; render(); };      // v9.1
   document.getElementById('s-sort').onchange = e => { state.sort = e.target.value; e.target.blur(); state.page = 0; refilter(); render(); };
   document.getElementById('s-layout').onchange = e => { setLayout(e.target.value); e.target.blur(); };
   document.getElementById('b-rsi').onclick = toggleRsi;
@@ -642,8 +692,10 @@
   document.getElementById('b-next').onclick = () => go(state.page + 1);
 
   // ---- v5: popovers (EMAs, filter), sort, scan filter, quick flag --------------------------------
-  const emp = document.getElementById('emp'), flp = document.getElementById('flp'), alp = document.getElementById('alp'), vlp = document.getElementById('vlp');
-  function closePops() { [pal, wlp, emp, flp, alp, vlp].forEach(p => { p.style.display = 'none'; }); }
+  const emp = document.getElementById('emp'), flp = document.getElementById('flp'), alp = document.getElementById('alp'), vlp = document.getElementById('vlp'), pvp = document.getElementById('pvp');
+  function closePops(e) {     // v9: the click that opens the pivot menu (Alt+click on the chart) must not close it again
+    [pal, wlp, emp, flp, alp, vlp, pvp].forEach(p => { if (p === pvp && e && e.type === 'click' && performance.now() - pvOpened < 400) return; p.style.display = 'none'; });
+  }
   // Volume menu: one button for the colors, the SMA length and the SMA line
   vlp.innerHTML = '<div class="h">Volume</div>' +
     '<label><input type="checkbox" data-v="vc">Color the bars: dry-up (grey) and climax (purple)</label>' +
@@ -680,7 +732,7 @@
   // Sort. value = key:direction. direction -1 = high to low, 1 = low to high. Missing values always go last.
   const lastAdr = s => { const a = s.D.a; return a[a.length - 1]; };
   const SORTKEYS = { p1d: s => s.chg, p1w: s => s.perf[0], p1m: s => s.perf[1], p3m: s => s.perf[2], p6m: s => s.perf[3], p1y: s => s.perf[4],
-    h52: s => s.pct_52wh, adr: lastAdr, az: s => s.s };
+    h52: s => s.pct_52wh, ath: s => s.dath, adr: lastAdr, az: s => s.s, tr: s => { const a = s.D.t; return a && a.length ? a[a.length - 1] : null; } };
   function applySort() {
     const [k, d] = (state.sort || ':').split(':'), f = SORTKEYS[k]; if (!f) return;
     const dir = +d || -1, ix = new Map(cur.map((s, i) => [s, i]));
@@ -693,7 +745,7 @@
   }
 
   // Scan filter. Rules use the LAST shown candle of the chosen timeframe. ADR% uses the daily real candles.
-  const filterOn = () => { const f = state.flt; return (f.eon && f.elen.length > 0) || f.aon || f.ion || f.hds || f.hdz || f.ron; };
+  const filterOn = () => { const f = state.flt; return (f.eon && f.elen.length > 0) || f.aon || f.ion || f.hds || f.hdz || f.ron || f.ton || (f.son && f.slen.length > 1) || f.aton || f.rson || f.hson; };
   const lastIx = x => x.c.length - 1 - (!state.forming && x.f ? 1 : 0);
   function adrOf(s, len) {                      // 100 * (average of high/low over len days - 1), same formula as chartview.py
     const c = s.D.c, n = c.length; if (n < len) return null;
@@ -708,7 +760,25 @@
       for (const n of f.elen) { const e = x.e[n][i]; if (e == null || !(p[4] > e)) return false; }
     }
     if (f.aon) { const a = adrOf(s, f.alen); if (a == null || a < f.amin) return false; }
-    if (f.ion) { const x = s[f.itf], i = lastIx(x); if ((state.type === 'ha' ? x.ibh : x.ib)[i] !== '1') return false; }
+    if (f.ton) { const a = s.D.t, v = a && a.length ? a[a.length - 1] : null; if (v == null || v > f.tmax) return false; }   // v9: daily tightness
+    if (f.son && f.slen.length > 1) {          // v9.1: EMAs stacked: shorter EMA above (up) or below (dn) the next longer one
+      const x = s[f.stf], i = lastIx(x), L = f.slen.slice().sort((a, b) => a - b);
+      for (let k = 1; k < L.length; k++) {
+        const a = x.e[L[k - 1]][i], b = x.e[L[k]][i];
+        if (a == null || b == null || (f.sdir === 'up' ? !(a > b) : !(a < b))) return false;
+      }
+    }
+    if (f.aton && !athPass(s, f)) return false;  // v9.1: all-time high
+    if (f.rson) {                  // state: RSI spread above 0 (pos) or at or below 0 (neg) on the latest candle of f.rstf
+      const x = s[f.rstf], v = x.r[x.c.length - 1 - (!f.rsrun && x.f ? 1 : 0)];
+      if (v == null || (f.rsd === 'pos' ? !(v > 0) : !(v <= 0))) return false;
+    }
+    if (f.hson) {                  // state: haDelta against 0 or against its SMA 3 on the latest candle of f.hstf (Heiken Ashi values only)
+      const x = s[f.hstf], j = lastIx(x), d = x.hd[j], m = x.hs[j];
+      if (d == null) return false;
+      if (f.hsd === 'pos' ? !(d > 0) : f.hsd === 'neg' ? !(d <= 0) : (m == null || (f.hsd === 'asma' ? !(d > m) : !(d <= m)))) return false;
+    }
+    if (f.ion) { const x = s[f.itf], i = lastIx(x) - (f.ida || 0); if (i < 1 || (f.isrc === 'ha' ? x.ibh : x.ib)[i] !== '1') return false; }   // exactly f.ida candles ago (0 = latest). Own basis, not the chart type
     if (f.hds || f.hdz) {           // haDelta crossed above its SMA 3 and/or above 0, on timeframe f.htf, exactly f.hda candles ago (0 = latest candle)
       const x = s[f.htf], j = lastIx(x) - (f.hda || 0);
       if (j < 1 || x.hd[j] == null || x.hd[j - 1] == null || x.hs[j] == null || x.hs[j - 1] == null) return false;
@@ -724,28 +794,61 @@
     return true;
   }
   const tfOpts = v => ['D', 'W', 'M', 'Q'].map(t => '<option value="' + t + '"' + (t === v ? ' selected' : '') + '>' + TFNAME[t] + '</option>').join('');
+  // v9.1: ATH rule. b* = last close against the all-time high (0 or below). a* = last close against the OLD ATH (the highest high
+  // before the latest candle of the chosen timeframe): 0 to +5% = just broke out, not extended. at = the latest candle made a new ATH.
+  const ATHOPT = [['b35', '-35% to 0'], ['b30', '-30% to 0'], ['b25', '-25% to 0'], ['b20', '-20% to 0'], ['b15', '-15% to 0'], ['b10', '-10% to 0'],
+    ['b5', '-5% to 0'], ['a5', '0 to +5% above old ATH'], ['a10', '0 to +10% above old ATH'], ['at', 'New ATH on the latest candle']];
+  function athInfo(s, f) {
+    if (s.ath == null) return null;
+    if (f.atr[0] === 'b') return { v: s.dath, lab: 'ATH', tip: 'Last close against the all-time high ' + fmt(s.ath) };
+    const p = s.path && s.path[f.attf]; if (!p) return null;
+    return { v: (s.last / p - 1) * 100, p: p, lab: 'old ATH', tip: 'Last close against the all-time high before the latest ' + TFNAME[f.attf] + ' candle, ' + fmt(p) };
+  }
+  function athPass(s, f) {
+    const a = athInfo(s, f); if (!a || a.v == null) return false;
+    if (f.atr === 'at') { const x = s[f.attf], c = x.c[x.c.length - 1]; return c[2] > a.p; }
+    const n = +f.atr.slice(1);
+    return f.atr[0] === 'b' ? a.v >= -n : (a.v >= 0 && a.v <= n);
+  }
+  function athBadge(s) {          // header value while the ATH filter is on. Green when the stock passes the ATH rule
+    const a = athInfo(s, state.flt); if (!a || a.v == null) return '';
+    return '<span class="bdg' + (athPass(s, state.flt) ? ' up' : '') + '" title="' + a.tip + '"><span class="k">' + a.lab + '</span>' + (a.v > 0 ? '+' : '') + a.v.toFixed(1) + '%</span>';
+  }
+
+  // v9.1: compact filter panel. fRow = one rule: [checkbox + name] [settings] and a short note under the settings.
+  const fSel = (k, v, opts, tip) => '<select data-f="' + k + '"' + (tip ? ' title="' + tip + '"' : '') + '>' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+  const fTf = k => '<select data-f="' + k + '" title="Timeframe of this rule">' + tfOpts(state.flt[k]) + '</select>';
+  const fNum = (k, attrs) => '<input type="number" data-f="' + k + '" ' + attrs + ' value="' + state.flt[k] + '">';
+  const fEmas = (attr, list) => EMAS.map(n => '<label><input type="checkbox" data-' + attr + '="' + n + '"' + (list.indexOf(n) >= 0 ? ' checked' : '') + '>' + n + '</label>').join('');
+  function fRow(on, key, name, ctl, note) {
+    return '<div class="fr' + (on ? ' on' : '') + '"><label class="fn">' + (key ? '<input type="checkbox" data-f="' + key + '"' + (on ? ' checked' : '') + '>' : '') + name + '</label>' +
+      '<div class="fc">' + ctl + '</div>' + (note ? '<div class="fh">' + note + '</div>' : '') + '</div>';
+  }
   function paintFlp() {
-    const f = state.flt;
+    const f = state.flt, hb = state.type === 'ha' ? 'Heiken Ashi' : 'candlestick';
+    const athNote = f.atr[0] === 'b' ? 'Last close against the highest daily high of the stored history. The value shows in every chart header.'
+      : f.atr === 'at' ? 'The latest candle of this timeframe made a new all-time high.' : 'Old ATH = highest high before the latest candle of this timeframe. 0 to +5%: just broke out, not extended.';
     flp.innerHTML =
-      '<div class="h">Show only the stocks that pass every checked rule on the last candle</div>' +
-      '<label><input type="checkbox" data-f="eon"' + (f.eon ? ' checked' : '') + '>Price above EMA</label>' +
-      '<div class="ln">' + EMAS.map(n => '<label><input type="checkbox" data-fe="' + n + '"' + (f.elen.indexOf(n) >= 0 ? ' checked' : '') + '>' + n + '</label>').join('') +
-      '<select data-f="etf" title="Timeframe of the check">' + tfOpts(f.etf) + '</select>' +
-      '<select data-f="esrc" title="Price used: real close, or Heiken Ashi close"><option value="c"' + (f.esrc === 'c' ? ' selected' : '') + '>Close</option><option value="ha"' + (f.esrc === 'ha' ? ' selected' : '') + '>HA close</option></select></div>' +
-      '<hr><label><input type="checkbox" data-f="aon"' + (f.aon ? ' checked' : '') + '>ADR% at least</label>' +
-      '<div class="ln"><input type="number" data-f="amin" step="0.1" min="0" value="' + f.amin + '">% over <input type="number" data-f="alen" min="2" max="' + (NTF.D + 1) + '" value="' + f.alen + '"> days (daily)</div>' +
-      '<hr><label><input type="checkbox" data-f="ion"' + (f.ion ? ' checked' : '') + '>Inside bar</label>' +
-      '<div class="ln"><select data-f="itf" title="Timeframe of the check">' + tfOpts(f.itf) + '</select><span style="color:var(--muted)">on ' + (state.type === 'ha' ? 'Heiken Ashi' : 'candlestick') + ' bars (follows the chart type)</span></div>' +
-      '<hr><div class="h">RSI spread, real closes of the timeframe chosen here</div>' +
-      '<div class="ln"><label><input type="checkbox" data-f="ron"' + (f.ron ? ' checked' : '') + '>Crossed</label>' +
-      '<select data-f="rdir"><option value="above"' + (f.rdir === 'above' ? ' selected' : '') + '>above 0 (buy)</option><option value="below"' + (f.rdir === 'below' ? ' selected' : '') + '>below 0 (sell)</option></select>' +
-      '<select data-f="rtf" title="Timeframe of the RSI spread">' + tfOpts(f.rtf) + '</select></div>' +
-      '<div class="ln"><label><input type="checkbox" data-f="rrun"' + (f.rrun ? ' checked' : '') + '>Running candle counts (checked at the latest daily close)</label></div>' +
-      '<div class="ln">on the candle <input type="number" data-f="rda" min="0" max="5" value="' + (f.rda || 0) + '"> ago <span style="color:var(--muted)">(0 = latest, 1 = the one before)</span></div>' +
-      '<hr><div class="h">haDelta (Heiken Ashi values only)</div>' +
-      '<label><input type="checkbox" data-f="hds"' + (f.hds ? ' checked' : '') + '>Crossed above its SMA 3</label>' +
-      '<label><input type="checkbox" data-f="hdz"' + (f.hdz ? ' checked' : '') + '>Crossed above 0</label>' +
-      '<div class="ln"><select data-f="htf" title="Timeframe of the check">' + tfOpts(f.htf) + '</select> on the candle <input type="number" data-f="hda" min="0" max="5" value="' + (f.hda || 0) + '"> ago <span style="color:var(--muted)">(0 = latest)</span></div>' +
+      '<div class="h">Show only the stocks that pass every checked rule on the last candle. Each rule has its own timeframe.</div>' +
+      '<div class="fs">Trend</div>' +
+      fRow(f.eon, 'eon', 'Price above EMA', fEmas('fe', f.elen) + fTf('etf') + fSel('esrc', f.esrc, [['c', 'Close'], ['ha', 'HA close']], 'Price used: real close, or Heiken Ashi close')) +
+      fRow(f.son, 'son', 'EMAs stacked', fEmas('fs', f.slen) + fTf('stf') + fSel('sdir', f.sdir, [['up', 'short above long'], ['dn', 'short below long']]),
+        'The ticked EMAs in order. 10, 20 and 200 ticked: EMA 10 > EMA 20 > EMA 200. Tick 2 or more.') +
+      fRow(f.aton, 'aton', 'All-time high', fSel('atr', f.atr, ATHOPT) + (f.atr[0] === 'b' ? '' : '<span>candle</span>' + fTf('attf')), athNote) +
+      '<div class="fs">Range</div>' +
+      fRow(f.aon, 'aon', 'ADR% at least', fNum('amin', 'step="0.1" min="0"') + '<span>% over</span>' + fNum('alen', 'min="2" max="' + (NTF.D + 1) + '"') + '<span>days</span>', 'Daily real prices.') +
+      fRow(f.ton, 'ton', 'Tight ADR5/ADR20', '<span>at most</span>' + fNum('tmax', 'step="0.05" min="0"'), 'Daily. Below 1: the last 5 days are calmer than the last 20.') +
+      fRow(f.ion, 'ion', 'Inside bar', fSel('isrc', f.isrc, [['ha', 'Heiken Ashi'], ['c', 'Candles']], 'Bars used: Heiken Ashi or real candles. The chart type does not change it') + fTf('itf') +
+        '<span>candle</span>' + fNum('ida', 'min="0" max="5"') + '<span>ago</span>', 'On the chosen bars, whatever the chart type. 0 = latest candle.') +
+      '<div class="fs">Momentum</div>' +
+      fRow(f.rson, 'rson', 'RSI spread is', fSel('rsd', f.rsd, [['pos', 'above 0 (green)'], ['neg', 'at or below 0 (red)']]) + fTf('rstf') +
+        '<label><input type="checkbox" data-f="rsrun"' + (f.rsrun ? ' checked' : '') + '>running candle</label>', 'State on the latest candle, real closes. Running candle off: the last finished candle.') +
+      fRow(f.hson, 'hson', 'haDelta is', fSel('hsd', f.hsd, [['pos', 'above 0'], ['neg', 'at or below 0'], ['asma', 'above SMA 3'], ['bsma', 'at or below SMA 3']]) + fTf('hstf'),
+        'State on the latest candle (the running candle counts). Heiken Ashi values only.') +
+      fRow(f.ron, 'ron', 'RSI spread crossed', fSel('rdir', f.rdir, [['above', 'above 0 (buy)'], ['below', 'below 0 (sell)']]) + fTf('rtf') + '<span>candle</span>' + fNum('rda', 'min="0" max="5"') + '<span>ago</span>' +
+        '<label><input type="checkbox" data-f="rrun"' + (f.rrun ? ' checked' : '') + '>running candle</label>', 'Real closes. 0 = latest candle. Running candle: checked at the latest daily close.') +
+      fRow(f.hds || f.hdz, null, 'haDelta crossed', '<label><input type="checkbox" data-f="hds"' + (f.hds ? ' checked' : '') + '>above SMA 3</label><label><input type="checkbox" data-f="hdz"' + (f.hdz ? ' checked' : '') + '>above 0</label>' +
+        fTf('htf') + '<span>candle</span>' + fNum('hda', 'min="0" max="5"') + '<span>ago</span>', 'Heiken Ashi values only. Both ticked: both crosses on the same candle.') +
       '<div class="foot"><span id="flc"></span><button class="btn" data-f="clear">Clear all</button></div>';
     fltCount();
   }
@@ -759,15 +862,18 @@
     if (t.dataset.fe) {
       const n = +t.dataset.fe, k = f.elen.indexOf(n);
       if (t.checked && k < 0) f.elen.push(n); else if (!t.checked && k >= 0) f.elen.splice(k, 1);
+    } else if (t.dataset.fs) {                  // v9.1: EMAs stacked
+      const n = +t.dataset.fs, k = f.slen.indexOf(n);
+      if (t.checked && k < 0) f.slen.push(n); else if (!t.checked && k >= 0) f.slen.splice(k, 1);
     } else if (t.dataset.f) {
       const k = t.dataset.f;
       if (t.type === 'checkbox') f[k] = t.checked;
       else if (t.type === 'number') {
         let v = parseFloat(t.value); if (!(v >= 0)) v = newFlt()[k];
-        f[k] = k === 'alen' ? Math.max(2, Math.min(NTF.D + 1, Math.round(v))) : ((k === 'hda' || k === 'rda') ? Math.max(0, Math.min(5, Math.round(v))) : v); t.value = f[k];
+        f[k] = k === 'alen' ? Math.max(2, Math.min(NTF.D + 1, Math.round(v))) : ((k === 'hda' || k === 'rda' || k === 'ida') ? Math.max(0, Math.min(5, Math.round(v))) : v); t.value = f[k];
       } else f[k] = t.value;
     } else return;
-    state.page = 0; refilter(); render(); fltCount();
+    state.page = 0; refilter(); render(); paintFlp();       // v9.1: repaint, so active rules and notes stay current
   });
 
   // key X: flag the chart under the mouse with the default color, or remove its flag
@@ -949,7 +1055,23 @@
     toast(c.sym.s + ' flagged ' + state.dc + '. Click the flag again to change or clear.');
     return true;
   }
-  grid.addEventListener('click', e => { if (onFlag(e, e.shiftKey)) return; if (onBell(e)) return; onList(e); });
+    // a click on a symbol name copies it (NSE:TCS) for TradingView: there click the symbol name, Ctrl+V, Enter. Ctrl+click opens the link.
+  function onTvLink(e) {
+    const a = e.target.closest('.legend a[data-tv]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+    e.preventDefault(); e.stopPropagation();
+    const tv = a.dataset.tv;
+    navigator.clipboard.writeText(tv).then(() => toast(tv + ' copied. In TradingView: click the symbol name, Ctrl+V, Enter.'))
+      .catch(() => { window.open(a.href, '_blank'); });
+    return true;
+  }
+  grid.addEventListener('click', e => { if (onTvLink(e)) return; if (onFlag(e, e.shiftKey)) return; if (onBell(e)) return; if (onIdx(e)) return; onList(e); });
+  function onIdx(e) {               // v9: a click on an index name opens its members (the IDX watchlist), sorted as you choose
+    const n = e.target.closest('.idxn'); if (!n) return false;
+    e.stopPropagation();
+    const name = n.dataset.list;
+    if (!wls.some(l => l.name === name)) { toast('The list "' + name + '" is not loaded. Start the page with ' + RUNBAT + '.'); return true; }
+    setView('wl', name); return true;
+  }
   grid.addEventListener('contextmenu', e => { onFlag(e, true); });
   pal.addEventListener('click', e => {
     e.stopPropagation();
@@ -1050,7 +1172,7 @@
   // v8: saves. Each GET of flags, watchlists and alerts returns a version. A save sends it back, one save at a time per file.
   // A page from an older run, or a tab that is behind another tab, holds an old version: the server refuses the save (409),
   // and this page reloads that data instead of overwriting newer flags, watchlists or alerts with its old copy.
-  const ver = { flags: '', watchlists: '', alerts: '' }, busy = {}, again = {};
+  const ver = { flags: '', watchlists: '', alerts: '', pivots: '' }, busy = {}, again = {};
   const load = name => fetch('/api/' + name).then(r => { if (!r.ok) return Promise.reject(); ver[name] = r.headers.get('X-Chartview-Version') || ''; return r.json(); });
   const reloadFlags = () => load('flags').then(f => { flags = f; refilter(); render(); });
   const reloadWl = () => load('watchlists').then(w => { wls = w.lists || []; refilter(); render(); });
@@ -1071,6 +1193,86 @@
       .finally(() => { busy[name] = false; const a = again[name]; again[name] = null; if (a) post(name, a[0], a[1], a[2]); });
   }
   function saveFlags() { post('flags', () => flags, reloadFlags, 'Flags'); }
+
+  // ---- v9: pivot lines ----------------------------------------------------------------------------
+  // A pivot is a horizontal line at the REAL high of one bar, on any timeframe. Key P on the bar under the mouse, or Alt+click.
+  // The server stores stock + timeframe + bar date (pivots.json). chartview.py recomputes the level at every run.
+  // Dark grey long dashes while the last daily close is at or below it, green when above. No label: the small charts stay clean.
+  // v9.1: LINE STYLE, change here. Colors: any CSS color. Width: 1 to 4 pixels.
+  // Style: LW.LineStyle.Solid, Dotted, Dashed, LargeDashed or SparseDotted.
+  const PV_WAIT = '#ff6d00', PV_UP = '#089981', PV_WIDTH = 2, PV_STYLE = LW.LineStyle.LargeDashed;   // pivot: waiting, after a close above
+  const ATH_COL = '#8e24aa', ATH_WIDTH = 1, ATH_STYLE = LW.LineStyle.Solid;                          // ATH line (button "ATH line")
+  let pivots = [], pvOK = false, pvOpened = 0;
+  const pvOf = tv => pivots.filter(p => p.tv === tv);
+  const reloadPivots = () => load('pivots').then(p => { pivots = p.pivots || []; render(); });
+  function savePivots() { if (pvOK) post('pivots', () => ({ pivots: pivots }), reloadPivots, 'Pivots'); }
+  function pivotScale(r, c) {       // autoscale: a pivot within 15 percent of the candles is kept inside the chart
+    if (!r || !c || !c.pvl || !c.pvl.length) return r;
+    let lo = r.priceRange.minValue, hi = r.priceRange.maxValue;
+    c.pvl.forEach(v => { if (v <= hi * 1.15 && v >= lo * 0.85) { hi = Math.max(hi, v); lo = Math.min(lo, v); } });
+    r.priceRange.minValue = lo; r.priceRange.maxValue = hi; return r;
+  }
+  function drawPivots(c, s) {
+    (c.pls || []).forEach(pl => c.candle.removePriceLine(pl));
+    c.pls = []; c.pvl = [];
+    if (!s) return;
+    const lc = s.D.c[s.D.c.length - 1][4];
+    pvOf(s.tv).forEach(p => {
+      c.pvl.push(p.lv);
+      c.pls.push(c.candle.createPriceLine({ price: p.lv, color: lc > p.lv ? PV_UP : PV_WAIT, lineWidth: PV_WIDTH, lineStyle: PV_STYLE, axisLabelVisible: false, title: '' }));
+    });
+    if (state.athl && s.ath) {                 // v9.1: the all-time high, no label
+      c.pvl.push(s.ath);
+      c.pls.push(c.candle.createPriceLine({ price: s.ath, color: ATH_COL, lineWidth: ATH_WIDTH, lineStyle: ATH_STYLE, axisLabelVisible: false, title: '' }));
+    }
+  }
+  function openPivot(c, k) {
+    if (!c || !c.sym) return;
+    if (!pvOK) { toast('Pivots need the local server. Start the page with ' + RUNBAT + '.'); return; }
+    const s = c.sym, b = c.bars[k]; if (!b) return;
+    const raw = s[state.tf].c.find(r => r[0] === b[0]); if (!raw) return;      // the REAL candle of that bar (also in HA mode)
+    Object.assign(pvp.dataset, { tv: s.tv, tf: state.tf, d: b[0], lv: raw[2] });
+    paintPvp(); openPop(c.h1.querySelector('.bell') || c.h1, pvp); pvOpened = performance.now();
+  }
+  function paintPvp() {
+    const s = byTv.get(pvp.dataset.tv); if (!s) return;
+    const tf = pvp.dataset.tf, d = pvp.dataset.d, lv = +pvp.dataset.lv, mine = pvOf(s.tv);
+    const here = mine.find(p => p.tf === tf && p.d === d), lc = s.D.c[s.D.c.length - 1][4], hasAl = p => alerts.some(a => a.pid === p.id);
+    let h = '<div class="h">Pivot line for ' + esc(s.s) + '</div>';
+    if (here) h += '<div class="ln">Pivot at ' + fmt(here.lv) + ': high of the ' + TFNAME[here.tf] + ' bar of ' + here.d + '</div>' +
+      '<div class="foot"><span></span><button class="btn" data-pv="del" data-id="' + here.id + '">Remove pivot' + (hasAl(here) ? ' and its alert' : '') + '</button></div>';
+    else if (mine.length >= 3) h += '<div class="ln">This stock has 3 pivot lines. Remove one first.</div>';
+    else h += '<div class="ln">Level ' + fmt(lv) + ': the real high of the ' + TFNAME[tf] + ' bar of ' + d + '</div>' +
+      (lc > lv ? '<div class="ln" style="color:var(--muted);max-width:320px">The last daily close (' + fmt(lc) + ') is already above it. An alert fires only after a new cross.</div>' : '') +
+      '<div class="foot"><button class="btn" data-pv="line">Pivot only</button><button class="btn" data-pv="alert">Pivot + alert: daily close above</button></div>';
+    if (mine.length) h += '<hr><div class="h">Pivot lines of this stock</div>' + mine.map(p => '<div class="alr"><span>' + TFNAME[p.tf] + ' ' + p.d + '</span><span>' + fmt(p.lv) +
+      (hasAl(p) ? ', alert' : '') + '</span><button class="x" data-pv="del" data-id="' + p.id + '" title="Remove this pivot (and its alert)">x</button></div>').join('');
+    pvp.innerHTML = h;
+  }
+  pvp.addEventListener('click', e => {
+    e.stopPropagation();
+    const t = e.target.closest('[data-pv]'); if (!t) return;
+    const s = byTv.get(pvp.dataset.tv); if (!s) return;
+    if (t.dataset.pv === 'del') {
+      const id = t.dataset.id, n = alerts.length;
+      pivots = pivots.filter(p => p.id !== id); alerts = alerts.filter(a => a.pid !== id);
+      savePivots(); if (alerts.length !== n) saveAlerts();
+      toast('Pivot removed' + (alerts.length !== n ? ' with its alert' : '')); closePops(); render(); return;
+    }
+    if (pvOf(s.tv).length >= 3) return;
+    const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const p = { id: id, tv: s.tv, tf: pvp.dataset.tf, d: pvp.dataset.d, lv: +pvp.dataset.lv, created: todayIso() };
+    pivots.push(p); savePivots();
+    if (t.dataset.pv !== 'alert') toast('Pivot set at ' + fmt(p.lv) + '.');
+    else if (!alOK) toast('Pivot set. Alerts need the local server, so no alert was made.');
+    else if (alerts.length >= 500) toast('Pivot set. No alert: the limit is 500 alerts.');
+    else {
+      alerts.push({ id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, type: 'price', tf: 'D', dir: 'above', level: p.lv,
+        ref: null, live: false, repeat: false, from: lastDay(s), created: todayIso(), pid: id });
+      saveAlerts(); toast('Pivot and alert set: daily close above ' + fmt(p.lv) + '. Checked at each run.');
+    }
+    closePops(); render();
+  });
 
   document.getElementById('b-export').onclick = () => {
     const parts = []; let n = 0;
@@ -1093,8 +1295,8 @@
   dl.innerHTML = syms.map(s => '<option value="' + s.s + '">').join('');
   function find() {
     const v = q.value.trim().toUpperCase(); if (!v) return;
-    let i = cur.findIndex(s => s.s === v || s.tv === v);
-    if (i < 0) i = cur.findIndex(s => s.s.startsWith(v));
+    let i = cur.findIndex(s => s.s.toUpperCase() === v || s.tv === v);      // v9: index names have lower case letters
+    if (i < 0) i = cur.findIndex(s => s.s.toUpperCase().startsWith(v));
     if (i >= 0) { go(Math.floor(i / PER)); q.blur(); } else toast(v + ' is not in this view');
   }
   q.addEventListener('change', find);
@@ -1122,6 +1324,7 @@
     else if (k === 'y' || k === 'Y') toggleWh();
     else if (k === 'x' || k === 'X') quickFlag();
     else if (k === 'a' || k === 'A') openAlertFor(hov);
+    else if (k === 'p' || k === 'P') openPivot(hov, hov ? hov.hi : -1);       // v9: pivot line at the bar under the mouse
     else if (k === '[') setRh(state.rh - 5);
     else if (k === ']') setRh(state.rh + 5);
     else if (k >= '1' && k <= '4') toggleEma(EMAS[+k - 1]);
@@ -1147,6 +1350,7 @@
   Promise.all([                     // v8: load() also keeps the version for the next save
     load('flags').then(f => { flags = f; flagsOK = true; }).catch(() => { flagsOK = false; }),
     load('watchlists').then(w => { wls = w.lists || []; wlOK = true; }).catch(() => { wlOK = false; }),
+    load('pivots').then(p => { pivots = p.pivots || []; pvOK = true; }).catch(() => { pvOK = false; }),
     load('alerts').then(a => { alerts = a.alerts || []; aevents = a.events || []; astate = a.state || {}; alOK = true; }).catch(() => { alOK = false; }),
   ]).then(() => {
     refilter(); render();

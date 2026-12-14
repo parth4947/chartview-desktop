@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v8: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v9: India and US).
 
 What a normal run does (in this order):
   1. Reads the newest file in the input folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -9,6 +9,8 @@ What a normal run does (in this order):
   3. Removes Yahoo's bogus flat holiday candles, then checks the alerts on finished daily bars.
   4. Builds D, W, M and Q candles. Heiken Ashi, EMA, RSI spread, haDelta and ADR use the FULL history.
   5. Writes output/chartview.html (one file, works offline), backs up the data and starts the local server.
+  v9: list files in data\\lists become watchlists. A list named "IDX <name>" becomes an equal-weight index (Indices view).
+      Pivot lines (data\\pivots.json, key P or Alt+click) and the tightness ratio ADR(5)/ADR(20) (sort and filter).
 
 Bat files: india_run.bat, india_open.bat, india_backup.bat and us_run.bat, us_open.bat, us_backup.bat.
 Usage:
@@ -73,6 +75,11 @@ PERF_LAGS = (5, 21, 63, 126, 252)   # v5: trading days for the 1W, 1M, 3M, 6M, 1
 DEEP_DAYS = 120       # v8: once a week the split check compares this many days (Yahoo sometimes adjusts a split weeks late)
 DEEP_EVERY = 7        # v8: days between two deep split checks (date kept in meta "deep_check")
 ADJ_MIN = 0.4         # v8: a price_adjustments.csv line is applied only while the raw prices still show 40 percent of its gap
+TIGHT_LEN = 5         # v9: fast length of the tightness ratio ADR(TIGHT_LEN) / ADR(ADR_LEN). Below 1 = ranges contracting
+IDX_PREFIX = "IDX "   # v9: a watchlist whose name starts with this becomes an equal-weight index
+IDX_MIN = 3           # v9: an index needs at least this many members with data. It starts when half of them trade
+PIVOTS_PER = 3        # v9: pivot lines per stock
+MAX_PIVOTS = 2000     # v9: pivot lines in total
 
 ROOT = Path(__file__).resolve().parent     # this version folder (code only)
 REPO = ROOT.parent                         # repo folder: shared by all versions
@@ -95,6 +102,8 @@ ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"   # v7: manual price adjustment
 CLIFF_DROP = 0.30      # v7: a one-day fall of this size or more is flagged as a possible unadjusted corporate action
 CLIFF_YEARS = 6        # v7: how far back the check looks
 WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
+PIVOTS = DATA_DIR / "pivots.json"          # v9: pivot lines (saved by the page through the server)
+LISTS_DIR = DATA_DIR / "lists"             # v9: list files (csv, txt, xlsx). Each one becomes a watchlist named after the file
 MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
 
 
@@ -102,6 +111,7 @@ def set_market(m):
     """v8: point every market path at one data set. "" = India (data, input, output). Any other name, for example "us",
     uses data_<m>, input_<m>, output_<m>. Every path that depends on the market is set here and nowhere else."""
     global MARKET, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, OVERRIDES_OLD, FLAGS, WATCH, ALERTS, ALERTLOG, ADJUSTMENTS
+    global PIVOTS, LISTS_DIR
     sfx = "_" + m if m else ""
     MARKET = m
     INPUT_DIR, DATA_DIR, OUT_DIR = REPO / ("input" + sfx), REPO / ("data" + sfx), ROOT / ("output" + sfx)
@@ -111,6 +121,7 @@ def set_market(m):
     FLAGS, WATCH = DATA_DIR / "flags.json", DATA_DIR / "watchlists.json"
     ALERTS, ALERTLOG = DATA_DIR / "alerts.json", DATA_DIR / "alert_log.json"
     ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"
+    PIVOTS, LISTS_DIR = DATA_DIR / "pivots.json", DATA_DIR / "lists"
 
 
 def bat(kind):
@@ -538,14 +549,22 @@ def rail_codes(htf_spread, htf_periods, ltf_keys):
     return np.where(np.isnan(v), 0, np.where(v > 0, 1, -1)).astype(int)
 
 
-def adr_by_bar(df, tf):
-    """ADR% from the DAILY real prices. One value per bar of the timeframe:
-    the value on the last trading day of that bar (D: that day)."""
-    adr = 100 * ((df["h"] / df["l"].replace(0, np.nan)).rolling(ADR_LEN).mean() - 1)
+def adr_by_bar(df, tf, n=ADR_LEN):
+    """ADR% from the DAILY real prices: 100 * (SMA(high / low, n) - 1). One value per bar of the timeframe:
+    the value on the last trading day of that bar (D: that day). v9: the length n is a parameter (default ADR_LEN)."""
+    adr = 100 * ((df["h"] / df["l"].replace(0, np.nan)).rolling(n).mean() - 1)
     adr = adr.replace([np.inf, -np.inf], np.nan)
     if tf == "D":
         return adr.values
     return adr.values[period_rows(df.index, tf)[2]]     # v8: the last row of each period (same grouping as resample)
+
+
+def tight_by_bar(df, tf):
+    """v9: tightness ratio ADR(TIGHT_LEN) / ADR(ADR_LEN) from the DAILY real prices, one value per bar like adr_by_bar().
+    Below 1: the last TIGHT_LEN days moved less than the last ADR_LEN days (ranges contracting). 0.5 = half the usual range."""
+    a, b = adr_by_bar(df, tf, TIGHT_LEN), adr_by_bar(df, tf)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(b > 0, a / b, np.nan)
 
 
 def tail_list(a, nd=2, cnt=CANDLES):
@@ -938,10 +957,12 @@ def clean_alerts(d):
             if not DATE_RE.match(frm):
                 continue
             cr = str(it.get("created", frm))[:10]
+            pid = str(it.get("pid") or "")
             seen.add(aid)
             out.append({"id": aid, "tv": tv, "type": typ, "tf": tf, "dir": dr, "level": level, "ref": ref,
                         "live": bool(it.get("live")) and tf != "D", "repeat": bool(it.get("repeat")),
-                        "from": frm, "created": cr if DATE_RE.match(cr) else frm})
+                        "from": frm, "created": cr if DATE_RE.match(cr) else frm,
+                        "pid": pid if ID_RE.match(pid) else None})     # v9: the pivot line this alert belongs to
         except (KeyError, TypeError, ValueError):
             continue
     return {"alerts": out}
@@ -967,6 +988,42 @@ def write_alerts(d):
 
 def alert_symbols():
     return [a["tv"] for a in read_alerts()["alerts"]]
+
+
+def clean_pivots(d):
+    """v9: validate pivot lines. Shape: {"pivots": [{id, tv, tf, d, lv, created}]}. tf: D, W, M or Q. d: the bar date (first trading
+    day of the bar). lv: its real high, recomputed from the data at every run (refresh_pivots). At most PIVOTS_PER per stock."""
+    out, seen, per = [], set(), {}
+    items = d.get("pivots", []) if isinstance(d, dict) else []
+    for it in (items if isinstance(items, list) else [])[:MAX_PIVOTS]:
+        try:
+            pid, tv, tf, dd, lv = str(it["id"]), str(it["tv"]), it["tf"], str(it["d"]), float(it["lv"])
+            cr = str(it.get("created", dd))[:10]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not ID_RE.match(pid) or pid in seen or not TV_RE.match(tv) or tf not in ("D", "W", "M", "Q") or not DATE_RE.match(dd):
+            continue
+        if not math.isfinite(lv) or lv <= 0 or per.get(tv, 0) >= PIVOTS_PER:
+            continue
+        seen.add(pid)
+        per[tv] = per.get(tv, 0) + 1
+        out.append({"id": pid, "tv": tv, "tf": tf, "d": dd, "lv": lv, "created": cr if DATE_RE.match(cr) else dd})
+    return {"pivots": out}
+
+
+def read_pivots():
+    try:
+        return clean_pivots(json.loads(PIVOTS.read_text(encoding="utf-8")))
+    except Exception:
+        return {"pivots": []}
+
+
+def write_pivots(d):
+    _write_json(PIVOTS, d)
+
+
+def pivot_symbols():
+    return [p["tv"] for p in read_pivots()["pivots"]]
 
 
 def read_alertlog():
@@ -1125,7 +1182,7 @@ def alert_progress(fin, a):
     return pd.Timestamp(done[-1]).date().isoformat() if len(done) else a["from"]
 
 
-def check_alerts(con, today=None, now=None):
+def check_alerts(con, today=None, now=None, idx=None):
     """Evaluate every alert on finished daily bars and write alert_log.json. Returns (alert count, list of new events).
     Progress per alert is kept as a date ("upto"), so each run checks only the days since the last run.
     An alert without "repeat" is done after its first trigger."""
@@ -1142,6 +1199,8 @@ def check_alerts(con, today=None, now=None):
             s = st.setdefault(a["id"], {})
             if s.get("done"):
                 continue
+            if a["tv"] not in frames and idx and a["tv"] in idx:     # v9: an alert on an equal-weight index
+                frames[a["tv"]] = idx[a["tv"]]["df"]
             if a["tv"] not in frames:
                 df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(a["tv"],))
                 if len(df):
@@ -1215,6 +1274,15 @@ def mirror_watchlists():
             pass
 
 
+def mirror_pivots():
+    """v9: copy pivots.json to the backup folder at once."""
+    if BACKUP_DIR and PIVOTS.exists():
+        try:
+            shutil.copy2(PIVOTS, BACKUP_DIR / "pivots_latest.json")
+        except OSError:
+            pass
+
+
 def mirror_alerts():
     """Copy alerts.json to the backup folder at once."""
     if BACKUP_DIR and ALERTS.exists():
@@ -1255,6 +1323,11 @@ def do_backup(bdir):
         shutil.copy2(ALERTS, bdir / ("alerts_%s.json" % stamp))
         for old in sorted(bdir.glob("alerts_2*.json"))[:-30]:
             old.unlink()
+    if PIVOTS.exists():                                    # v9
+        shutil.copy2(PIVOTS, bdir / "pivots_latest.json")
+        shutil.copy2(PIVOTS, bdir / ("pivots_%s.json" % stamp))
+        for old in sorted(bdir.glob("pivots_2*.json"))[:-30]:
+            old.unlink()
     if ALERTLOG.exists():
         shutil.copy2(ALERTLOG, bdir / "alert_log_latest.json")
     if ADJUSTMENTS.exists():
@@ -1275,7 +1348,7 @@ def do_restore(bdir):
     with gzip.open(files[-1], "rb") as g, open(DB, "wb") as f:
         shutil.copyfileobj(g, f, 1 << 20)
     for name, dest in (("flags_latest.json", FLAGS), ("watchlists_latest.json", WATCH), ("alerts_latest.json", ALERTS),
-                       ("alert_log_latest.json", ALERTLOG), ("symbol_overrides.csv", OVERRIDES), ("price_adjustments.csv", ADJUSTMENTS)):
+                       ("alert_log_latest.json", ALERTLOG), ("pivots_latest.json", PIVOTS), ("symbol_overrides.csv", OVERRIDES), ("price_adjustments.csv", ADJUSTMENTS)):
         if (bdir / name).exists() and not dest.exists():
             shutil.copy2(bdir / name, dest)
     print("Restored %s into %s" % (files[-1].name, DATA_DIR))
@@ -1302,7 +1375,7 @@ class Handler(BaseHTTPRequestHandler):
     the same version back, or the server refuses it with 409: the page then reloads the data instead of overwriting it with an
     old copy (a tab from an earlier run, or another tab that saved in between)."""
     READS = {"/api/flags": ("flags", read_flags), "/api/watchlists": ("watchlists", read_watchlists),
-             "/api/alerts": ("alerts", alerts_payload)}
+             "/api/alerts": ("alerts", alerts_payload), "/api/pivots": ("pivots", read_pivots)}     # v9: pivots
 
     def _send(self, code, body=b"", ctype="text/plain", ver=None):
         self.send_response(code)
@@ -1329,7 +1402,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         port = self.server.server_port
         origin = self.headers.get("Origin")
-        if self.path not in ("/api/flags", "/api/watchlists", "/api/alerts", "/api/alertlog") or \
+        if self.path not in ("/api/flags", "/api/watchlists", "/api/alerts", "/api/alertlog", "/api/pivots") or \
                 (origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port)):
             return self._send(403)
         try:
@@ -1350,6 +1423,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif name == "alerts":
                     write_alerts(clean_alerts(d))
                     mirror_alerts()
+                elif name == "pivots":                   # v9
+                    write_pivots(clean_pivots(d))
+                    mirror_pivots()
                 else:
                     write_watchlists(clean_watchlists(d))
                     mirror_watchlists()
@@ -1387,18 +1463,169 @@ def serve(port, open_browser):
 # ----------------------------------------------------------------------------
 # 4. Build the page
 # ----------------------------------------------------------------------------
-def build(con, symbols, issues, source_name, today, listed):
+def tv_style(tv):
+    """v9: an NSE or BSE symbol from a list file (M&M, BAJAJ-AUTO) in TradingView style (M_M, BAJAJ_AUTO), so one stock has one key
+    in exports, flags and lists. candidates() maps "_" back to "&" or "-" for Yahoo."""
+    ex, name = tv.split(":", 1)
+    return "%s:%s" % (ex, name.replace("&", "_").replace("-", "_")) if ex in ("NSE", "BSE") else tv
+
+
+def import_lists():
+    """v9: every file in data\\lists (csv, txt, xlsx: the same formats as the input file, so an NSE index constituent CSV or a
+    TradingView export works) becomes a watchlist named after the file: "IDX Nifty IT.csv" becomes the list "IDX Nifty IT".
+    The file is the master: at every run the list gets the symbols of the file (edit the file, not the list).
+    A list whose file is deleted stays as a normal watchlist. Returns [(list name, number of symbols)] for the files read."""
+    LISTS_DIR.mkdir(parents=True, exist_ok=True)
+    files = sorted(p for p in LISTS_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm", ".xls", ".csv", ".txt")
+                   and not p.name.startswith("~$"))
+    if not files:
+        return []
+    wl, done, changed = read_watchlists(), [], False
+    for p in files:
+        name = re.sub(r"[\x00-\x1f]", "", p.stem).strip()[:NAME_MAX].strip()
+        if not name:
+            continue
+        try:
+            syms = list(dict.fromkeys(tv_style(t) for t in read_symbols(p)))
+        except Exception as e:
+            print("List file %s could not be read: %s" % (p.name, str(e)[:80]))
+            continue
+        if not syms:
+            print("List file %s holds no symbols." % p.name)
+            continue
+        old = next((l for l in wl["lists"] if l["name"].lower() == name.lower()), None)
+        if old is None:
+            wl["lists"].append({"name": name, "symbols": syms})
+            changed = True
+        elif old["symbols"] != syms:
+            old["symbols"] = syms
+            changed = True
+        done.append((name, len(syms)))
+    if changed:
+        new = clean_watchlists(wl)
+        if len(new["lists"]) < len(wl["lists"]):
+            print("At most %d watchlists are allowed. Some list files were not imported." % MAX_LISTS)
+        write_watchlists(new)
+        mirror_watchlists()
+    return done
+
+
+def load_prices(con, tv, adj, auto):
+    """v9: the prepared daily frame of one stock (price adjustments, cliff check), as the charts see it. None without data."""
+    df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
+    if len(df) == 0:
+        return None
+    df.index = pd.to_datetime(df.pop("d"))
+    return prepare_prices(df, tv, adj, auto)[0]
+
+
+def build_indices(con, adj, auto, today=None):
+    """v9: one equal-weight index per watchlist named "IDX <name>", chain-linked from the members' prepared daily prices:
+        index close today = index close yesterday x (1 + average of the members' daily returns)
+    Open, high and low use the average of each member's open, high and low against its own previous close. The closes are exact,
+    the wicks are approximate (members peak at different times). A member counts on a day when it has a bar and a previous close.
+    A one-day move beyond the cliff limits (a fall of CLIFF_DROP or more, or the same size up) is left out, so an unadjusted
+    corporate action cannot scar the index. The index starts on the first day that half of its members (at least IDX_MIN) trade.
+    Volume = the members' traded value (close x volume). Breadth = members whose last close is above their 10-week EMA.
+    Returns ({index symbol: {"df", "name", "list", "n", "br"}}, notes)."""
+    today = today or date.today()
+    out, notes, cache = {}, [], {}
+    up = 1 / (1 - CLIFF_DROP) - 1
+    for l in read_watchlists()["lists"]:
+        if not l["name"].upper().startswith(IDX_PREFIX.upper()):
+            continue
+        name = l["name"][len(IDX_PREFIX):].strip() or l["name"]
+        tv = "IDX:" + (re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_") or "X")
+        while tv in out:
+            tv += "_2"
+        mem = {}
+        for s in l["symbols"]:
+            if s not in cache:
+                cache[s] = load_prices(con, s, adj, auto)
+            if cache[s] is not None and len(cache[s]) > 1:
+                mem[s] = cache[s]
+        if len(mem) < IDX_MIN:
+            notes.append({"tv": tv, "kind": "note", "msg": "index %s not built: %d of %d members have data, %d needed. Run the run bat to download them."
+                          % (name, len(mem), len(l["symbols"]), IDX_MIN)})
+            continue
+        C = pd.DataFrame({s: d["c"] for s, d in mem.items()}).sort_index()
+        P = C.ffill().shift(1)
+        R = {k: pd.DataFrame({s: d[k] for s, d in mem.items()}).reindex(C.index) / P - 1 for k in ("o", "h", "l", "c")}
+        ok = C.notna() & P.notna() & (R["c"] > -CLIFF_DROP) & (R["c"] < up)
+        n = ok.sum(axis=1).values
+        hit = np.nonzero(n >= max(IDX_MIN, math.ceil(0.5 * len(mem))))[0]
+        if not len(hit):
+            notes.append({"tv": tv, "kind": "note", "msg": "index %s not built: never half of its members on the same day" % name})
+            continue
+        use = (np.arange(len(n)) >= hit[0]) & (n >= IDX_MIN)
+        m = {k: R[k].where(ok).mean(axis=1).values[use] for k in R}
+        c = 1000.0 * np.cumprod(1 + m["c"])
+        pc = np.r_[1000.0, c[:-1]]
+        o, h, lo = pc * (1 + m["o"]), pc * (1 + m["h"]), pc * (1 + m["l"])
+        v = (C * pd.DataFrame({s: d["v"] for s, d in mem.items()}).reindex(C.index)).where(ok).sum(axis=1).values[use]
+        df = pd.DataFrame({"o": o, "h": np.maximum.reduce([o, h, c]), "l": np.minimum.reduce([o, lo, c]), "c": c, "v": v},
+                          index=C.index[use])
+        above = 0
+        for d in mem.values():
+            w = resample(d, "W", today)[0]["c"]
+            above += int(w.iat[-1] > w.ewm(span=10, adjust=False).mean().iat[-1])
+        out[tv] = {"df": df, "name": name, "list": l["name"], "n": len(mem), "br": [above, len(mem)]}
+    return out, notes
+
+
+def pivot_level(df, tf, d):
+    """v9: the REAL high of the bar of date d on timeframe tf, from the prepared daily prices. D: that day. W, M, Q: the highest
+    daily high of the period that holds d. None when the data has no such bar."""
+    t = pd.Timestamp(d)
+    if tf == "D":
+        return round(float(df["h"].loc[t]), 4) if t in df.index else None
+    m = df.index.to_period(PERIOD_FREQ[tf]) == t.to_period(PERIOD_FREQ[tf])
+    return round(float(df["h"].values[m].max()), 4) if m.any() else None
+
+
+def refresh_pivots(con, adj, auto, idx):
+    """v9: a pivot line is stored as stock + timeframe + bar date. Its level is recomputed from the data at every run, so a price
+    adjustment added later moves the line with the history. An alert made with the pivot (field pid) gets the same level."""
+    pv = read_pivots()
+    if not pv["pivots"]:
+        return
+    frames, moved = {}, False
+    for p in pv["pivots"]:
+        if p["tv"] not in frames:
+            frames[p["tv"]] = idx[p["tv"]]["df"] if p["tv"] in idx else load_prices(con, p["tv"], adj, auto)
+        df = frames[p["tv"]]
+        lv = pivot_level(df, p["tf"], p["d"]) if df is not None else None
+        if lv and abs(lv - p["lv"]) > 1e-6:
+            p["lv"], moved = lv, True
+    if moved:
+        write_pivots(pv)
+        mirror_pivots()
+    lvs = {p["id"]: p["lv"] for p in pv["pivots"]}
+    al, hit = read_alerts(), False
+    for a in al["alerts"]:
+        if a.get("pid") in lvs and a["level"] != lvs[a["pid"]]:
+            a["level"], hit = lvs[a["pid"]], True
+    if hit:
+        write_alerts(al)
+        mirror_alerts()
+
+
+def build(con, symbols, issues, source_name, today, listed, idx=None):
     items, market_last, last_dates = [], None, {}
     adj, auto = read_adjustments(), auto_adjust_on()      # v7: manual price adjustments and the optional automatic cliff adjustment
+    idx = idx or {}
     for tv in symbols:
-        df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
-        if len(df) == 0:
-            if not any(i["tv"] == tv for i in issues):
-                issues.append({"tv": tv, "kind": "unmapped", "msg": "no data in cache"})
-            continue
-        df.index = pd.to_datetime(df.pop("d"))
-        alog = []
-        df, cliffs = prepare_prices(df, tv, adj, auto, alog)   # v7: manual adjustments first, then the one-day cliff check
+        alog, cliffs = [], []
+        if tv in idx:                                      # v9: an equal-weight index, built from its members' prepared prices
+            df = idx[tv]["df"].copy()
+        else:
+            df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
+            if len(df) == 0:
+                if not any(i["tv"] == tv for i in issues):
+                    issues.append({"tv": tv, "kind": "unmapped", "msg": "no data in cache"})
+                continue
+            df.index = pd.to_datetime(df.pop("d"))
+            df, cliffs = prepare_prices(df, tv, adj, auto, alog)   # v7: manual adjustments first, then the one-day cliff check
         for ex_, fac_, ok_ in alog:                            # v8: a line whose gap is gone is not applied. It is reported.
             if ok_:
                 issues.append({"tv": tv, "kind": "note", "msg": "prices before %s multiplied by %.3f (price_adjustments.csv)" % (ex_, fac_)})
@@ -1421,8 +1648,15 @@ def build(con, symbols, issues, source_name, today, listed):
                 "chg": round(float(df["c"].iloc[-1] / df["c"].iloc[-2] - 1) * 100, 2) if len(df) > 1 else None}
         item["h52"], item["pct_52wh"] = hi52(df)       # v5: 52-week high and distance of the last close to it (percent)
         item["perf"] = perf_list(df["c"].values)       # v5: 1W, 1M, 3M, 6M, 1Y change (the sort menu). Today is "chg"
+        ath = float(df["h"].max())                     # v9.1: all-time high = highest real daily high of the stored history
+        item["ath"], item["dath"] = round(ath, 4), round((float(df["c"].iloc[-1]) / ath - 1) * 100, 2)
+        if tv in idx:                                  # v9: index fields. s = display name, list = the watchlist with its members
+            item.update({"k": "idx", "s": idx[tv]["name"], "list": idx[tv]["list"], "n": idx[tv]["n"], "br": idx[tv]["br"]})
         timeframes = ("D", "W", "M", "Q")
+        ad_d, tr_d = adr_by_bar(df, "D"), tight_by_bar(df, "D")    # v9: daily values once. W, M, Q take the last day of each bar
         frames = {tf: resample(df, tf, today) for tf in timeframes}
+        # v9.1: old ATH per timeframe = highest high BEFORE the latest candle of that timeframe (for the ATH filter)
+        item["path"] = {tf: (round(float(frames[tf][0]["h"].values[:-1].max()), 4) if len(frames[tf][0]) > 1 else None) for tf in timeframes}
         sp = {tf: spread(frames[tf][0]["c"].values.astype(float)) for tf in frames}
         wk_key = df.index.to_period("W-SUN")
         # Rail: D uses the weekly state, W uses the monthly state. M and Q have no rail.
@@ -1442,7 +1676,8 @@ def build(con, symbols, issues, source_name, today, listed):
                         "v": [float(x) for x in fr["v"].iloc[-(cnt + 1):].tolist()],
                         "e": pack_ema(fr, cnt),
                         "r": tail_list(sp[tf], 2, cnt),
-                        "a": tail_list(adr_by_bar(df, tf), 2, cnt),
+                        "a": tail_list(ad_d if tf == "D" else ad_d[period_rows(df.index, tf)[2]], 2, cnt),
+                        "t": tail_list(tr_d if tf == "D" else tr_d[period_rows(df.index, tf)[2]], 3, cnt),   # v9: tightness ADR(5)/ADR(20)
                         "rail": [int(x) for x in rail[tf][-(cnt + 1):]],
                         "f": 1 if forming else 0}
         items.append(item)
@@ -1454,7 +1689,7 @@ def build(con, symbols, issues, source_name, today, listed):
     payload = {
         "meta": {"market": MARKET, "candles": CANDLES_TF, "adr_len": ADR_LEN, "asof": str(market_last) if market_last else "",
                  "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "source": source_name,
-                 "total": len(listed), "shown": len(items)},
+                 "total": len(listed), "shown": len(items), "lists": str(LISTS_DIR)},
         "symbols": items,
         "issues": issues,
     }
@@ -1520,16 +1755,22 @@ def main():
 
     con = open_db()
     issues = []
+    try:
+        imported = import_lists()            # v9: list files in data\lists become watchlists (IDX lists become indices)
+        if imported:
+            print("Lists from %s: %s" % (LISTS_DIR, ", ".join("%s (%d)" % x for x in imported)))
+    except Exception as ex:
+        print("List import FAILED: %s" % ex)
     flagged = read_flags()
-    allsyms = list(symbols)    # export symbols first, then flagged stocks and watchlist stocks (kept up to date too)
-    wsyms, asyms = watch_symbols(), alert_symbols()
-    for t in list(flagged) + wsyms + asyms:
-        if t not in allsyms:
+    allsyms = list(symbols)    # export symbols first, then flagged, watchlist, alert and pivot stocks (kept up to date too)
+    wsyms, asyms, psyms = watch_symbols(), alert_symbols(), pivot_symbols()
+    for t in list(flagged) + wsyms + asyms + psyms:
+        if t not in allsyms and not t.startswith("IDX:"):      # v9: an index is built from its members, never downloaded
             allsyms.append(t)
     if len(allsyms) > len(symbols):          # v7: say it clearly. Tracked stocks are part of every normal update.
         out = set(symbols)
-        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d). %s" % (
-            len(allsyms) - len(symbols), len(set(flagged) - out), len(set(wsyms) - out), len(set(asyms) - out),
+        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d, pivots %d). %s" % (
+            len(allsyms) - len(symbols), len(set(flagged) - out), len(set(wsyms) - out), len(set(asyms) - out), len(set(psyms) - out),
             "NOT updated now: this is a --no-fetch run." if a.no_fetch else "They are updated in every normal run, like the input file."))
     if not a.no_fetch:
         have = con.execute("SELECT v FROM meta WHERE k='history_years'").fetchone()
@@ -1546,15 +1787,27 @@ def main():
             print("Cleaned %d bogus holiday candles (flat bars on days the exchange was closed)." % n_hol)
     except Exception as ex:
         print("Holiday clean-up FAILED: %s" % ex)
+    adj_, auto_, idx = read_adjustments(), auto_adjust_on(), {}
     try:
-        n_al, new_al = check_alerts(con)
+        idx, inotes = build_indices(con, adj_, auto_)      # v9: equal-weight indices from the IDX lists
+        issues += inotes
+        if idx:
+            print("Indices: %d (%s)" % (len(idx), ", ".join(v["name"] for v in idx.values())))
+    except Exception as ex:
+        print("Index build FAILED: %s" % ex)
+    try:
+        refresh_pivots(con, adj_, auto_, idx)              # v9: pivot levels (and their alerts) follow the data
+    except Exception as ex:
+        print("Pivot refresh FAILED: %s" % ex)
+    try:
+        n_al, new_al = check_alerts(con, idx=idx)
         if n_al:
             print("\nAlerts: %d set, %d new trigger%s (checked on finished daily bars)" % (n_al, len(new_al), "" if len(new_al) == 1 else "s"))
             for e in new_al:
                 print("  %-18s %s" % (e["tv"], alert_text(e)))
     except Exception as ex:
         print("Alert check FAILED: %s" % ex)
-    shown = build(con, allsyms, issues, path.name, date.today(), set(symbols))
+    shown = build(con, allsyms + list(idx), issues, path.name, date.today(), set(symbols), idx)
     con.close()
     if BACKUP_DIR and not a.no_fetch:
         try:
