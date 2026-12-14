@@ -1,4 +1,4 @@
-CHARTVIEW v3  (local viewer for TradingView screener exports)
+CHARTVIEW v4  (local viewer for TradingView screener exports)
 
 RUN
   Double-click run.bat       update data, build the page, start the local server, open the browser
@@ -16,6 +16,17 @@ KEYS
   F  forming candle on or off        /  find a symbol
   V  next view: Export list, Flagged, then each of your watchlists
   S  legend values on or off         [ and ]  RSI pane smaller or bigger (all charts)
+
+MARKETS (v4): INDIA AND US, KEPT SEPARATE
+  India (no change):  run.bat       data\  input\            port 8765
+  US:                 us.bat        data_us\  input_us\      port 8766   (tab title: Chartview US)
+  Each market has its own prices, flags, watchlists and settings. Both can run at the same time.
+  First run of us.bat: it makes input_us and stops. Put your US TradingView export there. Run us.bat again.
+  Other files:  us_open.bat (no download), us_backup.bat (backup now).
+  Backup: the same config.json. The US backup goes to a subfolder  us  inside your backup folder.
+  Restore US only:  python chartview.py --market us --restore
+  US symbols: NASDAQ, NYSE, AMEX, NYSEARCA, ARCA, BATS, CBOE use the plain ticker (BRK.B becomes BRK-B).
+  Other exchanges: add a line in symbol_overrides.csv (TradingView symbol, Yahoo symbol).
 
 FLAGS AND WATCHLISTS (permanent: a new input file never removes them)
   Flags (colored)

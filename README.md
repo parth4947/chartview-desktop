@@ -1,5 +1,5 @@
-# Chartview v3
+# Chartview v4
 
-Persist watchlists and flags.
+Simplify grid layouts.
 
 See [release instructions](README.txt). Run from this directory. This is a reconstructed source snapshot. Local data is excluded.

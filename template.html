@@ -33,7 +33,7 @@
   .legend a { pointer-events:auto; color:var(--fg); font-weight:700; font-size:14px; text-decoration:none; }
   .legend a:hover { color:var(--accent); text-decoration:underline; }
   .legend .meta { color:var(--muted); margin-left:6px; }
-  .legend .px { margin-left:8px; font-weight:600; }
+  .legend .hv { margin-left:8px; font-weight:600; display:inline-flex; gap:8px; }
   .legend .row2 { font-size:12px; font-variant-numeric:tabular-nums; }
   .legend .row2 span { margin-right:7px; }
   .legend .k { color:var(--muted); margin-right:2px; }
@@ -93,7 +93,6 @@
     <div class="grp" id="g-layout">
       <button data-layout="2x2" title="2 columns x 2 rows (key G cycles)">2 x 2</button>
       <button data-layout="3x2" title="3 columns x 2 rows">3 x 2</button>
-      <button data-layout="2x3" title="2 columns x 3 rows">2 x 3</button>
     </div>
     <button class="btn" id="b-forming" title="Show or hide the unfinished weekly or monthly candle (key F)">Forming candle</button>
     <span class="lbl">EMA</span>
@@ -105,7 +104,7 @@
     </div>
     <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
     <span id="rhw" title="Height of the RSI pane in every chart (keys [ and ])"><span class="lbl" style="margin:0">RSI height</span><input type="range" id="rh" min="10" max="50" step="5"><span id="rhv"></span></span>
-    <button class="btn" id="b-vals" title="Show or hide the OHLC, EMA and RSI values in all legends. Price and change stay (key S)">Values</button>
+    <button class="btn" id="b-vals" title="Show or hide the OHLC, EMA and RSI values in all legends. Chg and ADR in the top row stay (key S)">Values</button>
     <span class="lbl">View</span>
     <div class="grp" id="g-view">
       <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
@@ -142,9 +141,10 @@
 <script>
 (function () {
   const DATA = JSON.parse(document.getElementById('data').textContent);
+  if (DATA.meta.market) document.title = 'Chartview ' + DATA.meta.market.toUpperCase();   // tells two open windows apart
   const LW = LightweightCharts;
-  const N = DATA.meta.candles, MAXC = 6, syms = DATA.symbols;
-  const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2], '2x3': [2, 3] };
+  const NTF = DATA.meta.candles, MAXC = 6, syms = DATA.symbols;
+  const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2] };
   let PER = 4;
   const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
   const TFNAME = { D: '1D', W: '1W', M: '1M', Q: '3M' };
@@ -216,7 +216,7 @@
       color: ECOL[n], lineWidth: EW[n], priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
     }));
 
-    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [] };
+    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null };
     chart.subscribeCrosshairMove(p => {
       let idx = -1;
       if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
@@ -271,31 +271,39 @@
   function applyRange(c) {
     const n = c.bars.length;
     if (!n) return;
+    const N = NTF[state.tf];
     c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + 2 });
   }
 
   function paintHead(c) {
     const s = c.sym; if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; return; }
     const url = 'https://in.tradingview.com/chart/?symbol=' + encodeURIComponent(s.tv);
-    const chg = s.chg == null ? '' : (s.chg >= 0 ? '+' : '') + s.chg.toFixed(2) + '%';
-    const chgCls = s.chg != null && s.chg < 0 ? 'down' : 'up';
     const fl = flags[s.tv], il = inLists(s.tv);
     c.h1.innerHTML = '<a href="' + url + '" target="_blank" rel="noopener" title="Open in TradingView">' + s.s + '</a>' +
       '<span class="meta">' + s.ex + ' &middot; ' + TFNAME[state.tf] + ' &middot; ' + (state.type === 'ha' ? 'Heiken Ashi' : 'Candles') + '</span>' +
-      '<span class="px ' + chgCls + '">' + fmt(s.last) + ' ' + chg + '</span>' +
+      '<span class="hv"></span>' +
       '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
       (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change or clear)' : 'Quick flag with ' + state.dc + ' (click). Right-click or Shift+click: pick another color') : 'Flags need the local server: start with run.bat or open.bat') + '">' + flagSvg(fl) + '</span>' +
       '<span class="wl' + (wlOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + (wlOK ? (il.length ? 'In watchlists: ' + esc(il.join(', ')) : 'Add to a watchlist') : 'Watchlists need the local server: start with run.bat or open.bat') + '">' + wlSvg(il.length > 0) + '</span>';
+      paintHv(c, c.hi);
+  }
+
+  // Header values (always visible): change % of the REAL close against the previous candle (also in Heiken Ashi mode)
+  // and the daily ADR% (daily real prices, value on the last trading day of the candle). Last candle when the mouse is away.
+  function paintHv(c, i) {
+    const el = c.h1.querySelector('.hv'); if (!el) return;
+    const pc = c.pc[i], ad = c.ad[i];
+    el.innerHTML = '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of the real close against the previous candle"><span class="k">Chg</span>' + fpct(pc) + '</span>' +
+      '<span title="Average daily range %, from daily real prices"><span class="k">ADR</span>' + (ad == null ? '-' : ad.toFixed(2) + '%') + '</span>';
   }
 
   function paintRow(c, i) {
+    c.hi = i; paintHv(c, i);
     const b = c.bars[i]; if (!b || !state.vals) { c.h2.innerHTML = ''; return; }
     const cls = b[4] >= b[1] ? 'up' : 'down';
-    const pc = c.pc[i];   // change of the REAL close against the previous candle's real close (also in Heiken Ashi mode)
     let h = '<div class="row2 ' + cls + '"><span class="k">' + b[0] + '</span>' +
       '<span><span class="k">O</span>' + fmt(b[1]) + '</span><span><span class="k">H</span>' + fmt(b[2]) + '</span>' +
-      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span>' +
-      '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of the real close against the previous candle"><span class="k">Chg</span>' + fpct(pc) + '</span></div>';
+      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span></div>';
     const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
       .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
     if (ev) h += '<div class="row2">' + ev + '</div>';
@@ -308,13 +316,14 @@
   }
 
   function series(s) {
+    const N = NTF[state.tf];
     const x = s[state.tf], key = state.type === 'ha' ? 'h' : 'c';
-    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]);
+    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]), ad = x.a;
     EMAS.forEach(n => { e[n] = x.e[n]; });
-    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
+    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); ad = ad.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
     EMAS.forEach(n => { e[n] = e[n].slice(-N); });
     const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));   // needs the candle before the window
-    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), e };
+    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), ad: ad.slice(-N), e };
   }
 
   function refilter() {
@@ -343,9 +352,9 @@
       ensureRsi(c);
       c.cell.style.visibility = s ? 'visible' : 'hidden';
       c.sym = s || null;
-      if (!s) { c.bars = []; c.ema = {}; c.pc = []; continue; }
+      if (!s) { c.bars = []; c.ema = {}; c.pc = []; c.ad = []; continue; }
       const d = series(s);
-      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc;
+      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad;
       c.candle.setData(d.b.map(r => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] })));
       c.vol.setData(d.b.map((r, k) => ({ time: r[0], value: d.v[k], color: r[4] >= r[1] ? UPV : DOWNV })));
       EMAS.forEach((n, k) => c.emaS[k].setData(state.ema[n] ? d.b.map((r, j) => ({ time: r[0], value: d.e[n][j] })) : []));

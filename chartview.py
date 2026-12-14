@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v3).
+chartview.py  -  local Chartview for TradingView screener exports (v4: India and US).
 
 What it does (in this order):
   1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -36,9 +36,11 @@ import pandas as pd
 # ----------------------------------------------------------------------------
 # Settings (change here)
 # ----------------------------------------------------------------------------
-CANDLES = 52          # candles shown per chart, for every timeframe
+CANDLES = 52          # default candles per chart
+CANDLES_TF = {"D": 80, "W": 60, "M": 52, "Q": 52}   # candles shown per timeframe (126 daily candles = about 6 months)
 HISTORY_YEARS = 30    # download depth. HA and EMA 200 (monthly) need a long history to settle
 RSI_FAST, RSI_SLOW = 5, 14   # RSI spread lengths (same for the higher-timeframe rail)
+ADR_LEN = 20           # days for ADR% (daily real prices): 100 * (average of high/low over ADR_LEN days - 1)
 EMAS = (10, 20, 50, 200)   # EMA lengths, computed on each timeframe's own candles
 COLORS = ("red", "orange", "yellow", "green", "blue", "purple")   # flag colors
 PORT = 8765
@@ -64,6 +66,7 @@ LIB = ROOT / "lib" / "lightweight-charts.standalone.production.js"
 OUT_HTML = OUT_DIR / "chartview.html"
 FLAGS = DATA_DIR / "flags.json"
 WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
+MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
 
 
 # ----------------------------------------------------------------------------
@@ -132,11 +135,16 @@ def read_overrides():
     return ov
 
 
+US_EXCHANGES = ("NASDAQ", "NYSE", "AMEX", "NYSEARCA", "ARCA", "BATS", "CBOE")
+
+
 def candidates(tv, overrides):
     """Yahoo tickers to try, in order."""
     if tv in overrides:
         return [overrides[tv]]
     ex, name = tv.split(":", 1)
+    if ex in US_EXCHANGES:      # US stocks: plain ticker. Class shares use "-" on Yahoo (BRK.B -> BRK-B)
+        return [name] + ([name.replace(".", "-")] if "." in name else [])
     variants = [name]
     if "_" in name:
         variants += [name.replace("_", "&"), name.replace("_", "-")]
@@ -314,7 +322,6 @@ def resample(df, tf, today):
         key = df.index.to_period("Q")
     else:
         raise ValueError(f"Unsupported timeframe: {tf}")
-
     g = df.groupby(key)
     out = g.agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"), v=("v", "sum"))
     first = pd.Series(df.index, index=df.index).groupby(key).first()
@@ -339,12 +346,12 @@ def heiken_ashi(o, h, l, c):
     return ho, hh, hl, hc
 
 
-def pack(frame, with_ha):
+def pack(frame, with_ha, cnt=CANDLES):
     """Convert the last CANDLES+1 rows to compact lists. The extra row lets the viewer hide a forming candle."""
-    f = frame.iloc[-(CANDLES + 1):]
+    f = frame.iloc[-(cnt + 1):]
     t = [d.strftime("%Y-%m-%d") for d in f.index]
     if with_ha:
-        a = np.round(np.column_stack(f_ha_cols(frame))[-(CANDLES + 1):], 2)
+        a = np.round(np.column_stack(f_ha_cols(frame))[-(cnt + 1):], 2)
     else:
         a = np.round(f[["o", "h", "l", "c"]].values.astype(float), 2)
     return [[t[i]] + a[i].tolist() for i in range(len(t))]
@@ -355,10 +362,10 @@ def f_ha_cols(frame):
                        frame["l"].values.astype(float), frame["c"].values.astype(float))
 
 
-def pack_ema(frame):
+def pack_ema(frame, cnt=CANDLES):
     """EMA on the full history of this timeframe (same recursion as TradingView), last CANDLES+1 values."""
     c = frame["c"].astype(float)
-    return {str(n): np.round(c.ewm(span=n, adjust=False).mean().values[-(CANDLES + 1):], 2).tolist() for n in EMAS}
+    return {str(n): np.round(c.ewm(span=n, adjust=False).mean().values[-(cnt + 1):], 2).tolist() for n in EMAS}
 
 
 def rsi(close, n):
@@ -393,8 +400,19 @@ def rail_codes(htf_spread, htf_periods, ltf_keys):
     return np.where(np.isnan(v), 0, np.where(v > 0, 1, -1)).astype(int)
 
 
-def tail_list(a, nd=2):
-    a = np.asarray(a, float)[-(CANDLES + 1):]
+def adr_by_bar(df, tf):
+    """ADR% from the DAILY real prices. One value per bar of the timeframe:
+    the value on the last trading day of that bar (D: that day)."""
+    adr = 100 * ((df["h"] / df["l"].replace(0, np.nan)).rolling(ADR_LEN).mean() - 1)
+    adr = adr.replace([np.inf, -np.inf], np.nan)
+    if tf == "D":
+        return adr.values
+    key = df.index.to_period({"W": "W-SUN", "M": "M", "Q": "Q"}[tf])
+    return adr.groupby(key).last().values
+
+
+def tail_list(a, nd=2, cnt=CANDLES):
+    a = np.asarray(a, float)[-(cnt + 1):]
     return [None if np.isnan(x) else round(float(x), nd) for x in a]
 
 
@@ -642,21 +660,20 @@ def build(con, symbols, issues, source_name, today, listed):
         frames = {tf: resample(df, tf, today) for tf in timeframes}
         sp = {tf: spread(frames[tf][0]["c"].values.astype(float)) for tf in frames}
         wk_key = df.index.to_period("W-SUN")
-        
-        # Rail: Daily tracks Weekly, Weekly tracks Monthly, Monthly tracks Quarterly
-        rail = {
-            "D": rail_codes(sp["W"], wk_key.unique(), wk_key),
-            "W": rail_codes(sp["M"], df.index.to_period("M").unique(), frames["W"][0].index.to_period("M")),
-            "M": [],
-            "Q": []
-        }
+        # Rail: D uses the weekly state, W uses the monthly state. M and Q have no rail.
+        rail = {"D": rail_codes(sp["W"], wk_key.unique(), wk_key),
+                "W": rail_codes(sp["M"], df.index.to_period("M").unique(), frames["W"][0].index.to_period("M")),
+                "M": [],
+                "Q": []}
         for tf in timeframes:
             fr, forming = frames[tf]
-            item[tf] = {"c": pack(fr, False), "h": pack(fr, True),
-                        "v": [float(x) for x in fr["v"].iloc[-(CANDLES + 1):].tolist()],
-                        "e": pack_ema(fr),
-                        "r": tail_list(sp[tf]),
-                        "rail": [int(x) for x in rail[tf][-(CANDLES + 1):]],
+            cnt = CANDLES_TF[tf]
+            item[tf] = {"c": pack(fr, False, cnt), "h": pack(fr, True, cnt),
+                        "v": [float(x) for x in fr["v"].iloc[-(cnt + 1):].tolist()],
+                        "e": pack_ema(fr, cnt),
+                        "r": tail_list(sp[tf], 2, cnt),
+                        "a": tail_list(adr_by_bar(df, tf), 2, cnt),
+                        "rail": [int(x) for x in rail[tf][-(cnt + 1):]],
                         "f": 1 if forming else 0}
         items.append(item)
 
@@ -665,7 +682,7 @@ def build(con, symbols, issues, source_name, today, listed):
             issues.append({"tv": tv, "kind": "stale", "msg": "last candle is %s, market data goes to %s" % (ld, market_last)})
 
     payload = {
-        "meta": {"candles": CANDLES, "asof": str(market_last) if market_last else "",
+        "meta": {"market": MARKET, "candles": CANDLES_TF, "asof": str(market_last) if market_last else "",
                  "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "source": source_name,
                  "total": len(listed), "shown": len(items)},
         "symbols": items,
@@ -692,9 +709,21 @@ def main():
     ap.add_argument("--backup", action="store_true", help="back up data now (to backup_dir) and exit")
     ap.add_argument("--restore", action="store_true", help="restore the newest backup into data/ and exit")
     ap.add_argument("--backup-dir", help="backup folder (default: backup_dir in config.json)")
+    ap.add_argument("--market", default="", help="separate data set, for example: us (uses data_us, input_us, output_us)")
     a = ap.parse_args()
-    global BACKUP_DIR
+    global BACKUP_DIR, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, FLAGS, WATCH, MARKET
+    m = re.sub(r"[^a-z0-9_-]", "", a.market.lower())
+    if m:
+        MARKET = m
+        INPUT_DIR, DATA_DIR, OUT_DIR = REPO / ("input_" + m), REPO / ("data_" + m), ROOT / ("output_" + m)
+        OUT_HTML, DB = OUT_DIR / "chartview.html", DATA_DIR / "prices.sqlite"
+        OVERRIDES, FLAGS, WATCH = DATA_DIR / "symbol_overrides.csv", DATA_DIR / "flags.json", DATA_DIR / "watchlists.json"
+        INPUT_DIR.mkdir(exist_ok=True)
+        print("Market: %s  (data folder: %s)" % (m, DATA_DIR.name))
     BACKUP_DIR = get_backup_dir(a.backup_dir)
+    if m and BACKUP_DIR:
+        BACKUP_DIR = BACKUP_DIR / m
+        BACKUP_DIR.mkdir(exist_ok=True)
     if a.backup or a.restore:
         if not BACKUP_DIR:
             sys.exit("No usable backup folder. Set backup_dir in config.json or use --backup-dir.")
