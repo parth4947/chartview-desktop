@@ -48,6 +48,19 @@
   .grp button .dot:last-child { margin-right:0; }
   .flag { pointer-events:auto; cursor:pointer; margin-left:8px; display:inline-flex; vertical-align:middle; }
   .flag.off { opacity:.35; cursor:not-allowed; }
+  .wl { pointer-events:auto; cursor:pointer; margin-left:5px; display:inline-flex; vertical-align:middle; }
+  .wl.off { opacity:.35; cursor:not-allowed; }
+  .sel { border:0; background:var(--soft); color:var(--fg); padding:6px 8px; border-radius:6px; font:inherit; cursor:pointer; max-width:190px; }
+  .sel.on { color:var(--accent); font-weight:600; }
+  #rhw { display:flex; align-items:center; gap:6px; background:var(--soft); border-radius:6px; padding:3px 9px; }
+  #rhw input { width:84px; margin:0; accent-color:var(--accent); }
+  #rhv { min-width:30px; color:var(--muted); font-variant-numeric:tabular-nums; font-size:12px; }
+  #wlp { position:fixed; display:none; z-index:30; min-width:200px; max-width:280px; background:#fff; border:1px solid var(--line);
+    border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.14); padding:6px; }
+  #wlp .h { color:var(--muted); font-size:11px; padding:2px 6px 4px; }
+  #wlp label { display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:5px; cursor:pointer; }
+  #wlp label:hover, #wlp .new:hover { background:var(--soft); }
+  #wlp .new { padding:5px 6px; border-radius:5px; cursor:pointer; color:var(--accent); border-top:1px solid var(--soft); margin-top:4px; }
   #pal { position:fixed; display:none; z-index:30; gap:6px; align-items:center; background:#fff; border:1px solid var(--line);
     border-radius:8px; box-shadow:0 6px 24px rgba(0,0,0,.14); padding:6px 8px; }
   #pal button { width:22px; height:22px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px var(--line); cursor:pointer; padding:0; }
@@ -69,6 +82,7 @@
       <button data-tf="D" title="Daily (key D)">D</button>
       <button data-tf="W" title="Weekly (key W)">W</button>
       <button data-tf="M" title="Monthly (key M)">M</button>
+      <button data-tf="Q" title="Quarterly (key Q)">Q</button>
     </div>
     <span class="lbl">Chart</span>
     <div class="grp" id="g-type">
@@ -90,10 +104,18 @@
       <button data-ema="200" title="EMA 200 (key 4)"><i class="dot" style="background:#2e7d32"></i>200</button>
     </div>
     <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
+    <span id="rhw" title="Height of the RSI pane in every chart (keys [ and ])"><span class="lbl" style="margin:0">RSI height</span><input type="range" id="rh" min="10" max="50" step="5"><span id="rhv"></span></span>
+    <button class="btn" id="b-vals" title="Show or hide the OHLC, EMA and RSI values in all legends. Price and change stay (key S)">Values</button>
     <span class="lbl">View</span>
     <div class="grp" id="g-view">
       <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
       <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
+    </div>
+    <select class="sel" id="s-wl" title="Your custom watchlists. They stay when you change the input file."></select>
+    <div class="grp" id="g-wl">
+      <button id="b-wl-ren" title="Rename this watchlist">Rename</button>
+      <button id="b-wl-del" title="Delete this watchlist (the stocks stay in other lists and keep their flags)">Delete list</button>
+      <button id="b-wl-exp" title="Download this watchlist as a TradingView watchlist file">Export watchlist</button>
     </div>
     <div class="grp" id="g-fc"></div>
     <button class="btn" id="b-export" title="Download the flagged stocks as a TradingView watchlist file">Export flags</button>
@@ -111,6 +133,7 @@
   <div id="wrap"><div id="grid"></div><div id="empty"></div></div>
   <div id="issues"></div>
   <div id="pal"></div>
+  <div id="wlp"></div>
   <div id="toast"></div>
 </div>
 
@@ -124,28 +147,32 @@
   const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2], '2x3': [2, 3] };
   let PER = 4;
   const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
-  const TFNAME = { D: '1D', W: '1W', M: '1M' };
+  const TFNAME = { D: '1D', W: '1W', M: '1M', Q: '3M' };
   const EMAS = [10, 20, 50, 200];
   const ECOL = { 10: '#000000', 20: '#2962ff', 50: '#e53935', 200: '#2e7d32' };
   const EW = { 10: 1, 20: 1, 50: 2, 200: 2 };
   const FC = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
   const FHEX = { red: '#f23645', orange: '#ff9800', yellow: '#fbc02d', green: '#089981', blue: '#2962ff', purple: '#9c27b0' };
 
-  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', fc: 'all', layout: '2x2', rsi: true, ema: { 10: false, 20: false, 50: true, 200: false } };
+  const RAIL_TOP = 0.93;   // rail band height = (1 - RAIL_TOP) of the RSI pane. Raise it (0.95) for a thinner rail.
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false } };
   try {
     const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
     Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}) });
   } catch (e) {}
-  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, fc: state.fc, layout: state.layout, rsi: state.rsi, ema: state.ema })); } catch (e) {} }
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema })); } catch (e) {} }
 
-  let flags = {}, flagsOK = false, cur = [], pages = 1;
-  const grid = document.getElementById('grid'), pal = document.getElementById('pal');
+  let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1;
+  const byTv = new Map(syms.map(s => [s.tv, s]));
+  const esc = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const grid = document.getElementById('grid'), pal = document.getElementById('pal'), wlp = document.getElementById('wlp');
   const cells = [];
 
   const fmt = x => (x == null ? '-' : x.toFixed(2));
   const pad = n => String(n).padStart(2, '0');
   const fmtTime = t => (typeof t === 'string' ? t : t.year + '-' + pad(t.month) + '-' + pad(t.day));
   const cap = s => s[0].toUpperCase() + s.slice(1);
+  const fpct = x => (x == null ? '-' : (x >= 0 ? '+' : '') + x.toFixed(2) + '%');
   function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 2600); }
 
   function flagSvg(col) {
@@ -153,6 +180,12 @@
     return '<svg width="15" height="15" viewBox="0 0 16 16"><path d="M3 1.5v13" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round" fill="none"/>' +
       '<path d="M3.8 2.5h9l-2.2 3.2 2.2 3.2h-9z" fill="' + (col ? c : 'none') + '" stroke="' + c + '" stroke-width="1.3" stroke-linejoin="round"/></svg>';
   }
+
+  function wlSvg(on) {
+    const c = on ? '#2962ff' : '#9aa0ad';
+    return '<svg width="14" height="15" viewBox="0 0 14 16"><path d="M2.5 1.5h9v13l-4.5-3.4-4.5 3.4z" fill="' + (on ? c : 'none') + '" stroke="' + c + '" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  }
+  const inLists = tv => wls.filter(l => l.symbols.indexOf(tv) >= 0).map(l => l.name);
 
   for (let i = 0; i < MAXC; i++) {
     const cell = document.createElement('div'); cell.className = 'cell';
@@ -183,7 +216,7 @@
       color: ECOL[n], lineWidth: EW[n], priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
     }));
 
-    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [] };
+    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [] };
     chart.subscribeCrosshairMove(p => {
       let idx = -1;
       if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
@@ -213,19 +246,26 @@
         color: LIME, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
       }, 1);
-      line.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.22 } });
+      line.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 1 - RAIL_TOP + 0.08 } });
       line.createPriceLine({ price: 0, color: '#9aa0ad', lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
       const rail = c.chart.addSeries(LW.HistogramSeries, {
         priceScaleId: 'rail', priceLineVisible: false, lastValueVisible: false,
         autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }),
       }, 1);
-      rail.priceScale().applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
+      rail.priceScale().applyOptions({ scaleMargins: { top: RAIL_TOP, bottom: 0 } });
       c.rs = { line, rail };
-      const p = c.chart.panes();
-      p[0].setStretchFactor(3); p[1].setStretchFactor(1);
+      applyRsiH(c);
     } else if (!state.rsi && c.rs) {
       c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null;
     }
+  }
+
+  // one global RSI pane height (percent of the chart), applied to every chart at once
+  function applyRsiH(c) {
+    if (!c.rs) return;
+    const p = c.chart.panes();
+    if (p.length < 2) return;
+    p[0].setStretchFactor(100 - state.rh); p[1].setStretchFactor(state.rh);
   }
 
   function applyRange(c) {
@@ -239,20 +279,23 @@
     const url = 'https://in.tradingview.com/chart/?symbol=' + encodeURIComponent(s.tv);
     const chg = s.chg == null ? '' : (s.chg >= 0 ? '+' : '') + s.chg.toFixed(2) + '%';
     const chgCls = s.chg != null && s.chg < 0 ? 'down' : 'up';
-    const fl = flags[s.tv];
+    const fl = flags[s.tv], il = inLists(s.tv);
     c.h1.innerHTML = '<a href="' + url + '" target="_blank" rel="noopener" title="Open in TradingView">' + s.s + '</a>' +
       '<span class="meta">' + s.ex + ' &middot; ' + TFNAME[state.tf] + ' &middot; ' + (state.type === 'ha' ? 'Heiken Ashi' : 'Candles') + '</span>' +
       '<span class="px ' + chgCls + '">' + fmt(s.last) + ' ' + chg + '</span>' +
       '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
-      (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change)' : 'Add flag') : 'Flags need the local server: start with run.bat or open.bat') + '">' + flagSvg(fl) + '</span>';
+      (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change or clear)' : 'Quick flag with ' + state.dc + ' (click). Right-click or Shift+click: pick another color') : 'Flags need the local server: start with run.bat or open.bat') + '">' + flagSvg(fl) + '</span>' +
+      '<span class="wl' + (wlOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' + (wlOK ? (il.length ? 'In watchlists: ' + esc(il.join(', ')) : 'Add to a watchlist') : 'Watchlists need the local server: start with run.bat or open.bat') + '">' + wlSvg(il.length > 0) + '</span>';
   }
 
   function paintRow(c, i) {
-    const b = c.bars[i]; if (!b) { c.h2.innerHTML = ''; return; }
+    const b = c.bars[i]; if (!b || !state.vals) { c.h2.innerHTML = ''; return; }
     const cls = b[4] >= b[1] ? 'up' : 'down';
+    const pc = c.pc[i];   // change of the REAL close against the previous candle's real close (also in Heiken Ashi mode)
     let h = '<div class="row2 ' + cls + '"><span class="k">' + b[0] + '</span>' +
       '<span><span class="k">O</span>' + fmt(b[1]) + '</span><span><span class="k">H</span>' + fmt(b[2]) + '</span>' +
-      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span></div>';
+      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span>' +
+      '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of the real close against the previous candle"><span class="k">Chg</span>' + fpct(pc) + '</span></div>';
     const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
       .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
     if (ev) h += '<div class="row2">' + ev + '</div>';
@@ -266,16 +309,21 @@
 
   function series(s) {
     const x = s[state.tf], key = state.type === 'ha' ? 'h' : 'c';
-    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail;
+    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]);
     EMAS.forEach(n => { e[n] = x.e[n]; });
-    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
+    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
     EMAS.forEach(n => { e[n] = e[n].slice(-N); });
-    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), e };
+    const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));   // needs the candle before the window
+    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), e };
   }
 
   function refilter() {
+    if (state.view === 'wl' && !wls.some(l => l.name === state.wl)) state.view = 'list';
     if (state.view === 'list') cur = syms.filter(s => !s.x);
-    else {
+    else if (state.view === 'wl') {
+      const l = wls.find(l => l.name === state.wl);
+      cur = l ? l.symbols.map(t => byTv.get(t)).filter(Boolean) : [];
+    } else {
       cur = syms.filter(s => flags[s.tv] && (state.fc === 'all' || flags[s.tv] === state.fc));
       if (state.fc === 'all') cur.sort((a, b) => FC.indexOf(flags[a.tv]) - FC.indexOf(flags[b.tv]));
     }
@@ -295,14 +343,19 @@
       ensureRsi(c);
       c.cell.style.visibility = s ? 'visible' : 'hidden';
       c.sym = s || null;
-      if (!s) { c.bars = []; c.ema = {}; continue; }
+      if (!s) { c.bars = []; c.ema = {}; c.pc = []; continue; }
       const d = series(s);
-      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl;
+      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc;
       c.candle.setData(d.b.map(r => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] })));
       c.vol.setData(d.b.map((r, k) => ({ time: r[0], value: d.v[k], color: r[4] >= r[1] ? UPV : DOWNV })));
       EMAS.forEach((n, k) => c.emaS[k].setData(state.ema[n] ? d.b.map((r, j) => ({ time: r[0], value: d.e[n][j] })) : []));
       if (c.rs) {
-        c.rs.line.setData(d.b.map((row, j) => d.r[j] == null ? { time: row[0] } : { time: row[0], value: d.r[j], color: d.r[j] > 0 ? LIME : RSIRED }));
+        // the library colors the segment that STARTS at a point, so each point takes the color of the NEXT point
+        c.rs.line.setData(d.b.map((row, j) => {
+          const v = d.r[j]; if (v == null) return { time: row[0] };
+          const ref = d.r[j + 1] == null ? v : d.r[j + 1];
+          return { time: row[0], value: v, color: ref > 0 ? LIME : RSIRED };
+        }));
         c.rs.rail.setData(d.rl.length ? d.b.map((row, j) => ({ time: row[0], value: 1, color: RAILC[d.rl[j]] })) : []);
       }
       applyRange(c);
@@ -310,13 +363,19 @@
     }
     const emp = document.getElementById('empty');
     emp.style.display = cur.length ? 'none' : 'flex';
-    emp.textContent = state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.' : 'No symbols with data.';
+    emp.textContent = state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.'
+      : state.view === 'wl' ? 'This watchlist has no stocks with data. Click the bookmark icon on a chart to add one.' : 'No symbols with data.';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
     document.querySelectorAll('#g-ema button').forEach(b => b.classList.toggle('on', !!state.ema[b.dataset.ema]));
     document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
     document.querySelectorAll('#g-layout button').forEach(b => b.classList.toggle('on', b.dataset.layout === state.layout));
     document.getElementById('b-rsi').classList.toggle('on', state.rsi);
+    document.getElementById('b-vals').classList.toggle('on', state.vals);
+    document.getElementById('rhw').style.display = state.rsi ? '' : 'none';
+    document.getElementById('rh').value = state.rh; document.getElementById('rhv').textContent = state.rh + '%';
+    document.getElementById('g-wl').style.display = state.view === 'wl' ? '' : 'none';
+    paintWlSel();
     document.getElementById('g-fc').style.display = state.view === 'flag' ? '' : 'none';
     document.getElementById('b-export').style.display = state.view === 'flag' ? '' : 'none';
     document.getElementById('b-forming').classList.toggle('on', state.forming);
@@ -334,7 +393,19 @@
   function go(p) { state.page = Math.min(pages - 1, Math.max(0, p)); render(); }
   function setTf(t) { state.tf = t; render(); }
   function setType(t) { state.type = t; render(); }
-  function setView(v) { state.view = v; state.page = 0; refilter(); render(); }
+  function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; state.page = 0; refilter(); render(); }
+  function viewCycle() {
+    const seq = [['list'], ['flag']].concat(wls.map(l => ['wl', l.name]));
+    let k = seq.findIndex(q => q[0] === state.view && (q[0] !== 'wl' || q[1] === state.wl));
+    const nx = seq[(k + 1) % seq.length]; setView(nx[0], nx[1]);
+  }
+  function toggleVals() { state.vals = !state.vals; render(); }
+  function setRh(v) {
+    state.rh = Math.max(10, Math.min(50, Math.round(v)));
+    cells.forEach(applyRsiH);
+    document.getElementById('rh').value = state.rh; document.getElementById('rhv').textContent = state.rh + '%';
+    save();
+  }
   function setLayout(l) {
     const first = state.page * PER;
     state.layout = l; applyLayout();
@@ -351,6 +422,9 @@
   document.querySelectorAll('#g-layout button').forEach(b => b.onclick = () => setLayout(b.dataset.layout));
   document.getElementById('b-rsi').onclick = toggleRsi;
   document.querySelectorAll('#g-view button').forEach(b => b.onclick = () => setView(b.dataset.view));
+  document.getElementById('b-vals').onclick = toggleVals;
+  document.getElementById('rh').oninput = e => setRh(+e.target.value);
+  document.getElementById('rh').onchange = e => e.target.blur();
   document.getElementById('g-fc').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     state.fc = b.dataset.fc; state.page = 0; refilter(); render();
@@ -361,25 +435,125 @@
 
   // flags
   pal.innerHTML = FC.map(c => '<button data-c="' + c + '" title="' + cap(c) + '" style="background:' + FHEX[c] + '"></button>').join('') + '<button class="clr" data-c="">Clear</button>';
-  grid.addEventListener('click', e => {
-    const f = e.target.closest('.flag'); if (!f) return;
-    e.stopPropagation();
-    if (!flagsOK) { toast('Flags need the local server. Start the page with run.bat or open.bat.'); return; }
+  function openPal(f) {
     const r = f.getBoundingClientRect();
+    wlp.style.display = 'none';
     pal.dataset.cell = f.dataset.cell;
     pal.style.display = 'flex';
     pal.style.left = Math.min(r.left, innerWidth - pal.offsetWidth - 8) + 'px';
     pal.style.top = (r.bottom + 6) + 'px';
-  });
+  }
+  // click on an unflagged stock: quick flag with the default color. Click on a flagged stock: palette (change or clear).
+  // Right-click or Shift+click: palette. A color picked in the palette becomes the new default.
+  function onFlag(e, alt) {
+    const f = e.target.closest('.flag'); if (!f) return false;
+    e.stopPropagation(); e.preventDefault();
+    if (!flagsOK) { toast('Flags need the local server. Start the page with run.bat or open.bat.'); return true; }
+    const c = cells[+f.dataset.cell]; if (!c || !c.sym) return true;
+    if (alt || flags[c.sym.tv]) { openPal(f); return true; }
+    flags[c.sym.tv] = state.dc;
+    saveFlags(); paintHead(c); paintChips(); paintStatus();
+    toast(c.sym.s + ' flagged ' + state.dc + '. Click the flag again to change or clear.');
+    return true;
+  }
+  grid.addEventListener('click', e => { if (onFlag(e, e.shiftKey)) return; onList(e); });
+  grid.addEventListener('contextmenu', e => { onFlag(e, true); });
   pal.addEventListener('click', e => {
     e.stopPropagation();
     const b = e.target.closest('button'); if (!b) return;
     const c = cells[+pal.dataset.cell]; if (!c || !c.sym) return;
-    if (b.dataset.c) flags[c.sym.tv] = b.dataset.c; else delete flags[c.sym.tv];
+    if (b.dataset.c) { flags[c.sym.tv] = b.dataset.c; state.dc = b.dataset.c; save(); } else delete flags[c.sym.tv];
     pal.style.display = 'none';
     saveFlags(); paintHead(c); paintChips(); paintStatus();
   });
-  document.addEventListener('click', () => { pal.style.display = 'none'; });
+  document.addEventListener('click', () => { pal.style.display = 'none'; wlp.style.display = 'none'; });
+
+  function saveWl() {
+    if (!wlOK) return;
+    fetch('/api/watchlists', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lists: wls }) })
+      .then(r => { if (!r.ok) throw 0; }).catch(() => { toast('Could not save watchlists. Is the Chartview window still open?'); });
+  }
+  function cleanName(n) { return String(n || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40).trim(); }
+  function askName(msg, init) {
+    const n = cleanName(prompt(msg, init || '')); if (!n) return null;
+    if (wls.some(l => l.name.toLowerCase() === n.toLowerCase() && l.name !== init)) { toast('A watchlist named "' + n + '" exists already'); return null; }
+    return n;
+  }
+  function paintWlSel() {
+    const sel = document.getElementById('s-wl');
+    sel.style.display = wlOK ? '' : 'none';
+    sel.innerHTML = '<option value="">Watchlists (' + wls.length + ')</option>' +
+      wls.map((l, k) => '<option value="' + k + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('') +
+      '<option value="+">+ New watchlist...</option>';
+    const k = state.view === 'wl' ? wls.findIndex(l => l.name === state.wl) : -1;
+    sel.value = k >= 0 ? String(k) : '';
+    sel.classList.toggle('on', k >= 0);
+  }
+  document.getElementById('s-wl').onchange = e => {
+    const v = e.target.value; e.target.blur();
+    if (v === '+') {
+      const n = askName('Name of the new watchlist:'); 
+      if (n) { wls.push({ name: n, symbols: [] }); saveWl(); setView('wl', n); toast('Watchlist "' + n + '" created. Add stocks with the bookmark icon on a chart.'); }
+      else paintWlSel();
+    } else if (v === '') setView('list');
+    else setView('wl', wls[+v].name);
+  };
+  document.getElementById('b-wl-ren').onclick = () => {
+    const l = wls.find(l => l.name === state.wl); if (!l) return;
+    const n = askName('New name:', l.name); if (!n) return;
+    l.name = n; state.wl = n; saveWl(); render();
+  };
+  document.getElementById('b-wl-del').onclick = () => {
+    const k = wls.findIndex(l => l.name === state.wl); if (k < 0) return;
+    if (!confirm('Delete the watchlist "' + wls[k].name + '" (' + wls[k].symbols.length + ' stocks)?\nThe stocks and their flags are not deleted.')) return;
+    wls.splice(k, 1); saveWl(); setView('list');
+  };
+  document.getElementById('b-wl-exp').onclick = () => {
+    const l = wls.find(l => l.name === state.wl); if (!l || !l.symbols.length) { toast('Nothing to export'); return; }
+    const head = l.name.replace(/[,#\r\n]/g, ' ').trim();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([['###' + head].concat(l.symbols).join(',')], { type: 'text/plain' }));
+    a.download = 'chartview_list_' + (head.replace(/[^A-Za-z0-9_-]+/g, '_') || 'list') + '_' + DATA.meta.generated.slice(0, 10) + '.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast(l.symbols.length + ' symbols exported. In TradingView: watchlist menu, Import list.');
+  };
+  // bookmark icon: a popover with one checkbox per watchlist
+  function onList(e) {
+    const w = e.target.closest('.wl'); if (!w) return false;
+    e.stopPropagation();
+    if (!wlOK) { toast('Watchlists need the local server. Start the page with run.bat or open.bat.'); return true; }
+    const c = cells[+w.dataset.cell]; if (!c || !c.sym) return true;
+    wlp.dataset.cell = w.dataset.cell;
+    paintWlp(c);
+    const r = w.getBoundingClientRect();
+    pal.style.display = 'none'; wlp.style.display = 'block';
+    wlp.style.left = Math.min(r.left, innerWidth - wlp.offsetWidth - 8) + 'px';
+    wlp.style.top = (r.bottom + 6) + 'px';
+    return true;
+  }
+  function paintWlp(c) {
+    const tv = c.sym.tv;
+    wlp.innerHTML = '<div class="h">' + esc(c.sym.s) + ' in watchlists</div>' +
+      wls.map((l, k) => '<label><input type="checkbox" data-k="' + k + '"' + (l.symbols.indexOf(tv) >= 0 ? ' checked' : '') + '>' + esc(l.name) + '</label>').join('') +
+      '<div class="new">+ New watchlist with this stock</div>';
+  }
+  wlp.addEventListener('click', e => {
+    e.stopPropagation();
+    const c = cells[+wlp.dataset.cell]; if (!c || !c.sym) return;
+    const tv = c.sym.tv;
+    if (e.target.closest('.new')) {
+      const n = askName('Name of the new watchlist:'); if (!n) return;
+      wls.push({ name: n, symbols: [tv] }); saveWl(); wlp.style.display = 'none';
+      paintHead(c); paintWlSel(); toast(c.sym.s + ' added to "' + n + '"');
+      return;
+    }
+    const cb = e.target.closest('input[data-k]'); if (!cb) return;
+    const l = wls[+cb.dataset.k], at = l.symbols.indexOf(tv), nm = c.sym.s;
+    if (cb.checked && at < 0) l.symbols.push(tv); else if (!cb.checked && at >= 0) l.symbols.splice(at, 1);
+    saveWl(); paintHead(c); paintWlSel();
+    if (state.view === 'wl' && l.name === state.wl && !cb.checked) { wlp.style.display = 'none'; refilter(); render(); toast(nm + ' removed from "' + l.name + '"'); }
+  });
 
   function saveFlags() {
     fetch('/api/flags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(flags) })
@@ -417,6 +591,8 @@
   // keyboard
   document.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type === 'range'))) return;   // the control keeps its own keys
     const k = e.key;
     if (k === 'ArrowRight' || k === 'PageDown') go(state.page + 1);
     else if (k === 'ArrowLeft' || k === 'PageUp') go(state.page - 1);
@@ -425,14 +601,18 @@
     else if (k === 'd' || k === 'D') setTf('D');
     else if (k === 'w' || k === 'W') setTf('W');
     else if (k === 'm' || k === 'M') setTf('M');
-    else if (k === 'h' || k === 'H') setType('ha');
-    else if (k === 'c' || k === 'C') setType('c');
+    else if (k === 'q' || k === 'Q') setTf('Q');
+    else if (k === 'h' || k === 'H' || k === 'ArrowDown') { e.preventDefault(); setType('ha'); }
+    else if (k === 'c' || k === 'C' || k === 'ArrowUp') { e.preventDefault(); setType('c'); }
     else if (k === 'f' || k === 'F') { state.forming = !state.forming; render(); }
-    else if (k === 'v' || k === 'V') setView(state.view === 'list' ? 'flag' : 'list');
+    else if (k === 'v' || k === 'V') viewCycle();
+    else if (k === 's' || k === 'S') toggleVals();
+    else if (k === '[') setRh(state.rh - 5);
+    else if (k === ']') setRh(state.rh + 5);
     else if (k >= '1' && k <= '4') toggleEma(EMAS[+k - 1]);
     else if (k === 'r' || k === 'R') toggleRsi();
     else if (k === 'g' || k === 'G') { const ks = Object.keys(LAYOUTS); setLayout(ks[(ks.indexOf(state.layout) + 1) % ks.length]); }
-    else if (k === 'Escape') pal.style.display = 'none';
+    else if (k === 'Escape') { pal.style.display = 'none'; wlp.style.display = 'none'; }
     else if (k === '/') { e.preventDefault(); q.focus(); q.select(); }
     else return;
     if (k.startsWith('Arrow') || k.startsWith('Page')) e.preventDefault();
@@ -448,9 +628,11 @@
     '<tr><td><b>' + i.tv + '</b></td><td><span class="tag t-' + i.kind + '">' + i.kind + '</span></td><td>' + i.msg + '</td></tr>').join('') + '</table>';
 
   // start: load flags from the local server, then draw
-  fetch('/api/flags').then(r => (r.ok ? r.json() : Promise.reject())).then(f => { flags = f; flagsOK = true; })
-    .catch(() => { flagsOK = false; })
-    .then(() => { refilter(); render(); });
+  const gj = u => fetch(u).then(r => (r.ok ? r.json() : Promise.reject()));
+  Promise.all([
+    gj('/api/flags').then(f => { flags = f; flagsOK = true; }).catch(() => { flagsOK = false; }),
+    gj('/api/watchlists').then(w => { wls = w.lists || []; wlOK = true; }).catch(() => { wlOK = false; }),
+  ]).then(() => { refilter(); render(); });
 })();
 </script>
 </body>

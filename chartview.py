@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports.
+chartview.py  -  local Chartview for TradingView screener exports (v3).
 
 What it does (in this order):
   1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -45,6 +45,9 @@ PORT = 8765
 OVERLAP_DAYS = 14     # every update re-downloads this many days to detect splits and bonus issues
 SPLIT_TOL = 0.005     # if an old close changes by more than 0.5 percent, rebuild that symbol
 STALE_DAYS = 7        # a symbol this many days behind the newest data is reported as stale
+MAX_LISTS = 60        # custom watchlists (v3)
+NAME_MAX = 40         # longest watchlist name
+MAX_SYMS = 5000       # most symbols in one watchlist
 WORKERS = 4           # parallel downloads. Lower this if Yahoo blocks you
 
 ROOT = Path(__file__).resolve().parent     # this version folder (code only)
@@ -60,6 +63,7 @@ TEMPLATE = ROOT / "template.html"
 LIB = ROOT / "lib" / "lightweight-charts.standalone.production.js"
 OUT_HTML = OUT_DIR / "chartview.html"
 FLAGS = DATA_DIR / "flags.json"
+WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
 
 
 # ----------------------------------------------------------------------------
@@ -302,7 +306,15 @@ def resample(df, tf, today):
     last_date = df.index[-1].date()
     if tf == "D":
         return df, False
-    key = df.index.to_period("W-SUN") if tf == "W" else df.index.to_period("M")
+    if tf == "W":
+        key = df.index.to_period("W-SUN")
+    elif tf == "M":
+        key = df.index.to_period("M")
+    elif tf == "Q":
+        key = df.index.to_period("Q")
+    else:
+        raise ValueError(f"Unsupported timeframe: {tf}")
+
     g = df.groupby(key)
     out = g.agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"), v=("v", "sum"))
     first = pd.Series(df.index, index=df.index).groupby(key).first()
@@ -407,6 +419,52 @@ def write_flags(d):
     tmp.replace(FLAGS)
 
 
+def clean_watchlists(d):
+    """Validate watchlists. Shape: {"lists": [{"name": str, "symbols": ["NSE:AAA", ...]}, ...]}."""
+    out, seen = [], set()
+    lists = d.get("lists", []) if isinstance(d, dict) else []
+    if not isinstance(lists, list):
+        lists = []
+    for it in lists[:MAX_LISTS]:
+        if not isinstance(it, dict):
+            continue
+        name = re.sub(r"[\x00-\x1f]", "", str(it.get("name", ""))).strip()[:NAME_MAX].strip()
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        syms, have = [], set()
+        raw = it.get("symbols", [])
+        for t in (raw if isinstance(raw, list) else [])[:MAX_SYMS]:
+            if isinstance(t, str) and TV_RE.match(t) and t not in have:
+                have.add(t)
+                syms.append(t)
+        out.append({"name": name, "symbols": syms})
+    return {"lists": out}
+
+
+def read_watchlists():
+    try:
+        return clean_watchlists(json.loads(WATCH.read_text(encoding="utf-8")))
+    except Exception:
+        return {"lists": []}
+
+
+def write_watchlists(d):
+    DATA_DIR.mkdir(exist_ok=True)
+    if WATCH.exists():                      # one step of undo, in case a bad save ever happens
+        try:
+            shutil.copy2(WATCH, WATCH.with_suffix(".bak"))
+        except OSError:
+            pass
+    tmp = WATCH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    tmp.replace(WATCH)
+
+
+def watch_symbols():
+    return [t for l in read_watchlists()["lists"] for t in l["symbols"]]
+
+
 BACKUP_DIR = None
 
 
@@ -438,6 +496,15 @@ def mirror_flags():
             pass
 
 
+def mirror_watchlists():
+    """Same for the custom watchlists."""
+    if BACKUP_DIR and WATCH.exists():
+        try:
+            shutil.copy2(WATCH, BACKUP_DIR / "watchlists_latest.json")
+        except OSError:
+            pass
+
+
 def do_backup(bdir):
     keep = max(1, int(load_config().get("backup_keep", 5)))
     stamp = date.today().isoformat()
@@ -459,6 +526,11 @@ def do_backup(bdir):
         shutil.copy2(FLAGS, bdir / ("flags_%s.json" % stamp))
         for old in sorted(bdir.glob("flags_2*.json"))[:-30]:
             old.unlink()
+    if WATCH.exists():
+        shutil.copy2(WATCH, bdir / "watchlists_latest.json")
+        shutil.copy2(WATCH, bdir / ("watchlists_%s.json" % stamp))
+        for old in sorted(bdir.glob("watchlists_2*.json"))[:-30]:
+            old.unlink()
     for ov in (OVERRIDES, OVERRIDES_OLD):
         if ov.exists():
             shutil.copy2(ov, bdir / "symbol_overrides.csv")
@@ -474,7 +546,7 @@ def do_restore(bdir):
     DATA_DIR.mkdir(exist_ok=True)
     with gzip.open(files[-1], "rb") as g, open(DB, "wb") as f:
         shutil.copyfileobj(g, f, 1 << 20)
-    for name, dest in (("flags_latest.json", FLAGS), ("symbol_overrides.csv", OVERRIDES)):
+    for name, dest in (("flags_latest.json", FLAGS), ("watchlists_latest.json", WATCH), ("symbol_overrides.csv", OVERRIDES)):
         if (bdir / name).exists() and not dest.exists():
             shutil.copy2(bdir / name, dest)
     print("Restored %s into %s" % (files[-1].name, DATA_DIR))
@@ -495,18 +567,28 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, OUT_HTML.read_bytes(), "text/html; charset=utf-8")
         elif p == "/api/flags":
             self._send(200, json.dumps(read_flags()).encode(), "application/json")
+        elif p == "/api/watchlists":
+            self._send(200, json.dumps(read_watchlists()).encode(), "application/json")
         else:
             self._send(404)
 
     def do_POST(self):
         port = self.server.server_port
         origin = self.headers.get("Origin")
-        if self.path != "/api/flags" or (origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port)):
+        if self.path not in ("/api/flags", "/api/watchlists") or \
+                (origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port)):
             return self._send(403)
         try:
-            d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
-            mirror_flags()
+            n = int(self.headers.get("Content-Length", 0))
+            if n > 4_000_000:
+                return self._send(413)
+            d = json.loads(self.rfile.read(n))
+            if self.path == "/api/flags":
+                write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
+                mirror_flags()
+            else:
+                write_watchlists(clean_watchlists(d))
+                mirror_watchlists()
             self._send(200, b"{}", "application/json")
         except Exception:
             self._send(400)
@@ -520,9 +602,12 @@ def serve(port, open_browser):
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
-        print("\nChartview is already running on port %d. The open browser tab shows the new build after a refresh (F5)." % port)
-        if open_browser:
-            webbrowser.open(url)
+        print("\n" + "!" * 70)
+        print("PORT %d IS BUSY. Another Chartview window is still running (maybe an older version)." % port)
+        print("That window serves ITS OWN page, so a browser tab would show the OLD version, not this build.")
+        print("Fix: close the other black window (or press Ctrl+C in it), then run this again.")
+        print("This build is saved in: %s" % OUT_HTML)
+        print("!" * 70)
         return
     print("\nChartview is running at %s" % url)
     print("Keep this window open while you work. Close it to stop. To open the page again later, double-click open.bat.")
@@ -553,13 +638,19 @@ def build(con, symbols, issues, source_name, today, listed):
         item = {"tv": tv, "ex": ex, "s": name, "yf": row[0] if row else "", "x": 0 if tv in listed else 1,
                 "last": round(float(df["c"].iloc[-1]), 2),
                 "chg": round(float(df["c"].iloc[-1] / df["c"].iloc[-2] - 1) * 100, 2) if len(df) > 1 else None}
-        frames = {tf: resample(df, tf, today) for tf in ("D", "W", "M")}
+        timeframes = ("D", "W", "M", "Q")
+        frames = {tf: resample(df, tf, today) for tf in timeframes}
         sp = {tf: spread(frames[tf][0]["c"].values.astype(float)) for tf in frames}
         wk_key = df.index.to_period("W-SUN")
-        rail = {"D": rail_codes(sp["W"], wk_key.unique(), wk_key),
-                "W": rail_codes(sp["M"], df.index.to_period("M").unique(), frames["W"][0].index.to_period("M")),
-                "M": []}
-        for tf in ("D", "W", "M"):
+        
+        # Rail: Daily tracks Weekly, Weekly tracks Monthly, Monthly tracks Quarterly
+        rail = {
+            "D": rail_codes(sp["W"], wk_key.unique(), wk_key),
+            "W": rail_codes(sp["M"], df.index.to_period("M").unique(), frames["W"][0].index.to_period("M")),
+            "M": [],
+            "Q": []
+        }
+        for tf in timeframes:
             fr, forming = frames[tf]
             item[tf] = {"c": pack(fr, False), "h": pack(fr, True),
                         "v": [float(x) for x in fr["v"].iloc[-(CANDLES + 1):].tolist()],
@@ -629,7 +720,10 @@ def main():
     con = open_db()
     issues = []
     flagged = read_flags()
-    allsyms = symbols + [f for f in flagged if f not in symbols]   # flagged stocks stay up to date too
+    allsyms = list(symbols)    # export symbols first, then flagged stocks and watchlist stocks (kept up to date too)
+    for t in list(flagged) + watch_symbols():
+        if t not in allsyms:
+            allsyms.append(t)
     if not a.no_fetch:
         have = con.execute("SELECT v FROM meta WHERE k='history_years'").fetchone()
         full = a.full or have is None or have[0] != str(HISTORY_YEARS)
@@ -648,14 +742,16 @@ def main():
         except Exception as e:
             print("Backup FAILED: %s" % e)
 
-    print("\nBuilt %s  (%d of %d symbols shown)" % (OUT_HTML, shown, len(symbols)))
+    extra = len(allsyms) - len(symbols)
+    print("\nBuilt %s  (%d charts. Input file: %d symbols. Extra from flags and watchlists: %d)"
+          % (OUT_HTML, shown, len(symbols), extra))
     bad = [i for i in issues if i["kind"] != "note"]
     if bad:
         print("Issues (%d). The page lists them under the Issues button:" % len(bad))
         for i in bad:
             print("  %-18s %-9s %s" % (i["tv"], i["kind"], i["msg"]))
     if a.no_serve:
-        print("Server not started: flags cannot be saved from this page.")
+        print("Server not started: flags and watchlists cannot be saved from this page.")
     else:
         serve(a.port, not a.no_open)
 

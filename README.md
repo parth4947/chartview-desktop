@@ -1,5 +1,5 @@
-# Chartview v2
+# Chartview v3
 
-Add RSI spread, higher timeframe rails and backup.
+Persist watchlists and flags.
 
 See [release instructions](README.txt). Run from this directory. This is a reconstructed source snapshot. Local data is excluded.
