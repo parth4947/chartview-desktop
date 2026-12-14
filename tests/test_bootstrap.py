@@ -20,3 +20,14 @@ class BootstrapTest(unittest.TestCase):
                     self.assertFalse(sources.refresh_prices(book, [day]))
                     saved = sources.read_book(market == 'us')
                     self.assertTrue(any(i['bars'] == [row] for i in saved['items']))
+
+    def test_starter_lists(self):
+        from market_library import MarketLibrary
+        from types import SimpleNamespace
+        for us, count in [(False, 36), (True, 29)]:
+            book = sources.read_book(us)
+            self.assertEqual(len(book["items"]), count)
+            self.assertTrue(all(i["mem"] for i in book["items"]))
+            symbols = MarketLibrary.starter_symbols(SimpleNamespace(book=book))
+            self.assertGreater(len(symbols), 400)
+            self.assertEqual(len(symbols), len(set(symbols)))

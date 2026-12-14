@@ -493,7 +493,7 @@ class ChartviewEngine:
             if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm", ".xls", ".csv", ".txt") and not p.name.startswith("~$")
         ]
         if not files:
-            sys.exit("No input file found. Put your TradingView export in: %s" % self.input_dir)
+            return None
         return max(files, key=lambda p: p.stat().st_mtime)
 
     def list_input_files(self) -> list[dict]:
@@ -3109,12 +3109,15 @@ def main():
         return
 
     path = Path(a.input) if a.input else eng.newest_input()
-    symbols = read_symbols(path, default_exch=eng.default_exch)
+    if path is None:
+        symbols = eng.library.starter_symbols()
+    else:
+        symbols = read_symbols(path, default_exch=eng.default_exch)
     if not symbols:
         sys.exit("No symbols found in %s" % path)
     eng.export_symbols = symbols
-    eng.export_source = path.name
-    print("Input: %s  (%d symbols)" % (path.name, len(symbols)))
+    eng.export_source = path.name if path else "Market library"
+    print("Input: %s  (%d symbols)" % (eng.export_source, len(symbols)))
 
     if not a.no_fetch:
         try:

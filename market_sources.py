@@ -25,7 +25,17 @@ def read_book(us):
     if not path.exists():
         return json.loads(path.with_suffix("").read_text(encoding="utf8"))
     with gzip.open(ROOT / ("us.json.gz" if us else "india.json.gz"), "rt", encoding="utf8") as f:
-        return json.load(f)
+        book = json.load(f)
+    # Older public installs may have downloaded prices before any memberships.
+    if any(not item["mem"] for item in book["items"]):
+        seed = json.loads(path.with_suffix("").read_text(encoding="utf8"))
+        original = {i["link"]: i for i in seed["items"]}
+        for item in book["items"]:
+            if not item["mem"] and item["link"] in original:
+                item["mem"] = original[item["link"]]["mem"]
+        for key in ("sector", "industry"):
+            book[key] = {**seed[key], **book[key]}
+    return book
 
 
 def store(book):

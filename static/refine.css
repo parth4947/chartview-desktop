@@ -107,3 +107,6 @@
 .co-fixes{margin-top:15px;color:#375477;border-top:1px solid #dae3ed;padding-top:10px}
 .co-fixes summary{cursor:pointer;font-size:12px;font-weight:600}
 #tab-setups .table-wrap{max-height:calc(100vh - 299px)}
+
+#keys span{margin-left:4px;font-size:12px} #keys kbd{font:inherit;font-weight:700} #shortcuts{max-height:92vh;overflow:auto}
+@media(max-width:1450px){#keys span{display:none}}

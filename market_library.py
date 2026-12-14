@@ -34,6 +34,13 @@ class MarketLibrary:
         self.benchmark="IDX:REF_SPX" if self.us else "IDX:REF_NIFTY"
         self.raw_industry={}
 
+    def starter_symbols(self):
+        # Keep index order and count overlapping constituents only once.
+        return list(dict.fromkeys(tv for item in self.book["items"]
+                                  if item["ticker"] not in ("^IXIC", "^RUT")
+                                  for tv in item["mem"]
+                                  if tv.startswith(("NSE:", "NYSE:", "NASDAQ:", "AMEX:", "CBOE:"))))
+
     def cache(self):
         path=self.engine.prepared.path.with_name("groups_us.sqlite" if self.us else "groups.sqlite")
         path.parent.mkdir(parents=True,exist_ok=True)

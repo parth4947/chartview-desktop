@@ -21,14 +21,12 @@ cd chartview-desktop
 py -3.12 -m venv .venv
 call .venv\Scripts\activate.bat
 python -m pip install -r requirements.txt
-mkdir input
-mkdir input_us
-echo NSE:RELIANCE,NSE:INFY,NSE:TCS,NSE:ITC>input\demo.txt
-echo NASDAQ:AAPL,NASDAQ:MSFT,NASDAQ:NVDA,NASDAQ:AMZN>input_us\demo.txt
 india_run.bat
 ```
 
-Use **us_run.bat** for the US. Keep the terminal open while using the browser. In a new terminal reactivate the environment before launching. Replace the demo with a TradingView TXT, CSV or XLSX export for your own universe.
+Use **us_run.bat** for the US. Keep the terminal open while using the browser. In a new terminal reactivate the environment before launching. No watchlist required. The first run downloads price history and may take a while. After market close use **Sync EOD**. Press **?** for keyboard shortcuts.
+
+To use your own universe, place a TradingView TXT, CSV or XLSX export in `input` (India) or `input_us` (US). The newest file takes priority. Move your exports outside that folder to restore the default universe.
 
 | Task | India | US |
 | --- | --- | --- |
@@ -36,7 +34,7 @@ Use **us_run.bat** for the US. Keep the terminal open while using the browser. I
 | Open cached data | india_open.bat | us_open.bat |
 | Refresh supported constituent lists with the server closed | india_members.bat | us_members.bat |
 
-The public build starts without price history or holdings. Refresh members and use **Sync EOD** to populate market charts. Index sync requires sessions with at least three locally priced symbols. India starts with up to 252 qualifying sessions. Data availability depends on external providers. Some themes may lack holdings. Alerts run on price checks, with no live monitoring service.
+Includes 36 Indian and 29 US groups with constituent snapshots from 13 December 2026. Memberships change over time. Use the members scripts to refresh supported groups. The default US download skips stocks exclusive to the Nasdaq Composite and Russell 2000 to limit initial traffic. Both lists remain available. Import additional symbols for price coverage. Only locally priced stocks can be charted. Prices download from external providers. The app runs a local Python web server on your computer. Index sync requires sessions with at least three locally priced symbols. India starts with up to 252 qualifying sessions. Data availability depends on external providers. Some themes may lack holdings. Alerts run on price checks, with no live monitoring service.
 
 ## How it works
 

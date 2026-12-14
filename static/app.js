@@ -3555,6 +3555,8 @@
     if (e.detail && e.target.closest('button') === document.activeElement) document.activeElement.blur();
   }, true);
   const shortcuts = {
+    'Markets': [['Hover','Isolate a bar'],['Click','Lock or release'],['Left / Right','Step one session'],['Esc','Release selection']],
+    'Rotation': [['Up / Down','Spotlight a group'],['Left / Right','Step through history'],['Space','Play / pause']],
     'Research': [['K','Record a chart in Journal'],['B','Replay a stock'],['Up / Down','Select in Radar'],['Enter','Focus Radar selection'],['Space','Compare Radar selection'],['Left / Right','Step through replay']],
     'Review': [['Space','Mark visible and advance'],['N','First unchecked symbol'],['U','Undo last review'],['J','Jump to page or stock'],['/','Find symbol'],['Left / Right','Previous / next'],['Home / End','First / last']],
     'Charts': [['D W M Q','Timeframe'],['C H L','Candles, HA, line'],['Up / Down','Cycle chart type'],['G','Cycle grid'],['F','Focus on hovered stock'],['V','Cycle views'],['Z','Maximize charts']],
