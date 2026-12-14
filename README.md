@@ -1,5 +1,5 @@
-# Chartview v1
+# Chartview v2
 
-Introduce local chart grids, EMA overlays and flags.
+Add RSI spread, higher timeframe rails and backup.
 
 See [release instructions](README.txt). Run from this directory. This is a reconstructed source snapshot. Local data is excluded.

@@ -17,8 +17,10 @@ Usage:
 """
 import argparse
 import csv
+import gzip
 import json
 import re
+import shutil
 import sqlite3
 import sys
 import time
@@ -36,6 +38,7 @@ import pandas as pd
 # ----------------------------------------------------------------------------
 CANDLES = 52          # candles shown per chart, for every timeframe
 HISTORY_YEARS = 30    # download depth. HA and EMA 200 (monthly) need a long history to settle
+RSI_FAST, RSI_SLOW = 5, 14   # RSI spread lengths (same for the higher-timeframe rail)
 EMAS = (10, 20, 50, 200)   # EMA lengths, computed on each timeframe's own candles
 COLORS = ("red", "orange", "yellow", "green", "blue", "purple")   # flag colors
 PORT = 8765
@@ -52,6 +55,7 @@ OUT_DIR = ROOT / "output"
 DB = DATA_DIR / "prices.sqlite"
 OVERRIDES = DATA_DIR / "symbol_overrides.csv"
 OVERRIDES_OLD = ROOT / "symbol_overrides.csv"   # fallback for older setups
+CONFIG = REPO / "config.json"              # optional: {"backup_dir": "G:/My Drive/ChartviewBackup", "backup_keep": 5}
 TEMPLATE = ROOT / "template.html"
 LIB = ROOT / "lib" / "lightweight-charts.standalone.production.js"
 OUT_HTML = OUT_DIR / "chartview.html"
@@ -345,6 +349,43 @@ def pack_ema(frame):
     return {str(n): np.round(c.ewm(span=n, adjust=False).mean().values[-(CANDLES + 1):], 2).tolist() for n in EMAS}
 
 
+def rsi(close, n):
+    """Pine ta.rsi: Wilder RMA of gains and losses, seeded with the SMA of the first n changes."""
+    c = np.asarray(close, float)
+    out = np.full(len(c), np.nan)
+    if len(c) <= n:
+        return out
+    d = np.diff(c)
+    up, dn = np.maximum(d, 0.0), np.maximum(-d, 0.0)
+
+    def rma(x):
+        y = x[n - 1:].copy()
+        y[0] = x[:n].mean()
+        return pd.Series(y).ewm(alpha=1.0 / n, adjust=False).mean().values
+
+    u, w = rma(up), rma(dn)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out[n:] = np.where(w == 0, 100.0, np.where(u == 0, 0.0, 100.0 - 100.0 / (1.0 + u / w)))
+    return out
+
+
+def spread(close):
+    """RSI spread = RSI(5) - RSI(14), always on the REAL closes of the timeframe (never Heiken Ashi)."""
+    return rsi(close, RSI_FAST) - rsi(close, RSI_SLOW)
+
+
+def rail_codes(htf_spread, htf_periods, ltf_keys):
+    """State of the higher-timeframe spread for each lower-timeframe bar: 1 above zero, -1 at or below, 0 unknown.
+    Like request.security with lookahead on: every bar takes the value of the HTF bar that contains it."""
+    v = pd.Series(htf_spread, index=htf_periods).reindex(ltf_keys).values
+    return np.where(np.isnan(v), 0, np.where(v > 0, 1, -1)).astype(int)
+
+
+def tail_list(a, nd=2):
+    a = np.asarray(a, float)[-(CANDLES + 1):]
+    return [None if np.isnan(x) else round(float(x), nd) for x in a]
+
+
 # ----------------------------------------------------------------------------
 # 3b. Flags (saved in data/flags.json) and the small local server
 # ----------------------------------------------------------------------------
@@ -364,6 +405,79 @@ def write_flags(d):
     tmp = FLAGS.with_suffix(".tmp")
     tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
     tmp.replace(FLAGS)
+
+
+BACKUP_DIR = None
+
+
+def load_config():
+    try:
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def get_backup_dir(cli):
+    d = cli or load_config().get("backup_dir")
+    if not d:
+        return None
+    p = Path(d).expanduser()
+    if not p.parent.exists():
+        print("Backup folder %s does not exist (is Google Drive running?). Backup skipped." % p.parent)
+        return None
+    p.mkdir(exist_ok=True)
+    return p
+
+
+def mirror_flags():
+    """Copy flags.json to the backup folder at once, so a flag is never lost."""
+    if BACKUP_DIR and FLAGS.exists():
+        try:
+            shutil.copy2(FLAGS, BACKUP_DIR / "flags_latest.json")
+        except OSError:
+            pass
+
+
+def do_backup(bdir):
+    keep = max(1, int(load_config().get("backup_keep", 5)))
+    stamp = date.today().isoformat()
+    if DB.exists():
+        snap = DATA_DIR / "snapshot.tmp"
+        src, dst = sqlite3.connect(DB), sqlite3.connect(snap)
+        src.backup(dst)            # consistent copy, safe even if the file is in use
+        dst.close()
+        src.close()
+        part = bdir / ("prices_%s.sqlite.gz.part" % stamp)
+        with open(snap, "rb") as f, gzip.open(part, "wb", compresslevel=6) as g:
+            shutil.copyfileobj(f, g, 1 << 20)
+        part.replace(bdir / ("prices_%s.sqlite.gz" % stamp))
+        snap.unlink()
+        for old in sorted(bdir.glob("prices_*.sqlite.gz"))[:-keep]:
+            old.unlink()
+    if FLAGS.exists():
+        shutil.copy2(FLAGS, bdir / "flags_latest.json")
+        shutil.copy2(FLAGS, bdir / ("flags_%s.json" % stamp))
+        for old in sorted(bdir.glob("flags_2*.json"))[:-30]:
+            old.unlink()
+    for ov in (OVERRIDES, OVERRIDES_OLD):
+        if ov.exists():
+            shutil.copy2(ov, bdir / "symbol_overrides.csv")
+            break
+
+
+def do_restore(bdir):
+    files = sorted(bdir.glob("prices_*.sqlite.gz"))
+    if DB.exists():
+        sys.exit("%s already exists. Rename or move it first, then run --restore again." % DB)
+    if not files:
+        sys.exit("No prices_*.sqlite.gz backup found in %s" % bdir)
+    DATA_DIR.mkdir(exist_ok=True)
+    with gzip.open(files[-1], "rb") as g, open(DB, "wb") as f:
+        shutil.copyfileobj(g, f, 1 << 20)
+    for name, dest in (("flags_latest.json", FLAGS), ("symbol_overrides.csv", OVERRIDES)):
+        if (bdir / name).exists() and not dest.exists():
+            shutil.copy2(bdir / name, dest)
+    print("Restored %s into %s" % (files[-1].name, DATA_DIR))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -392,6 +506,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
+            mirror_flags()
             self._send(200, b"{}", "application/json")
         except Exception:
             self._send(400)
@@ -438,11 +553,19 @@ def build(con, symbols, issues, source_name, today, listed):
         item = {"tv": tv, "ex": ex, "s": name, "yf": row[0] if row else "", "x": 0 if tv in listed else 1,
                 "last": round(float(df["c"].iloc[-1]), 2),
                 "chg": round(float(df["c"].iloc[-1] / df["c"].iloc[-2] - 1) * 100, 2) if len(df) > 1 else None}
+        frames = {tf: resample(df, tf, today) for tf in ("D", "W", "M")}
+        sp = {tf: spread(frames[tf][0]["c"].values.astype(float)) for tf in frames}
+        wk_key = df.index.to_period("W-SUN")
+        rail = {"D": rail_codes(sp["W"], wk_key.unique(), wk_key),
+                "W": rail_codes(sp["M"], df.index.to_period("M").unique(), frames["W"][0].index.to_period("M")),
+                "M": []}
         for tf in ("D", "W", "M"):
-            fr, forming = resample(df, tf, today)
+            fr, forming = frames[tf]
             item[tf] = {"c": pack(fr, False), "h": pack(fr, True),
                         "v": [float(x) for x in fr["v"].iloc[-(CANDLES + 1):].tolist()],
                         "e": pack_ema(fr),
+                        "r": tail_list(sp[tf]),
+                        "rail": [int(x) for x in rail[tf][-(CANDLES + 1):]],
                         "f": 1 if forming else 0}
         items.append(item)
 
@@ -475,7 +598,21 @@ def main():
     ap.add_argument("--workers", type=int, default=WORKERS)
     ap.add_argument("--no-serve", action="store_true", help="only build the page, do not start the local server")
     ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--backup", action="store_true", help="back up data now (to backup_dir) and exit")
+    ap.add_argument("--restore", action="store_true", help="restore the newest backup into data/ and exit")
+    ap.add_argument("--backup-dir", help="backup folder (default: backup_dir in config.json)")
     a = ap.parse_args()
+    global BACKUP_DIR
+    BACKUP_DIR = get_backup_dir(a.backup_dir)
+    if a.backup or a.restore:
+        if not BACKUP_DIR:
+            sys.exit("No usable backup folder. Set backup_dir in config.json or use --backup-dir.")
+        if a.restore:
+            do_restore(BACKUP_DIR)
+        else:
+            do_backup(BACKUP_DIR)
+            print("Backup saved in %s" % BACKUP_DIR)
+        return
 
     path = Path(a.input) if a.input else newest_input()
     symbols = read_symbols(path)
@@ -504,6 +641,12 @@ def main():
             con.commit()
     shown = build(con, allsyms, issues, path.name, date.today(), set(symbols))
     con.close()
+    if BACKUP_DIR and not a.no_fetch:
+        try:
+            do_backup(BACKUP_DIR)
+            print("Backup saved in %s" % BACKUP_DIR)
+        except Exception as e:
+            print("Backup FAILED: %s" % e)
 
     print("\nBuilt %s  (%d of %d symbols shown)" % (OUT_HTML, shown, len(symbols)))
     bad = [i for i in issues if i["kind"] != "note"]
