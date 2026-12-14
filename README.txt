@@ -1,4 +1,4 @@
-CHARTVIEW v10.2  (local viewer for TradingView screener exports)
+CHARTVIEW v11.1  (local viewer for TradingView screener exports)
 
 RUN (one set of bat files per market)
   India:  india_run.bat      update data, build the page, back up, start the local server, open the browser
@@ -34,16 +34,17 @@ KEYS
   Down arrow: Cand -> HA -> Line -> Cand     Up arrow: Line -> HA -> Cand -> Line   (a circle, both ways)
   1 2 3 4  EMA 10, 20, 50, 200       R  RSI spread pane     T  haDelta pane
   [ and ]  indicator pane height (all charts)               G  next grid (2x2, 3x2, 2x1, 1x1)
-  V  next view: Export list, Flagged, Alerts, Indices, each watchlist     S  legend values on or off
+  V  next view: Export list, Flagged, Alerts, Indices, Industries, each watchlist     S  legend values on or off
   I  Inside Bar highlight    Y  52WH badge     X  flag or unflag the chart under the mouse
-  A  set an alert on the chart under the mouse    P  pivot line at the bar under the mouse (also Alt+click a bar)
+  A  set an alert on the chart under the mouse    P  pivot line or AVWAP at the bar under the mouse (also Alt+click a bar)
+  F  Focus view of the chart under the mouse (also double-click a chart). F, Esc or double-click again: back to the grid
   /  find a symbol    Esc  close menus
   The forming candle (W, M, Q) is always shown. There is no toggle.
 
 TOOLBAR
   Row 1: D W M Q, Cand / HA / Line, Grid, EMA menu, RSI spread, haDelta, Indicator height,
-         Sort, Filter, Inside Bar, status (data date, charts, flagged, filter result, alerts).
-  Row 2: Export list / Flagged / Alerts / Indices, Watchlists, 52WH, ATH line, Volume menu, Values, Prev / Next, search, Issues.
+         Sort, Filter, Inside Bar, AVWAP, status (data date, charts, flagged, filter result, alerts).
+  Row 2: Export list / Flagged / Alerts, Indices / Industries, Watchlists, 52WH, ATH line, Volume menu, Values, Focus, Prev / Next, search, Issues.
 
 INDICATORS
   RSI spread = RSI(5) - RSI(14), Wilder RSI as in TradingView, ALWAYS on real closes (also on HA charts).
@@ -140,7 +141,7 @@ FLAGS, WATCHLISTS, ALERTS (permanent: a new input file never removes them)
   Bookmark icon: tick one or more watchlists, or make a new one. You can also add stocks by hand in
     data\watchlists.json (close Chartview first): {"lists":[{"name":"Banks","symbols":["NSE:HDFCBANK"]}]}
     Every symbol needs its exchange prefix in capitals. Or use a list file in data\lists.
-  Bell icon (or key A): alert types
+  Bell icon (or key A): alert types (AVWAP alerts: P menu, see NEW IN v11.1)
     RSI spread crosses above or below 0 (D, W, M; W and M can count the running candle)
     haDelta crosses above or below its SMA 3, or above or below 0
     Close above or below a price level (also made by a pivot line)
@@ -190,16 +191,46 @@ NEW IN v9
     breadth badge, click an index name to open its members.
   Search finds index names in any letter case.
 
-NEW IN v10.2
-  INDUSTRIES: equal-weight industry indices, built like the IDX indices.
+NEW IN v11.1
+  AVWAP ALERTS: in the P menu, each AVWAP line has "D close above" and "W close above". The alert fires when the daily
+    (or the finished weekly) close crosses above that AVWAP. Like all alerts: checked at every run on finished bars, listed
+    under the bell and in the Alerts view. Removing the AVWAP removes its alerts. A close already above the line fires
+    only after a new cross.
+  MENUS FIT THE SCREEN: the watchlist menu (bookmark) and the other chart menus open above the icon on the lower charts,
+    and scroll inside when the list is longer than the screen.
+
+NEW IN v11 (the old v11 folder was replaced: this v11 holds AVWAP, industries and Focus view)
+  AVWAP (anchored VWAP, as Brian Shannon uses it)
+    P (or Alt+click) on a bar opens the pivot menu. Its AVWAP part:
+      D chart:        "AVWAP from this day"
+      W, M, Q chart:  "AVWAP from the peak day" (the day with the highest high of that candle) or "from the low day"
+    Your routine: on M or W, anchor on the candle at the top of the fall ("peak day"). Then on D, check the anchor day.
+      To move it, remove it (x in the menu) and set it again on the right D candle. Focus view (F) shows all four at once.
+    Line = sum(price x volume) / sum(volume) over the days from the anchor day, price = (O+H+L+C)/4 of each day
+      (AV_SRC in chartview.py: "ohlc4" or "hlc3"). Real prices, also on HA and Line charts.
+    Computed from DAILY bars on every timeframe: a W, M or Q candle shows the value on its last day. So the level is the same
+      on D, W, M and Q (TradingView's AVWAP on a weekly chart uses weekly bars and differs a little).
+    Dark red, 3 px, value label on the price axis. Colors: AV_COL, AV_WIDTH in template.html ("AVWAP STYLE").
+    Up to 3 per stock. Saved in data\avwaps.json, backed up like the pivots. AVWAP stocks are updated at every run.
+    AVWAP button (row 1): all AVWAP lines on or off. The line stays in view when it is within 15 percent of the candles.
+  INDUSTRIES (back from v10.2, which v11 did not have): equal-weight industry indices, built like the IDX indices.
     data\industries.xlsx (or .csv)   the TradingView list of industries: columns Industry and Symbol (more columns are ignored)
     data\industry_groups.csv         TradingView industry, short name. Industries with the same short name form one group.
-                                     An industry without a short name keeps its TradingView name (the run says which).
-  Row 2: the select "Indices / Industries" (it replaces the Indices button). Click an industry name on a chart: its member
-  stocks. Choose "Industries" in the select to go back. Key V: ... Alerts, Indices, Industries, watchlists.
-  The members are tracked at every run like watchlist stocks. Both files are backed up with the data.
-  To refresh the members: download the TradingView list again, save it as data\industries.xlsx, run india_run.bat.
-  Industry symbols start with IDX:IND_ (for alerts and pivots, as on the IDX indices).
+    Row 2: the select "Indices / Industries" (it replaces the Indices button). Click an industry name on a chart: its member
+    stocks. Choose "Industries" in the select to go back. The members are tracked at every run. Both files are backed up.
+  REMOVED: the setup score of the first v11 (badge, key U, Setup button, sort, filter, breakout line). Focus view stays.
+
+  FOCUS VIEW (key F, double-click a chart, or the Focus button in row 2)
+    One stock on D, W, M and Q at once (2x2), each with its own candle count, EMAs, RSI spread rail, haDelta, pivots and alerts.
+    Linked crosshair: the mouse on one chart marks the same moment on the other three. A coarser chart (W, M, Q) marks the candle
+      that holds that day. A finer chart marks the last candle of that period. The Chg and ADR header values follow it.
+    Left / Right (also Prev / Next, PageUp / PageDown, Home / End): previous or next stock of the current view, with its filter and sort.
+      The page label shows "Stock 7 / 40".
+    F, Esc, double-click or the Focus button: back to the grid, on the page of the stock you looked at.
+    D, W, M or Q: back to the grid on that timeframe. A grid change (G) or a view change also leaves Focus.
+    Chart type (Cand, HA, Line), EMAs, panes, flags, watchlists, alerts (A) and pivots (P, Alt+click) all work in Focus.
+    A pivot set in Focus uses the timeframe of the chart you click.
+    Order of the four charts: FOCUS_TF in template.html.
 
 NEW IN v10.1
   Pivot lines: the level is the real CLOSE of the bar (was the high), and the line starts at that bar.

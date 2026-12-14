@@ -1,5 +1,5 @@
-# Chartview v10
+# Chartview v11
 
-Connect TradingView links and refine watchlist filters.
+Add anchored VWAP and refine menus.
 
 See [release instructions](README.txt). Run from this directory. This is a reconstructed source snapshot. Local data is excluded.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v10.2: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v11.1: India and US, Focus view, industries, AVWAP and AVWAP alerts).
 
 What a normal run does (in this order):
   1. Reads the newest file in the input folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -107,6 +107,11 @@ LISTS_DIR = DATA_DIR / "lists"             # v9: list files (csv, txt, xlsx). Ea
 IND_FILES = ("industries.xlsx", "industries.csv")   # v10.2: industry master file in the data folder (columns Industry, Symbol)
 IND_GROUPS = "industry_groups.csv"                  # v10.2: TradingView industry -> short name, in the data folder
 IND_PREFIX = "IDX:IND_"                             # v10.2: symbol of an industry index (built like an IDX index, never downloaded)
+AVWAPS = DATA_DIR / "avwaps.json"                   # v12: AVWAP anchors (saved by the page through the server)
+AV_PER = 3            # v12: AVWAP lines per stock
+MAX_AVWAPS = 2000     # v12: AVWAP lines in total
+AV_SRC = "ohlc4"      # v12: price of each day in the AVWAP: "ohlc4" = (O+H+L+C)/4 (Brian Shannon), "hlc3" = (H+L+C)/3
+IDX_FRAMES = {}       # v12: index frames of this run, for AVWAP requests on an index
 MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
 
 
@@ -114,7 +119,7 @@ def set_market(m):
     """v8: point every market path at one data set. "" = India (data, input, output). Any other name, for example "us",
     uses data_<m>, input_<m>, output_<m>. Every path that depends on the market is set here and nowhere else."""
     global MARKET, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, OVERRIDES_OLD, FLAGS, WATCH, ALERTS, ALERTLOG, ADJUSTMENTS
-    global PIVOTS, LISTS_DIR
+    global PIVOTS, LISTS_DIR, AVWAPS
     sfx = "_" + m if m else ""
     MARKET = m
     INPUT_DIR, DATA_DIR, OUT_DIR = REPO / ("input" + sfx), REPO / ("data" + sfx), ROOT / ("output" + sfx)
@@ -125,6 +130,7 @@ def set_market(m):
     ALERTS, ALERTLOG = DATA_DIR / "alerts.json", DATA_DIR / "alert_log.json"
     ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"
     PIVOTS, LISTS_DIR = DATA_DIR / "pivots.json", DATA_DIR / "lists"
+    AVWAPS = DATA_DIR / "avwaps.json"            # v12
 
 
 def bat(kind):
@@ -933,6 +939,7 @@ LOG_LOCK = threading.Lock()
 def clean_alerts(d):
     """Validate alert definitions. Shape: {"alerts": [{id, tv, type, tf, dir, level, live, repeat, from, created}]}.
     type: "rsi" (spread crosses 0), "price" (close crosses a level) or "hd" (haDelta crosses its SMA 3 or 0: ref "sma" or "zero").
+    v11.1: type "av": close crosses the AVWAP from anchor day "ad" (vid = the AVWAP line it belongs to).
     tf: D, W or M. dir: above or below.
     live: the running (forming) W or M candle counts, checked on every daily close.
     repeat: keep watching after the first trigger. from: last daily bar the page knew. Only later bars can trigger."""
@@ -944,7 +951,7 @@ def clean_alerts(d):
             typ, tf, dr = it["type"], it["tf"], it["dir"]
             if not ID_RE.match(aid) or aid in seen or not TV_RE.match(tv):
                 continue
-            if typ not in ("rsi", "price", "hd") or tf not in ("D", "W", "M") or dr not in ("above", "below"):
+            if typ not in ("rsi", "price", "hd", "av") or tf not in ("D", "W", "M") or dr not in ("above", "below"):
                 continue
             level = None
             if typ == "price":
@@ -956,6 +963,10 @@ def clean_alerts(d):
                 ref = it["ref"]
                 if ref not in ("sma", "zero"):
                     continue
+            ad = str(it.get("ad") or "") if typ == "av" else ""     # v11.1: anchor day of an AVWAP alert
+            if typ == "av" and not DATE_RE.match(ad):
+                continue
+            vid = str(it.get("vid") or "")
             frm = str(it["from"])
             if not DATE_RE.match(frm):
                 continue
@@ -965,7 +976,8 @@ def clean_alerts(d):
             out.append({"id": aid, "tv": tv, "type": typ, "tf": tf, "dir": dr, "level": level, "ref": ref,
                         "live": bool(it.get("live")) and tf != "D", "repeat": bool(it.get("repeat")),
                         "from": frm, "created": cr if DATE_RE.match(cr) else frm,
-                        "pid": pid if ID_RE.match(pid) else None})     # v9: the pivot line this alert belongs to
+                        "pid": pid if ID_RE.match(pid) else None,      # v9: the pivot line this alert belongs to
+                        "ad": ad or None, "vid": vid if ID_RE.match(vid) else None})   # v11.1: AVWAP alert
         except (KeyError, TypeError, ValueError):
             continue
     return {"alerts": out}
@@ -1023,6 +1035,39 @@ def read_pivots():
 
 def write_pivots(d):
     _write_json(PIVOTS, d)
+
+
+def clean_avwaps(d):
+    """v12: validate AVWAP anchors. Shape: {"avwaps": [{id, tv, d, created}]}. d = the anchor DAY (a daily date). At most AV_PER per stock."""
+    out, seen, per = [], set(), {}
+    items = d.get("avwaps", []) if isinstance(d, dict) else []
+    for it in (items if isinstance(items, list) else [])[:MAX_AVWAPS]:
+        try:
+            aid, tv, dd = str(it["id"]), str(it["tv"]), str(it["d"])
+            cr = str(it.get("created", dd))[:10]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not ID_RE.match(aid) or aid in seen or not TV_RE.match(tv) or not DATE_RE.match(dd) or per.get(tv, 0) >= AV_PER:
+            continue
+        seen.add(aid)
+        per[tv] = per.get(tv, 0) + 1
+        out.append({"id": aid, "tv": tv, "d": dd, "created": cr if DATE_RE.match(cr) else dd})
+    return {"avwaps": out}
+
+
+def read_avwaps():
+    try:
+        return clean_avwaps(json.loads(AVWAPS.read_text(encoding="utf-8")))
+    except Exception:
+        return {"avwaps": []}
+
+
+def write_avwaps(d):
+    _write_json(AVWAPS, d)
+
+
+def avwap_symbols():
+    return [a["tv"] for a in read_avwaps()["avwaps"] if not a["tv"].startswith("IDX:")]
 
 
 def pivot_symbols():
@@ -1126,6 +1171,16 @@ def alert_points(df, a, since):
     dates = [t.date() for t in df.index]
     if a["type"] == "hd":
         return _hd_points(df, a, since)
+    if a["type"] == "av":                              # v11.1: value = close minus the AVWAP from anchor day a["ad"]
+        i0 = avwap_anchor(df, "D", a["ad"], "day")
+        if i0 is None:
+            return []
+        av = avwap_daily(df, i0)
+        if a["tf"] == "D" or a["live"]:
+            return list(zip(dates, c - av))
+        _, pclose, lastday, complete = _period_info(df, a["tf"])
+        en = period_rows(df.index, a["tf"])[2]
+        return [(pd.Timestamp(lastday[k]).date(), pclose[k] - av[en[k]]) for k in range(len(pclose)) if complete[k]]
     if a["type"] == "price" and (a["tf"] == "D" or a["live"]):
         return list(zip(dates, c))
     if a["type"] == "rsi" and a["tf"] == "D":
@@ -1168,6 +1223,8 @@ def alert_text(e):
         what, tag = "RSI spread crossed %s 0" % e["dir"], "BUY" if e["dir"] == "above" else "SELL"
     elif e["type"] == "hd":
         what, tag = "haDelta crossed %s %s" % (e["dir"], "its SMA 3" if e.get("ref") == "sma" else "0"), "BUY" if e["dir"] == "above" else "SELL"
+    elif e["type"] == "av":
+        what, tag = "closed %s the AVWAP from %s" % (e["dir"], e.get("ad")), "BREAKOUT" if e["dir"] == "above" else "BREAKDOWN"
     else:
         what, tag = "closed %s %g" % (e["dir"], e["level"]), "BREAKOUT" if e["dir"] == "above" else "BREAKDOWN"
     return "%s %s%s on %s  [%s]" % (e["tf"], what, run, e["date"], tag)
@@ -1225,7 +1282,7 @@ def check_alerts(con, today=None, now=None, idx=None):
                 if eid in have:
                     continue
                 new.append({"id": eid, "aid": a["id"], "tv": a["tv"], "type": a["type"], "tf": a["tf"], "dir": a["dir"],
-                            "level": a["level"], "ref": a.get("ref"), "live": a["live"], "date": d.isoformat(),
+                            "level": a["level"], "ref": a.get("ref"), "ad": a.get("ad"), "live": a["live"], "date": d.isoformat(),
                             "val": round(v, 2) if a["type"] != "hd" else float("%.4g" % v),
                             "det": today.isoformat(), "seen": False})
             s["upto"] = alert_progress(fin, a)             # v8: see alert_progress()
@@ -1274,6 +1331,16 @@ def mirror_watchlists():
         try:
             shutil.copy2(WATCH, BACKUP_DIR / "watchlists_latest.json")
         except OSError:
+            pass
+
+
+def mirror_avwaps():
+    """v12: copy avwaps.json to the backup folder at once."""
+    if BACKUP_DIR and AVWAPS.exists():
+        try:
+            BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(AVWAPS, BACKUP_DIR / "avwaps_latest.json")
+        except Exception:
             pass
 
 
@@ -1338,6 +1405,11 @@ def do_backup(bdir):
     for f_ in industry_files():                            # v10.2: the industry master file and the short names
         if f_ is not None:
             shutil.copy2(f_, bdir / f_.name)
+    if AVWAPS.exists():                                    # v12
+        shutil.copy2(AVWAPS, bdir / "avwaps_latest.json")
+        shutil.copy2(AVWAPS, bdir / ("avwaps_%s.json" % stamp))
+        for old in sorted(bdir.glob("avwaps_2*.json"))[:-30]:
+            old.unlink()
     for ov in (OVERRIDES, OVERRIDES_OLD):
         if ov and ov.exists():
             shutil.copy2(ov, bdir / "symbol_overrides.csv")
@@ -1354,7 +1426,7 @@ def do_restore(bdir):
     with gzip.open(files[-1], "rb") as g, open(DB, "wb") as f:
         shutil.copyfileobj(g, f, 1 << 20)
     for name, dest in (("flags_latest.json", FLAGS), ("watchlists_latest.json", WATCH), ("alerts_latest.json", ALERTS),
-                       ("alert_log_latest.json", ALERTLOG), ("pivots_latest.json", PIVOTS), ("symbol_overrides.csv", OVERRIDES), ("price_adjustments.csv", ADJUSTMENTS)):
+                       ("alert_log_latest.json", ALERTLOG), ("pivots_latest.json", PIVOTS), ("avwaps_latest.json", AVWAPS), ("symbol_overrides.csv", OVERRIDES), ("price_adjustments.csv", ADJUSTMENTS)):
         if (bdir / name).exists() and not dest.exists():
             shutil.copy2(bdir / name, dest)
     print("Restored %s into %s" % (files[-1].name, DATA_DIR))
@@ -1381,7 +1453,7 @@ class Handler(BaseHTTPRequestHandler):
     the same version back, or the server refuses it with 409: the page then reloads the data instead of overwriting it with an
     old copy (a tab from an earlier run, or another tab that saved in between)."""
     READS = {"/api/flags": ("flags", read_flags), "/api/watchlists": ("watchlists", read_watchlists),
-             "/api/alerts": ("alerts", alerts_payload), "/api/pivots": ("pivots", read_pivots)}     # v9: pivots
+             "/api/alerts": ("alerts", alerts_payload), "/api/pivots": ("pivots", read_pivots), "/api/avwaps": ("avwaps", read_avwaps)}     # v9: pivots. v12: AVWAP
 
     def _send(self, code, body=b"", ctype="text/plain", ver=None):
         self.send_response(code)
@@ -1397,6 +1469,12 @@ class Handler(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p in ("/", "/index.html") and OUT_HTML.exists():
             self._send(200, OUT_HTML.read_bytes(), "text/html; charset=utf-8")
+        elif p == "/api/avwap":                  # v12: one AVWAP line, computed from the database
+            try:
+                r = avwap_query(self.path.split("?", 1)[1] if "?" in self.path else "")
+            except Exception:
+                r = None
+            self._send(200 if r else 404, json.dumps(r or {"error": "no data"}).encode(), "application/json")
         elif p in self.READS:
             name, fn = self.READS[p]
             with SAVE_LOCK:                      # the data and its version belong together
@@ -1408,7 +1486,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         port = self.server.server_port
         origin = self.headers.get("Origin")
-        if self.path not in ("/api/flags", "/api/watchlists", "/api/alerts", "/api/alertlog", "/api/pivots") or \
+        if self.path not in ("/api/flags", "/api/watchlists", "/api/alerts", "/api/alertlog", "/api/pivots", "/api/avwaps") or \
                 (origin and origin not in ("http://127.0.0.1:%d" % port, "http://localhost:%d" % port)):
             return self._send(403)
         try:
@@ -1432,6 +1510,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif name == "pivots":                   # v9
                     write_pivots(clean_pivots(d))
                     mirror_pivots()
+                elif name == "avwaps":                   # v12
+                    write_avwaps(clean_avwaps(d))
+                    mirror_avwaps()
                 else:
                     write_watchlists(clean_watchlists(d))
                     mirror_watchlists()
@@ -1564,6 +1645,73 @@ def read_industries():
     return [{"name": g, "symbols": groups[g]} for g in keys], miss
 
 
+def avwap_anchor(df, tf, d, how):
+    """v12: the daily row of an AVWAP anchor. how "day": the first trading day on or after d. how "hi" / "lo" on a W, M or Q bar:
+    the day with the highest high / lowest low of the period that holds d (the peak or the low of that candle). None: no such row."""
+    t = pd.Timestamp(d)
+    if how == "day" or tf == "D":
+        i = int(df.index.searchsorted(t))
+        return i if i < len(df) else None
+    m = np.nonzero(df.index.to_period(PERIOD_FREQ[tf]) == t.to_period(PERIOD_FREQ[tf]))[0]
+    if not len(m):
+        return None
+    return int(m[np.argmax(df["h"].values[m])] if how == "hi" else m[np.argmin(df["l"].values[m])])
+
+
+def avwap_daily(df, i0):
+    """v11.1: the daily AVWAP from row i0 (NaN before it): sum(price x volume) / sum(volume), price = AV_SRC of each day."""
+    o, h, l, c, v = (df[k].values.astype(float) for k in ("o", "h", "l", "c", "v"))
+    src = (h + l + c) / 3.0 if AV_SRC == "hlc3" else (o + h + l + c) / 4.0
+    v = np.where(np.isfinite(v) & (v > 0), v, 0.0)
+    pv, cv = np.cumsum(src[i0:] * v[i0:]), np.cumsum(v[i0:])
+    av = np.full(len(df), np.nan)
+    av[i0:] = np.where(cv > 0, pv / np.where(cv > 0, cv, 1.0), np.nan)
+    return av
+
+
+def avwap_rows(df, i0):
+    """v12: anchored VWAP from daily row i0: sum(price x volume) / sum(volume) over the days from the anchor, price = AV_SRC of
+    each day. Daily values on every timeframe: a W, M or Q candle shows the value on its last day (the forming one: today).
+    Returns {tf: [[bar time, value], ...]} for the shown candles from the anchor on."""
+    av = avwap_daily(df, i0)
+    out = {}
+    for tf in ("D", "W", "M", "Q"):
+        if tf == "D":
+            t, val, ok = df.index, av, np.arange(len(df)) >= i0
+        else:
+            st, en = period_rows(df.index, tf)[1:]
+            t, val, ok = df.index[st], av[en], en >= i0
+        n = CANDLES_TF[tf] + 1
+        t, val, ok = t[-n:], val[-n:], ok[-n:]
+        out[tf] = [[t[j].strftime("%Y-%m-%d"), round(float(val[j]), 2)] for j in range(len(t)) if ok[j] and np.isfinite(val[j])]
+    return out
+
+
+def avwap_query(qs):
+    """v12: GET /api/avwap?tv=&tf=&d=&how= : resolve the anchor day and compute the AVWAP rows. Reads the database directly."""
+    from urllib.parse import parse_qs
+    q = {k: v[0] for k, v in parse_qs(qs).items()}
+    tv, tf, d, how = q.get("tv", ""), q.get("tf", "D"), q.get("d", ""), q.get("how", "day")
+    if not TV_RE.match(tv) or tf not in ("D", "W", "M", "Q") or not DATE_RE.match(d) or how not in ("day", "hi", "lo"):
+        return None
+    if tv in IDX_FRAMES:
+        df = IDX_FRAMES[tv]
+    else:
+        con = sqlite3.connect(DB)
+        try:
+            df = load_prices(con, tv, read_adjustments(), auto_adjust_on())
+        finally:
+            con.close()
+    if df is None or not len(df):
+        return None
+    i0 = avwap_anchor(df, tf, d, how)
+    if i0 is None:
+        return None
+    r = df.iloc[i0]
+    src = (r["h"] + r["l"] + r["c"]) / 3.0 if AV_SRC == "hlc3" else (r["o"] + r["h"] + r["l"] + r["c"]) / 4.0
+    return {"d": df.index[i0].strftime("%Y-%m-%d"), "src": round(float(src), 2), "rows": avwap_rows(df, i0)}
+
+
 def load_prices(con, tv, adj, auto):
     """v9: the prepared daily frame of one stock (price adjustments, cliff check), as the charts see it. None without data."""
     df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
@@ -1678,6 +1826,9 @@ def build(con, symbols, issues, source_name, today, listed, idx=None):
     items, market_last, last_dates = [], None, {}
     adj, auto = read_adjustments(), auto_adjust_on()      # v7: manual price adjustments and the optional automatic cliff adjustment
     idx = idx or {}
+    avmap = {}                                         # v12: AVWAP anchors by stock
+    for a_ in read_avwaps()["avwaps"]:
+        avmap.setdefault(a_["tv"], []).append(a_)
     for tv in symbols:
         alog, cliffs = [], []
         if tv in idx:                                      # v9: an equal-weight index, built from its members' prepared prices
@@ -1718,6 +1869,12 @@ def build(con, symbols, issues, source_name, today, listed, idx=None):
             item.update({"k": "idx", "s": idx[tv]["name"], "list": idx[tv]["list"], "n": idx[tv]["n"], "br": idx[tv]["br"]})
             if idx[tv].get("g") == "ind":              # v10.2: an industry. mem = its member stocks (the member view)
                 item.update({"g": "ind", "mem": idx[tv]["mem"]})
+        if tv in avmap:                                # v12: AVWAP lines of this stock, so the page draws them at once
+            item["av"] = {}
+            for a_ in avmap[tv]:
+                i0_ = avwap_anchor(df, "D", a_["d"], "day")
+                if i0_ is not None:
+                    item["av"][a_["d"]] = avwap_rows(df, i0_)
         timeframes = ("D", "W", "M", "Q")
         ad_d, tr_d = adr_by_bar(df, "D"), tight_by_bar(df, "D")    # v9: daily values once. W, M, Q take the last day of each bar
         frames = {tf: resample(df, tf, today) for tf in timeframes}
@@ -1836,16 +1993,16 @@ def main():
             print("Industries without a short name in %s (they keep their TradingView name): %s" % (IND_GROUPS, ", ".join(imiss)))
     except Exception as ex:
         print("Industry import FAILED: %s" % ex)
-    isyms = [s for l in inds for s in l["symbols"]]
+    isyms = [s for l in inds for s in l["symbols"]] + avwap_symbols()     # v12: AVWAP stocks are kept up to date too
     flagged = read_flags()
-    allsyms = list(symbols)    # export symbols first, then flagged, watchlist, alert, pivot and industry stocks (kept up to date too)
+    allsyms = list(symbols)    # export symbols first, then flagged, watchlist, alert, pivot, industry and AVWAP stocks (kept up to date too)
     wsyms, asyms, psyms = watch_symbols(), alert_symbols(), pivot_symbols()
     for t in list(flagged) + wsyms + asyms + psyms + isyms:
         if t not in allsyms and not t.startswith("IDX:"):      # v9: an index is built from its members, never downloaded
             allsyms.append(t)
     if len(allsyms) > len(symbols):          # v7: say it clearly. Tracked stocks are part of every normal update.
         out = set(symbols)
-        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d, pivots %d, industries %d). %s" % (
+        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d, pivots %d, industries and AVWAP %d). %s" % (
             len(allsyms) - len(symbols), len(set(flagged) - out), len(set(wsyms) - out), len(set(asyms) - out), len(set(psyms) - out),
             len(set(isyms) - out),
             "NOT updated now: this is a --no-fetch run." if a.no_fetch else "They are updated in every normal run, like the input file."))
@@ -1868,6 +2025,8 @@ def main():
     try:
         idx, inotes = build_indices(con, adj_, auto_, inds=inds)    # v9: IDX lists. v10.2: and the industry groups
         issues += inotes
+        IDX_FRAMES.clear()
+        IDX_FRAMES.update({k: v["df"] for k, v in idx.items()})   # v12: for AVWAP requests on an index
         ni = [v["name"] for v in idx.values() if v["g"] == "idx"]
         if ni:
             print("Indices: %d (%s)" % (len(ni), ", ".join(ni)))

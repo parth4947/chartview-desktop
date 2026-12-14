@@ -97,6 +97,7 @@
   .pop .alr .tg { font-weight:700; }
   .pop .alr .x { margin-left:auto; cursor:pointer; color:var(--muted); border:0; background:transparent; font:inherit; padding:0 4px; }
   .pop .alr .x:hover { color:var(--down); }
+  .pop .alr .lk { border:0; background:var(--soft); color:var(--accent); border-radius:4px; padding:1px 6px; font:inherit; font-size:11px; cursor:pointer; white-space:nowrap; }   /* v11.1 */
   .grp button.hot { color:#e65100; font-weight:700; }
   .legend .idxn { pointer-events:auto; cursor:pointer; color:var(--fg); font-weight:700; font-size:14px; }
   .legend .idxn:hover { color:var(--accent); text-decoration:underline; }
@@ -112,6 +113,9 @@
   #flp .fh { grid-column:2; color:var(--muted); font-size:11px; line-height:1.3; }
   #flp input[type=number] { width:52px; }
   #flp .h { max-width:none; }
+  /* v11: Focus view */
+  #app.focus #page { color:var(--accent); font-weight:600; }
+  #app.focus #grid { background:#c5d3f5; }
 </style>
 </head>
 <body>
@@ -153,6 +157,7 @@
       </select>
       <button class="btn" id="b-filter" title="Show only the stocks that pass your rules: price above EMA, ADR%, tightness, inside bar, RSI spread and haDelta crosses">Filter</button>
       <button class="btn" id="b-ib" title="Highlight inside bars: high at or below the previous high and low at or above the previous low (key I)">Inside Bar</button>
+      <button class="btn" id="b-av" title="AVWAP lines (anchored VWAP). Set one with P or Alt+click on a bar: from that day, or from the peak or low day of a W, M or Q candle">AVWAP</button>
       <span id="spacer"></span>
       <span id="status"></span>
     </div>
@@ -179,6 +184,7 @@
       <button class="btn" id="b-athl" title="Draw the all-time high (highest daily high of the history) on every chart. It is in view when the price is within 15 percent of it">ATH line</button>
       <button class="btn" id="b-vol">Volume</button>
       <button class="btn" id="b-vals" title="Show or hide the OHLC, EMA and RSI values in all legends. Chg, ADR and 52WH in the top row stay (key S)">Values</button>
+      <button class="btn" id="b-focus" title="Focus view: the stock under the mouse on D, W, M and Q at once, with a linked crosshair. Left and Right step through the stocks (key F, or double-click a chart)">Focus</button>
       <div class="grp">
         <button id="b-prev" title="Previous page (Left arrow)">Prev</button>
         <button id="b-next" title="Next page (Right arrow)">Next</button>
@@ -220,6 +226,11 @@
   const IB = { up: { past: { fill: '#90caf9', edge: '#1e88e5' }, now: { fill: '#1e88e5', edge: '#0d47a1' } },
                dn: { past: { fill: '#ffe082', edge: '#f9a825' }, now: { fill: '#ff9100', edge: '#e65100' } } };
   const TFNAME = { D: '1D', W: '1W', M: '1M', Q: '3M' };
+  // v12: AVWAP STYLE, change here. Dark red, bold: EMA 50 is a thinner, lighter red. Up to AV_MAX lines per stock.
+  const AV_COL = '#b71c1c', AV_WIDTH = 3, AV_MAX = 3;
+  // v11: FOCUS VIEW. One stock on four timeframes at once (cell 1 to 4). Change the order here, for example ['W', 'D', 'M', 'Q'].
+  const FOCUS_TF = ['D', 'W', 'M', 'Q'];
+  const tfOf = c => (state.focus ? FOCUS_TF[c.i] : state.tf);      // the timeframe of one chart cell
   // v10: LINE CHART STYLE, change here. The line joins the REAL closes. Teal: no EMA, pivot or ATH line uses it. Width 1 to 4 pixels.
   const LN_COL = '#0097a7', LN_WIDTH = 3, CLEAR = 'rgba(0,0,0,0)';
   const TYPES = ['c', 'ha', 'l'];         // v10: chart types in arrow order. Down = next, Up = previous (wraps round)
@@ -234,13 +245,14 @@
   // Filter rules: e* = price above EMAs, a* = ADR% minimum, i* = inside bar, t* = tightness, r* = RSI spread, hd* = haDelta,
   // v9.1: s* = EMAs stacked (slen, stf, sdir up or dn), at* = ATH (atr = range, attf = timeframe of the old ATH). Nothing is active by default.
   const newFlt = () => ({ rson: false, rsd: 'pos', rstf: 'W', rsrun: true, hson: false, hsd: 'neg', hstf: 'W', son: false, slen: [10, 20], stf: 'D', sdir: 'up', aton: false, atr: 'b10', attf: 'W', won: false, wr: 'b10', ton: false, tmax: 0.6, eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D', ida: 0, isrc: 'ha', hds: false, hdz: false, htf: 'W', hda: 0, ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0 });
-  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new', athl: false, mem: '' };
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true };
   try {
     const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
-    Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); state.forming = true; if (!LAYOUTS[state.layout]) state.layout = '2x2'; if (TYPES.indexOf(state.type) < 0) state.type = 'ha';
+    Object.assign(state, sv, { page: 0, focus: null, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); state.forming = true; if (!LAYOUTS[state.layout]) state.layout = '2x2'; if (TYPES.indexOf(state.type) < 0) state.type = 'ha';
   } catch (e) {}
-  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv, athl: state.athl, mem: state.mem })); } catch (e) {} }
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv, athl: state.athl, mem: state.mem, av: state.av })); } catch (e) {} }
 
+  const focusSync = { on: false };          // v11: true while one Focus chart moves the crosshair of the other three
   let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1, hov = null, fltInfo = '', alerts = [], aevents = [], astate = {}, alOK = false;
   const byTv = new Map(syms.map(s => [s.tv, s]));
   const esc = t => String(t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -291,6 +303,9 @@
     const ln = chart.addSeries(LW.LineSeries, {       // v10: line chart. The candles stay (transparent) for the scale, pivots and ATH line
       color: LN_COL, lineWidth: LN_WIDTH, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
     });
+    const avS = Array.from({ length: AV_MAX }, () => chart.addSeries(LW.LineSeries, {     // v12: AVWAP lines (no effect on the scale)
+      color: AV_COL, lineWidth: AV_WIDTH, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null,
+    }));
     const vol = chart.addSeries(LW.HistogramSeries, {
       priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
     });
@@ -302,13 +317,18 @@
     const vsma = chart.addSeries(LW.LineSeries, {      // v5: volume SMA line, on the same scale as the volume bars
       color: '#455a64', lineWidth: 1, priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
     });
-    const c = { i, cell, el, h1, h2, chart, candle, ln, vol, emaS, vsma, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null, tr: [], pls: [], pvl: [] };
+    const c = { i, cell, el, h1, h2, chart, candle, ln, avS, vol, emaS, vsma, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null, tr: [], pls: [], pvl: [] };
     cell.addEventListener('mouseenter', () => { hov = c; });                 // v5: key X flags the hovered chart
     cell.addEventListener('mouseleave', () => { if (hov === c) hov = null; });
     chart.subscribeCrosshairMove(p => {
       let idx = -1;
       if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
       paintRow(c, idx < 0 ? c.bars.length - 1 : idx);
+      if (state.focus && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);   // v11: linked crosshair in Focus view
+    });
+    cell.addEventListener('dblclick', e => {             // v11: double-click a chart: Focus view of that stock (again: back to the grid)
+      if (e.altKey || !c.sym) return;
+      if (state.focus) exitFocus(); else enterFocus(c.sym);
     });
     chart.subscribeClick(p => {                        // v9: Alt+click on a bar sets (or removes) a pivot line
       if (!p || !p.time || !p.sourceEvent || !p.sourceEvent.altKey) return;
@@ -325,7 +345,7 @@
   const RAILNAME = { D: 'Wk', W: 'Mo' };
 
   function applyLayout() {
-    const L = LAYOUTS[state.layout] || LAYOUTS['2x2'];
+    const L = state.focus ? [2, 2] : (LAYOUTS[state.layout] || LAYOUTS['2x2']);    // v11: Focus view is always 2x2
     PER = L[0] * L[1];
     grid.style.gridTemplateColumns = 'repeat(' + L[0] + ',1fr)';
     grid.style.gridTemplateRows = 'repeat(' + L[1] + ',1fr)';
@@ -453,7 +473,7 @@
   function applyRange(c) {
     const n = c.bars.length;
     if (!n) return;
-    const N = NTF[state.tf];
+    const N = NTF[tfOf(c)];
     c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + 2 });
   }
 
@@ -476,12 +496,12 @@
     const s = c.sym; if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; return; }
     const TV_LAYOUT = 'CdG6RFvg';                    // your TradingView layout id (the code after /chart/ in its URL). '' = the last layout you used
     const url = 'https://in.tradingview.com/chart/' + (TV_LAYOUT ? TV_LAYOUT + '/' : '') + '?symbol=' + encodeURIComponent(s.tv) +
-      '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[state.tf];      // opens on the same timeframe as Chartview
+      '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[tfOf(c)];      // opens on the same timeframe as Chartview
     const fl = flags[s.tv], il = inLists(s.tv);
     const ix = s.k === 'idx';                    // v9: an equal-weight index. Its name opens the list of its members
     c.h1.innerHTML = (ix ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (s.g === 'ind' ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open the ' + s.n + ' members of this ' + (s.g === 'ind' ? 'industry' : 'index') + '">' + esc(s.s) + '</span>'
       : '<a href="' + url + '" data-tv="' + s.tv + '" target="_blank" title="Click: switch your open TradingView chart (Tampermonkey script). Without the script: copy the symbol. Ctrl+click: open it in TradingView in a new tab">' + s.s + '</a>') +
-      '<span class="meta">' + (ix ? s.n + ' stocks' : s.ex) + ' &middot; ' + TFNAME[state.tf] + '</span>' +
+      '<span class="meta">' + (ix ? s.n + ' stocks' : s.ex) + ' &middot; ' + TFNAME[tfOf(c)] + '</span>' +
       '<span class="hv"></span>' + wh52(s) + (state.flt.aton ? athBadge(s) : '') + (ix ? brBadge(s) : '') +
       '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
       (flagsOK ? (fl ? 'Flag: ' + fl + ' (click to change or clear)' : 'Quick flag with ' + state.dc + ' (click). Right-click or Shift+click: pick another color') : 'Flags need the local server: start with ' + RUNBAT + '') + '">' + flagSvg(fl) + '</span>' +
@@ -509,7 +529,7 @@
       .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
     if (ev) h += '<div class="row2">' + ev + '</div>';
     if (state.rsi && c.r[i] != null) {
-      const rl = c.rl[i], nm = RAILNAME[state.tf];
+      const rl = c.rl[i], nm = RAILNAME[tfOf(c)];
       h += '<div class="row2"><span class="k">RSI spread</span><span class="' + (c.r[i] > 0 ? 'up' : 'down') + '">' + (c.r[i] > 0 ? '+' : '') + fmt(c.r[i]) + '</span>' +
         (nm && rl ? '<span class="k">' + nm + '</span><span class="' + (rl > 0 ? 'up' : 'down') + '">' + (rl > 0 ? 'up' : 'down') + '</span>' : '') + '</div>';
     }
@@ -521,9 +541,9 @@
     c.h2.innerHTML = h;
   }
 
-  function series(s) {
-    const N = NTF[state.tf];
-    const x = s[state.tf], key = state.type === 'ha' ? 'h' : 'c';
+  function series(s, tf) {
+    const N = NTF[tf];
+    const x = s[tf], key = state.type === 'ha' ? 'h' : 'c';
     let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]), ad = x.a, ib = x[state.type === 'ha' ? 'ibh' : 'ib'], vs = x.vs[state.vl] || x.vs['20'], hd = x.hd, hs = x.hs, t = x.t || [];
     EMAS.forEach(n => { e[n] = x.e[n]; });
     if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); ad = ad.slice(0, -1); ib = ib.slice(0, -1); vs = vs.slice(0, -1); hd = hd.slice(0, -1); hs = hs.slice(0, -1); t = t.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
@@ -568,12 +588,12 @@
 
   function render() {
     for (let i = 0; i < PER; i++) {
-      const c = cells[i], s = cur[state.page * PER + i];
+      const c = cells[i], s = state.focus ? byTv.get(state.focus) : cur[state.page * PER + i];     // v11: Focus view: the same stock in every cell
       ensureRsi(c);
       c.cell.style.visibility = s ? 'visible' : 'hidden';
       c.sym = s || null;
       if (!s) { c.bars = []; c.ema = {}; c.pc = []; c.ad = []; drawPivots(c, null); continue; }
-      const d = series(s);
+      const d = series(s, tfOf(c));
       c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
       const last = d.b.length - 1, isLn = state.type === 'l';     // v10: line chart
       c.candle.setData(d.b.map((r, k) => {
@@ -618,12 +638,12 @@
       paintHead(c); paintRow(c, d.b.length - 1);
     }
     const emp = document.getElementById('empty');
-    emp.style.display = cur.length ? 'none' : 'flex';
+    emp.style.display = (cur.length || state.focus) ? 'none' : 'flex';
     emp.textContent = filterOn() ? 'No stocks match the filter. Change or clear it with the Filter button.' : state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.'
       : state.view === 'wl' ? 'This watchlist has no stocks with data. Click the bookmark icon on a chart to add one.' : 'No symbols with data.'; if (state.view === 'alert' && !filterOn()) emp.textContent = 'No alert triggers here. Alerts are checked each time you run Chartview. Set one with the bell icon on a chart (key A).';
     if (state.view === 'ind' && !filterOn()) emp.textContent = 'No industries yet. Put industries.xlsx (columns Industry and Symbol) and industry_groups.csv in the data folder and run ' + BAT + '_run.bat.';
     if (state.view === 'idx' && !filterOn()) emp.textContent = 'No indices yet. Put a list file named like "IDX Nifty IT.csv" in ' + (DATA.meta.lists || 'the lists folder') + ' and run ' + BAT + '_run.bat.';
-    document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
+    document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', !state.focus && b.dataset.tf === state.tf));   // v11: Focus shows all four
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
     syncEmp();
     document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
@@ -633,6 +653,7 @@
     document.getElementById('b-hd').classList.toggle('on', state.hd);
     document.getElementById('b-vals').classList.toggle('on', state.vals);
     document.getElementById('b-ib').classList.toggle('on', state.ib);
+    document.getElementById('b-av').classList.toggle('on', state.av);        // v12
     syncVol();
     document.getElementById('b-52').classList.toggle('on', state.wh);
     document.getElementById('b-athl').classList.toggle('on', state.athl);
@@ -644,7 +665,10 @@
     paintWlSel(); paintIdxSel();
     document.getElementById('g-fc').style.display = state.view === 'flag' ? '' : 'none';
     document.getElementById('b-export').style.display = state.view === 'flag' ? '' : 'none';
-    document.getElementById('page').textContent = cur.length ? 'Page ' + (state.page + 1) + ' / ' + pages : 'No charts';
+    const fi = state.focus ? cur.findIndex(x => x.tv === state.focus) : -1;
+    document.getElementById('page').textContent = state.focus ? (fi >= 0 ? 'Stock ' + (fi + 1) + ' / ' + cur.length : 'Stock (not in view)') : cur.length ? 'Page ' + (state.page + 1) + ' / ' + pages : 'No charts';
+    document.getElementById('b-focus').classList.toggle('on', !!state.focus);           // v11
+    document.getElementById('app').classList.toggle('focus', !!state.focus);
     paintChips(); paintStatus(); save();
   }
 
@@ -655,10 +679,51 @@
   }
 
   function go(p) { state.page = Math.min(pages - 1, Math.max(0, p)); render(); }
-  function setTf(t) { state.tf = t; if (filterOn()) refilter(); render(); }
+  // ---- v11: Focus view. F (or double-click a chart): the stock under the mouse on D, W, M and Q at once. --------------
+  // Left / Right step through the stocks of the current view (with its filter and sort). F, Esc or the Focus button: back to the grid,
+  // on the page of that stock. A timeframe key (D W M Q) also goes back, on that timeframe.
+  function enterFocus(sym) {
+    if (!sym) { toast('Point at a chart first (or double-click it).'); return; }
+    closePops(); cells.forEach(c => c.chart.clearCrosshairPosition());
+    state.focus = sym.tv; applyLayout(); render();
+  }
+  function exitFocus() {
+    if (!state.focus) return;
+    const i = cur.findIndex(x => x.tv === state.focus);
+    state.focus = null; applyLayout(); cells.forEach(c => c.chart.clearCrosshairPosition());   // no mark left over from the linked crosshair
+    if (i >= 0) state.page = Math.floor(i / PER);
+    render();
+  }
+  // v11: linked crosshair. The mouse on one Focus chart marks the same moment on the other three: a coarser chart (W, M, Q) marks
+  // the candle that holds that day, a finer chart (D, W) marks the last candle of that period. Out of the window: no mark.
+  const TFRANK = { D: 0, W: 1, M: 2, Q: 3 };
+  function syncFocus(src, t) {
+    focusSync.on = true;
+    try {
+      for (let i = 0; i < 4; i++) {
+        const o = cells[i]; if (o === src || !o.sym || !o.bars.length) continue;
+        if (!t) { o.chart.clearCrosshairPosition(); paintRow(o, o.bars.length - 1); continue; }
+        const finer = TFRANK[tfOf(o)] < TFRANK[tfOf(src)], end = finer ? pvEnd(tfOf(src), t) : t;
+        let k = -1;
+        for (let j = o.bars.length - 1; j >= 0; j--) if (o.bars[j][0] <= end) { k = j; break; }
+        if (k < 0 || (finer && o.bars[k][0] < t)) { o.chart.clearCrosshairPosition(); paintRow(o, o.bars.length - 1); continue; }
+        const b = o.bars[k];
+        o.chart.setCrosshairPosition(b[4], b[0], o.candle); paintRow(o, k);
+      }
+    } finally { focusSync.on = false; }
+  }
+  function toggleFocus() { if (state.focus) exitFocus(); else enterFocus(hov && hov.sym ? hov.sym : cur[state.page * PER]); }
+  function focusStep(d, abs) {
+    if (!cur.length) return;
+    const i = cur.findIndex(x => x.tv === state.focus);
+    const j = abs != null ? abs : (i < 0 ? 0 : Math.min(cur.length - 1, Math.max(0, i + d)));
+    if (cur[j].tv === state.focus) return;
+    state.focus = cur[j].tv; render();
+  }
+  function setTf(t) { if (state.focus) exitFocus(); state.tf = t; if (filterOn()) refilter(); render(); }
   function setType(t) { state.type = t; if (filterOn()) refilter(); render(); }
   function cycleType(step) { setType(TYPES[(TYPES.indexOf(state.type) + step + TYPES.length) % TYPES.length]); }   // v10: Down +1, Up -1
-  function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; if (v === 'mem') state.mem = name; state.page = 0; refilter(); render(); }
+  function setView(v, name) { state.focus = null; applyLayout(); state.view = v; if (v === 'wl') state.wl = name; if (v === 'mem') state.mem = name; state.page = 0; refilter(); render(); }
   function viewCycle() {
     const seq = [['list'], ['flag'], ['alert'], ['idx'], ['ind']].concat(wls.map(l => ['wl', l.name]));      // v10.2: industries
     const vw = state.view === 'mem' ? 'ind' : state.view;
@@ -673,7 +738,8 @@
     save();
   }
   function setLayout(l) {
-    const first = state.page * PER;
+    const first = state.focus ? Math.max(0, cur.findIndex(x => x.tv === state.focus)) : state.page * PER;   // v11: leaving Focus keeps the stock in view
+    state.focus = null;
     state.layout = l; applyLayout();
     pages = Math.max(1, Math.ceil(cur.length / PER));
     state.page = Math.min(pages - 1, Math.floor(first / PER));
@@ -690,6 +756,7 @@
   document.getElementById('b-ema').onclick = e => { e.stopPropagation(); openPop(e.currentTarget, emp); };
   document.getElementById('b-filter').onclick = e => { e.stopPropagation(); paintFlp(); openPop(e.currentTarget, flp); };
   document.getElementById('b-ib').onclick = toggleIb;
+  document.getElementById('b-av').onclick = () => { state.av = !state.av; render(); };   // v12: AVWAP lines on or off
   document.getElementById('b-vol').onclick = e => { e.stopPropagation(); openPop(e.currentTarget, vlp); };
   document.getElementById('b-52').onclick = toggleWh;
   document.getElementById('b-athl').onclick = () => { state.athl = !state.athl; render(); };      // v9.1
@@ -705,11 +772,13 @@
     const b = e.target.closest('button'); if (!b) return;
     state.fc = b.dataset.fc; state.page = 0; refilter(); render();
   };
-  document.getElementById('b-prev').onclick = () => go(state.page - 1);
-  document.getElementById('b-next').onclick = () => go(state.page + 1);
+  document.getElementById('b-prev').onclick = () => (state.focus ? focusStep(-1) : go(state.page - 1));
+  document.getElementById('b-next').onclick = () => (state.focus ? focusStep(1) : go(state.page + 1));
+  document.getElementById('b-focus').onclick = toggleFocus;                                 // v11
 
   // ---- v5: popovers (EMAs, filter), sort, scan filter, quick flag --------------------------------
   const emp = document.getElementById('emp'), flp = document.getElementById('flp'), alp = document.getElementById('alp'), vlp = document.getElementById('vlp'), pvp = document.getElementById('pvp');
+  const anyPop = () => [pal, wlp, emp, flp, alp, vlp, pvp].some(p => p.style.display && p.style.display !== 'none');   // v11
   function closePops(e) {     // v9: the click that opens the pivot menu (Alt+click on the chart) must not close it again
     [pal, wlp, emp, flp, alp, vlp, pvp].forEach(p => { if (p === pvp && e && e.type === 'click' && performance.now() - pvOpened < 400) return; p.style.display = 'none'; });
   }
@@ -731,9 +800,20 @@
     const was = p.style.display === 'block';
     closePops(); if (was) return;
     p.style.display = 'block';
-    const r = btn.getBoundingClientRect();
+    placePop(p, btn.getBoundingClientRect(), 4);
+  }
+  // v11.1: a menu opens below its icon when it fits, else above it (lower charts). Longer than the screen: it scrolls inside.
+  function placePop(p, r, gap) {
+    p.style.maxHeight = ''; p.style.overflowY = '';
+    const h = p.offsetHeight, below = innerHeight - r.bottom - gap - 8, above = r.top - gap - 8;
+    if (h <= below || below >= above) {
+      if (h > below) { p.style.maxHeight = Math.max(80, below) + 'px'; p.style.overflowY = 'auto'; }
+      p.style.top = (r.bottom + gap) + 'px';
+    } else {
+      if (h > above) { p.style.maxHeight = above + 'px'; p.style.overflowY = 'auto'; }
+      p.style.top = Math.max(4, r.top - gap - Math.min(h, above)) + 'px';
+    }
     p.style.left = Math.max(4, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px';
-    p.style.top = (r.bottom + 4) + 'px';
   }
 
   // EMA menu: one button, a list of checkboxes. Keys 1 to 4 still work.
@@ -917,11 +997,12 @@
     const tail = a.tf === 'D' ? '' : (a.live ? (a.type === 'price' ? ', any daily close counts' : ', running candle counts') : ', finished bar only');
     if (a.type === 'rsi') return TFL[a.tf] + ' RSI spread crosses ' + a.dir + ' 0' + tail;
     if (a.type === 'hd') return TFL[a.tf] + ' haDelta crosses ' + a.dir + (a.ref === 'sma' ? ' its SMA 3' : ' 0') + tail;
+    if (a.type === 'av') return TFL[a.tf] + ' close ' + a.dir + ' the AVWAP from ' + a.ad + tail;      // v11.1
     return TFL[a.tf] + ' close ' + a.dir + ' ' + a.level + tail;
   }
-  const evTag = e => (e.type === 'price' ? (e.dir === 'above' ? 'BREAKOUT' : 'BREAKDOWN') : (e.dir === 'above' ? 'BUY' : 'SELL'));
+  const evTag = e => (e.type === 'price' || e.type === 'av' ? (e.dir === 'above' ? 'BREAKOUT' : 'BREAKDOWN') : (e.dir === 'above' ? 'BUY' : 'SELL'));
   const evText = e => ruleText(e) + ' on ' + shortDate(e.date) +
-    (e.val != null ? ' (' + (e.type === 'rsi' ? 'spread ' : e.type === 'hd' ? (e.ref === 'sma' ? 'haDelta minus SMA ' : 'haDelta ') : 'close ') + (e.type === 'hd' ? fmtD(e.val) : e.val) + ')' : '');
+    (e.val != null ? ' (' + (e.type === 'rsi' ? 'spread ' : e.type === 'av' ? 'close minus AVWAP ' : e.type === 'hd' ? (e.ref === 'sma' ? 'haDelta minus SMA ' : 'haDelta ') : 'close ') + (e.type === 'hd' ? fmtD(e.val) : e.val) + ')' : '');
   function bellSvg(col, fill) {
     return '<svg width="15" height="15" viewBox="0 0 16 16"><path d="M8 1.8c-2.4 0-4 1.8-4 4.2v2.4L2.8 10.6v.9h10.4v-.9L12 8.4V6c0-2.4-1.6-4.2-4-4.2z" fill="' + (fill ? col : 'none') +
       '" stroke="' + col + '" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 13.2a1.7 1.7 0 0 0 3.2 0" fill="none" stroke="' + col + '" stroke-width="1.3" stroke-linecap="round"/></svg>';
@@ -1174,8 +1255,7 @@
     paintWlp(c);
     const r = w.getBoundingClientRect();
     closePops(); wlp.style.display = 'block';
-    wlp.style.left = Math.min(r.left, innerWidth - wlp.offsetWidth - 8) + 'px';
-    wlp.style.top = (r.bottom + 6) + 'px';
+    placePop(wlp, r, 6);                     // v11.1: above the icon on the lower charts, scrolls when the list is long
     return true;
   }
   function paintWlp(c) {
@@ -1283,7 +1363,7 @@
     (c.pls || []).forEach(pl => c.candle.removePriceLine(pl));
     c.pls = []; c.pvl = [];
     if (!c.pvs) { c.pvs = new PvSeg(); try { c.candle.attachPrimitive(c.pvs); } catch (e) {} }
-    if (!s) { c.pvs.setRows([]); return; }
+    if (!s) { c.pvs.setRows([]); drawAvwap(c, null); return; }
     const lc = s.D.c[s.D.c.length - 1][4], rows = [];
     pvOf(s.tv).forEach(p => {          // v10.1: start at the shown bar that holds the pivot's close (older than the window: left edge)
       c.pvl.push(p.lv);
@@ -1296,13 +1376,83 @@
       c.pvl.push(s.ath);
       c.pls.push(c.candle.createPriceLine({ price: s.ath, color: ATH_COL, lineWidth: ATH_WIDTH, lineStyle: ATH_STYLE, axisLabelVisible: false, title: '' }));
     }
+    drawAvwap(c, s);
+  }
+  // ---- v12: AVWAP (anchored VWAP) ------------------------------------------------------------------
+  // Stored as stock + anchor DAY (data\avwaps.json). chartview.py computes the line from the daily prices: sum((O+H+L+C)/4 x volume)
+  // / sum(volume) from the anchor day. A W, M or Q candle shows the value on its last day, so the level is the same on every timeframe.
+  // The page gets the lines of saved anchors with the data; a new anchor asks the server (GET /api/avwap).
+  let avwaps = [], avOK = false;
+  const avc = {}, avPend = new Set();          // computed lines by "stock|day", requests in progress
+  DATA.symbols.forEach(s => { if (s.av) Object.keys(s.av).forEach(d => { avc[s.tv + '|' + d] = s.av[d]; }); });
+  const avOf = tv => avwaps.filter(a => a.tv === tv);
+  const reloadAvwaps = () => load('avwaps').then(a => { avwaps = a.avwaps || []; render(); });
+  function saveAvwaps() { if (avOK) post('avwaps', () => ({ avwaps: avwaps }), reloadAvwaps, 'AVWAP lines'); }
+  function fetchAv(tv, tf, d, how) {
+    return fetch('/api/avwap?' + new URLSearchParams({ tv: tv, tf: tf, d: d, how: how }))
+      .then(r => (r.ok ? r.json() : Promise.reject())).then(r => { avc[tv + '|' + r.d] = r.rows; return r; });
+  }
+  function drawAvwap(c, s) {
+    const list = s && state.av ? avOf(s.tv).slice(0, AV_MAX) : [], tf = tfOf(c), have = new Set(c.bars.map(b => b[0]));
+    c.avS.forEach((ser, k) => {
+      const a = list[k], key = a ? a.tv + '|' + a.d : '', rows = a ? avc[key] : null;
+      if (a && !rows && avOK && !avPend.has(key)) { avPend.add(key); fetchAv(a.tv, 'D', a.d, 'day').then(() => render()).catch(() => {}); }
+      const pts = rows ? (rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] })) : [];
+      ser.setData(pts);
+      pts.forEach(p => c.pvl.push(p.value));        // autoscale: the part of the line within 15 percent of the candles stays in view
+    });
+  }
+  function onAvClick(t) {
+    const s = byTv.get(pvp.dataset.tv); if (!s) return;
+    if (t.dataset.av === 'del') {
+      const n = alerts.length;
+      avwaps = avwaps.filter(a => a.id !== t.dataset.id); alerts = alerts.filter(a => a.vid !== t.dataset.id);   // v11.1: its alerts go too
+      saveAvwaps(); if (alerts.length !== n) saveAlerts();
+      toast('AVWAP removed' + (alerts.length !== n ? ' with its alerts' : '')); closePops(); render(); return;
+    }
+    if (t.dataset.av === 'al') {                // v11.1: daily or weekly close above this AVWAP
+      const a = avwaps.find(x => x.id === t.dataset.id); if (!a) return;
+      if (!alOK) { toast('Alerts need the local server. Start the page with ' + RUNBAT + '.'); return; }
+      if (alerts.length >= 500) { toast('No alert: the limit is 500 alerts.'); return; }
+      const tf = t.dataset.tf, rows = avc[a.tv + '|' + a.d], lv = rows && rows.D && rows.D.length ? rows.D[rows.D.length - 1][1] : null;
+      alerts.push({ id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, type: 'av', tf: tf, dir: 'above', level: null,
+        ref: null, live: false, repeat: false, from: lastDay(s), created: todayIso(), ad: a.d, vid: a.id });
+      saveAlerts();
+      const lc = s.D.c[s.D.c.length - 1][4];
+      toast((tf === 'D' ? 'Daily' : 'Weekly') + ' close above the AVWAP from ' + a.d + ': alert set. Checked at each run.' +
+        (lv != null && lc > lv ? ' The last close is above it already: the alert fires after a new cross.' : ''));
+      closePops(); render(); return;
+    }
+    if (!avOK) { toast('AVWAP needs the local server. Start the page with ' + RUNBAT + '.'); return; }
+    if (avOf(s.tv).length >= AV_MAX) return;
+    closePops();
+    fetchAv(s.tv, pvp.dataset.tf, pvp.dataset.d, t.dataset.av).then(r => {
+      if (avOf(s.tv).some(a => a.d === r.d)) { toast('An AVWAP from ' + r.d + ' exists already.'); return; }
+      avwaps.push({ id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, d: r.d, created: todayIso() });
+      saveAvwaps(); state.av = true;
+      toast('AVWAP from ' + r.d + ' (start ' + fmt(r.src) + ').'); render();
+    }).catch(() => toast('Could not compute the AVWAP. Is the Chartview window still open?'));
+  }
+  function avMenu(s, tf) {
+    const mine = avOf(s.tv);
+    let h = '<hr><div class="h">AVWAP (anchored VWAP)</div>';
+    if (mine.length >= AV_MAX) h += '<div class="ln">This stock has ' + AV_MAX + ' AVWAP lines. Remove one first.</div>';
+    else h += '<div class="foot">' + (tf === 'D' ? '<button class="btn" data-av="day">AVWAP from this day</button>'
+      : '<button class="btn" data-av="hi" title="The day with the highest high of this candle">AVWAP from the peak day</button><button class="btn" data-av="lo" title="The day with the lowest low of this candle">AVWAP from the low day</button>') + '</div>';
+    return h + mine.map(a => {                    // v11.1: alert buttons per AVWAP line ("set" when it has one)
+      const has = tf => alerts.some(x => x.vid === a.id && x.tf === tf);
+      const bt = (tf, nm) => has(tf) ? '<span style="color:var(--muted)">' + nm + ' alert set</span>'
+        : '<button class="lk" data-av="al" data-tf="' + tf + '" data-id="' + a.id + '" title="Alert when the ' + (tf === 'D' ? 'daily' : 'weekly') + ' close crosses above this AVWAP">' + nm + ' close above</button>';
+      return '<div class="alr"><span>AVWAP from ' + a.d + '</span>' + bt('D', 'D') + bt('W', 'W') +
+        '<button class="x" data-av="del" data-id="' + a.id + '" title="Remove this AVWAP (and its alerts)">x</button></div>';
+    }).join('');
   }
   function openPivot(c, k) {
     if (!c || !c.sym) return;
     if (!pvOK) { toast('Pivots need the local server. Start the page with ' + RUNBAT + '.'); return; }
     const s = c.sym, b = c.bars[k]; if (!b) return;
-    const raw = s[state.tf].c.find(r => r[0] === b[0]); if (!raw) return;      // the REAL candle of that bar (also in HA mode)
-    Object.assign(pvp.dataset, { tv: s.tv, tf: state.tf, d: b[0], lv: raw[4] });     // v10.1: the REAL close of that bar
+    const tf = tfOf(c), raw = s[tf].c.find(r => r[0] === b[0]); if (!raw) return;      // the REAL candle of that bar (also in HA mode)
+    Object.assign(pvp.dataset, { tv: s.tv, tf: tf, d: b[0], lv: raw[4] });     // v10.1: the REAL close of that bar
     paintPvp(); openPop(c.h1.querySelector('.bell') || c.h1, pvp); pvOpened = performance.now();
   }
   function paintPvp() {
@@ -1319,10 +1469,11 @@
       '<div class="foot"><button class="btn" data-pv="line">Pivot only</button><button class="btn" data-pv="alert">Pivot + alert: daily close above</button></div>';
     if (mine.length) h += '<hr><div class="h">Pivot lines of this stock</div>' + mine.map(p => '<div class="alr"><span>' + TFNAME[p.tf] + ' ' + p.d + '</span><span>' + fmt(p.lv) +
       (hasAl(p) ? ', alert' : '') + '</span><button class="x" data-pv="del" data-id="' + p.id + '" title="Remove this pivot (and its alert)">x</button></div>').join('');
-    pvp.innerHTML = h;
+    pvp.innerHTML = h + avMenu(s, tf);      // v12: AVWAP part of the menu
   }
   pvp.addEventListener('click', e => {
     e.stopPropagation();
+    const av = e.target.closest('[data-av]'); if (av) { onAvClick(av); return; }     // v12
     const t = e.target.closest('[data-pv]'); if (!t) return;
     const s = byTv.get(pvp.dataset.tv); if (!s) return;
     if (t.dataset.pv === 'del') {
@@ -1369,7 +1520,7 @@
     const v = q.value.trim().toUpperCase(); if (!v) return;
     let i = cur.findIndex(s => s.s.toUpperCase() === v || s.tv === v);      // v9: index names have lower case letters
     if (i < 0) i = cur.findIndex(s => s.s.toUpperCase().startsWith(v));
-    if (i >= 0) { go(Math.floor(i / PER)); q.blur(); } else toast(v + ' is not in this view');
+    if (i >= 0) { if (state.focus) focusStep(0, i); else go(Math.floor(i / PER)); q.blur(); } else toast(v + ' is not in this view');
   }
   q.addEventListener('change', find);
   q.addEventListener('keydown', e => { if (e.key === 'Enter') find(); if (e.key === 'Escape') q.blur(); e.stopPropagation(); });
@@ -1380,10 +1531,16 @@
     const t = e.target;
     if (t && (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && (t.type === 'range' || t.type === 'number')))) return;   // the control keeps its own keys
     const k = e.key;
-    if (k === 'ArrowRight' || k === 'PageDown') go(state.page + 1);
+    if (state.focus && (k === 'ArrowRight' || k === 'PageDown')) focusStep(1);           // v11: Focus view steps one stock
+    else if (state.focus && (k === 'ArrowLeft' || k === 'PageUp')) focusStep(-1);
+    else if (state.focus && k === 'Home') focusStep(0, 0);
+    else if (state.focus && k === 'End') focusStep(0, cur.length - 1);
+    else if (k === 'ArrowRight' || k === 'PageDown') go(state.page + 1);
     else if (k === 'ArrowLeft' || k === 'PageUp') go(state.page - 1);
     else if (k === 'Home') go(0);
     else if (k === 'End') go(pages - 1);
+    else if (k === 'f' || k === 'F') toggleFocus();                                       // v11
+    else if (k === 'Escape' && state.focus && !anyPop()) exitFocus();
     else if (k === 'd' || k === 'D') setTf('D');
     else if (k === 'w' || k === 'W') setTf('W');
     else if (k === 'm' || k === 'M') setTf('M');
@@ -1404,7 +1561,7 @@
     else if (k >= '1' && k <= '4') toggleEma(EMAS[+k - 1]);
     else if (k === 'r' || k === 'R') toggleRsi();
     else if (k === 't' || k === 'T') toggleHd();
-    else if (k === 'g' || k === 'G') { const ks = Object.keys(LAYOUTS); setLayout(ks[(ks.indexOf(state.layout) + 1) % ks.length]); }
+    else if (k === 'g' || k === 'G') { if (state.focus) exitFocus(); const ks = Object.keys(LAYOUTS); setLayout(ks[(ks.indexOf(state.layout) + 1) % ks.length]); }
     else if (k === 'Escape') closePops();
     else if (k === '/') { e.preventDefault(); q.focus(); q.select(); }
     else return;
@@ -1425,6 +1582,7 @@
     load('flags').then(f => { flags = f; flagsOK = true; }).catch(() => { flagsOK = false; }),
     load('watchlists').then(w => { wls = w.lists || []; wlOK = true; }).catch(() => { wlOK = false; }),
     load('pivots').then(p => { pivots = p.pivots || []; pvOK = true; }).catch(() => { pvOK = false; }),
+    load('avwaps').then(a => { avwaps = a.avwaps || []; avOK = true; }).catch(() => { avOK = false; }),     // v12
     load('alerts').then(a => { alerts = a.alerts || []; aevents = a.events || []; astate = a.state || {}; alOK = true; }).catch(() => { alOK = false; }),
   ]).then(() => {
     refilter(); render();
