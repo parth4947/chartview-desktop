@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-chartview.py - Local Chartview v13:
+chartview.py - Local Chartview v14:
   - Full 1,400-1,500+ stock universe support (SQLite WAL + incremental metrics_cache v13)
   - Overview / Market Pulse (breadth gauges, adv/dec, 52W highs/lows, top rotating sectors, setup counts)
   - Sector Rotation RRG (Julius de Kempenaer Relative Rotation Graph with trailing tails & drill-down)
-  - 10 Swing Setup Screens (Weekly Rising Cup + Swing-High AVWAP, Darvas Box, VCP, Cup & Handle,
+  - 13 Swing Setup Screens (Weekly Rising Cup + Swing-High AVWAP, W/M/Q HA Coils, Darvas Box, VCP, Cup & Handle,
     Bull Flag, Rising Wedge, Blue Sky ATH, Multi-Year Breakout, IPO Base, Bonde 4%+ Burst)
     with multi-stage lifecycle (Forming / Fresh Breakout / Climbing) and per-screen Clutter Dismissal
   - Seamless 4-tab workstation UI + full v12 ChartView grid intact.
@@ -26,6 +26,7 @@ import time
 import webbrowser
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +36,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 import pandas as pd
 
+from chart_cache import ChartCache
 from indicators import (
     ADR_LEN,
     AV_SRC,
@@ -366,7 +368,7 @@ def _clean_fresh(con: sqlite3.Connection, fresh: list[str], syms: list[str]) -> 
 
 
 # ----------------------------------------------------------------------------
-# Chartview v13 Engine
+# Chartview v14 Engine
 # ----------------------------------------------------------------------------
 class ChartviewEngine:
     def __init__(self, market: str = "", backup_dir_cli: str = None, workers: int = WORKERS):
@@ -410,6 +412,8 @@ class ChartviewEngine:
         self.summaries: dict[str, dict] = {}
         self.chart_lru: OrderedDict[str, dict] = OrderedDict()
         self.chart_lru_max = 256
+        self.chart_generation = 0
+        self.prepared = ChartCache(ROOT / ".cache" / ("charts" + sfx + ".sqlite"))
         self.idx_data: dict[str, dict] = {}
         self.universe_df: pd.DataFrame | None = None
         self.issues: list[dict] = []
@@ -868,7 +872,10 @@ class ChartviewEngine:
 
     def invalidate_symbol(self, tv: str):
         with self.lock:
-            self.chart_lru.pop(tv, None)
+            self.chart_generation += 1
+            for key in list(self.chart_lru):
+                if key.startswith(tv + "|"):
+                    del self.chart_lru[key]
             self.summaries.pop(tv, None)
         con = self.open_db()
         try:
@@ -879,6 +886,7 @@ class ChartviewEngine:
 
     def invalidate_all_charts(self):
         with self.lock:
+            self.chart_generation += 1
             self.chart_lru.clear()
 
     def _log(self, msg: str, console: bool = True, phase: str = None, done: int = None, total: int = None):
@@ -1111,8 +1119,6 @@ class ChartviewEngine:
             finally:
                 con.close()
 
-        self.invalidate_all_charts()
-
         self._log("Refreshing metrics & setup cache...", console, "metrics")
         metric_issues = self._refresh_metrics(allsyms, console=console)
         issues.extend(metric_issues)
@@ -1284,7 +1290,10 @@ class ChartviewEngine:
                     df, cliffs = self.load_prices_df(con, tv, adj, auto, alog)
                     if df is None or len(df) == 0:
                         continue
-                    _, summary = compute_symbol(df, tv, yf_map.get(tv, ""), today, need_chart=False)
+                    # Store the display arrays while the full indicator history
+                    # is already available. Existing summary hits need no work.
+                    chart, summary = compute_symbol(df, tv, yf_map.get(tv, ""), today, need_chart=True)
+                    self.prepared.put(tv, self.prepared.revision(con, tv, sig), chart)
                     loaded_summaries[tv] = summary
                     batch_rows.append((tv, summary["last_day"], sig, json.dumps(summary, separators=(",", ":"))))
 
@@ -1317,58 +1326,80 @@ class ChartviewEngine:
 
             with self.lock:
                 self.summaries.update(loaded_summaries)
+                self.invalidate_all_charts()
             return issues
         finally:
             con.close()
 
     def get_chart_local(self, tv: str, con: sqlite3.Connection = None, extra_anchor_d: str = None):
-        """Serve full 4-TF chart from local SQLite + 256-chart LRU cache. Never calls Yahoo."""
+        """Return a local chart with current ranks, setup markers and anchors."""
         cache_key = "%s|%s" % (tv, extra_anchor_d or "")
         with self.lock:
+            generation = self.chart_generation
             if cache_key in self.chart_lru:
                 self.chart_lru.move_to_end(cache_key)
                 return self.chart_lru[cache_key]
+            old_s = self.summaries.get(tv)
+            idx_meta = self.idx_data.get(tv)
 
-        own_con = con is None
-        if own_con:
-            con = self.open_db()
-        try:
-            adj = self.read_adjustments()
-            auto = self.auto_adjust_on()
-            df, _ = self.load_prices_df(con, tv, adj, auto)
+        if con is None:
+            with closing(self.open_db()) as db:
+                return self.get_chart_local(tv, db, extra_anchor_d)
+
+        adj = self.read_adjustments()
+        revision = None
+        chart = df = None
+        if not tv.startswith(("IDX:", "BENCH:")) and not self.prepared.disabled:
+            revision = self.prepared.revision(con, tv, self._adj_sig(tv, adj))
+            if old_s is not None:
+                chart = self.prepared.get(tv, revision)
+
+        if chart is None:
+            df, _ = self.load_prices_df(con, tv, adj)
             if df is None or len(df) == 0:
                 return None
             row = con.execute("SELECT yf FROM symbols WHERE tv=?", (tv,)).fetchone()
-            yf_sym = row[0] if row else ""
-            av_anchors = [a for a in self.read_avwaps()["avwaps"] if a["tv"] == tv]
-            idx_meta = self.idx_data.get(tv)
-            chart, summary = compute_symbol(df, tv, yf_sym, date.today(), av_anchors=av_anchors, idx_meta=idx_meta, need_chart=True)
+            cached = old_s.get("setups") if old_s and old_s["last_day"] == df.index[-1].date().isoformat() else None
+            chart, summary = compute_symbol(
+                df, tv, row[0] if row else "", date.today(), idx_meta=idx_meta, cached_setups=cached,
+            )
+            if revision is not None:
+                self.prepared.put(tv, revision, chart)
+        else:
+            # The calendar may have advanced without another trading session.
+            for tf in ("W", "M", "Q"):
+                chart[tf]["f"] = is_bar_forming(chart["last_day"], tf)
+            summary = None
 
-            # Attach setup badges + optional preview AVWAP anchor (e.g. Swing-High AVWAP from Rising Cup)
-            old_s = self.summaries.get(tv)
-            if old_s:
-                summary["rs"] = old_s.get("rs")
-                summary["rs3m"] = old_s.get("rs3m")
-                summary["rs_chg"] = old_s.get("rs_chg")
-                chart["rs"] = old_s.get("rs")
-                chart["rs3m"] = old_s.get("rs3m")
-                chart["rs_chg"] = old_s.get("rs_chg")
-                chart["setups"] = old_s.get("setups", {})
+        if old_s:
+            for field in ("rs", "rs3m", "rs_chg", "setups"):
+                chart[field] = old_s.get(field)
 
-            if extra_anchor_d and DATE_RE.match(extra_anchor_d):
-                i0 = avwap_anchor(df, "D", extra_anchor_d, "day")
-                if i0 is not None:
-                    chart["preview_av"] = {"d": extra_anchor_d, "rows": avwap_rows(df, i0)}
+        # These are mutable and must never be baked into the disk cache.
+        anchors = [a["d"] for a in self.read_avwaps()["avwaps"] if a["tv"] == tv]
+        preview = extra_anchor_d if extra_anchor_d and DATE_RE.match(extra_anchor_d) else None
+        if anchors or preview:
+            if df is None:
+                df, _ = self.load_prices_df(con, tv, adj)
+            if df is not None:
+                for d in set(anchors + ([preview] if preview else [])):
+                    i0 = avwap_anchor(df, "D", d, "day")
+                    if i0 is None:
+                        continue
+                    rows = avwap_rows(df, i0)
+                    if d in anchors:
+                        chart.setdefault("av", {})[d] = rows
+                    if d == preview:
+                        chart["preview_av"] = {"d": d, "rows": rows}
 
-            with self.lock:
-                self.summaries[tv] = summary
+        with self.lock:
+            if generation == self.chart_generation:
+                if old_s is None and summary is not None:
+                    self.summaries.setdefault(tv, summary)
                 self.chart_lru[cache_key] = chart
                 if len(self.chart_lru) > self.chart_lru_max:
                     self.chart_lru.popitem(last=False)
-            return chart
-        finally:
-            if own_con:
-                con.close()
+        return chart
 
     # ---------- Equal-weight Indices, Industries & Universe Benchmark ----------
     def _build_equal_weight_df(self, mem: dict, up_lim: float):
@@ -1767,7 +1798,7 @@ class ChartviewEngine:
         }
 
     # ---------- Overview / Market Pulse ----------
-    def compute_overview(self) -> dict:
+    def compute_overview(self, count_only: bool = False) -> dict:
         with self.lock:
             univ = [self.summaries[tv] for tv in self.export_symbols if tv in self.summaries and not tv.startswith(("IDX:", "BENCH:"))]
             if not univ:
@@ -1791,6 +1822,9 @@ class ChartviewEngine:
 
         # Setup counts across universe (excluding dismissed)
         dismissed = self.read_dismissed()
+        if count_only:
+            return {"unique_setups": len({s["tv"] for s in univ for sid in s.get("setups", {})
+                                         if s["tv"] not in dismissed.get(sid, [])})}
         setup_cards = []
         for meta in SETUP_CATALOG:
             sid = meta["id"]
@@ -2541,6 +2575,7 @@ ENGINE: ChartviewEngine = None
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
 
     def _query(self):
         parsed = urlparse(self.path)
@@ -2642,7 +2677,7 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/overview":
-            return self._send_json(200, eng.compute_overview())
+            return self._send_json(200, eng.compute_overview(count_only=qs.get("count") == "1"))
 
         if path == "/api/rrg":
             return self._send_json(
@@ -2904,7 +2939,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
         print("Close the other black window (or press Ctrl+C in it), then run again.")
         print("!" * 70)
         return
-    print("\nChartview v13 is running at %s" % url)
+    print("\nChartview v14 is running at %s" % url)
     print("Keep this window open while you work. Close it to stop. Fast open later: %s" % eng.bat("open"))
     if open_browser:
         webbrowser.open(url)
@@ -2916,7 +2951,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
 
 def main():
     global ENGINE
-    ap = argparse.ArgumentParser(description="Local Chartview v13: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
+    ap = argparse.ArgumentParser(description="Local Chartview v14: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
     ap.add_argument("--input", help="input file (default: newest file in input/)")
     ap.add_argument("--no-fetch", action="store_true", help="skip download and backup, open fast from cache")
     ap.add_argument("--full", action="store_true", help="download full 30-year history again for every symbol")

@@ -1,5 +1,5 @@
 """
-indicators.py - Full-history indicator, resampling, AVWAP, pivot, alert, RS, JdK RRG, and swing setup math for Chartview v13.1.
+indicators.py - Full-history indicator, resampling, AVWAP, pivot, alert, RS, JdK RRG, and swing setup math for Chartview v14.
 
 Non-negotiable calculation rules (exact parity with v11.1 / v12):
   - HA, EMA, RSI spread, haDelta, ADR, Tightness computed on FULL history, then sliced.
@@ -777,7 +777,7 @@ def detect_setups(
     sp_by_tf: dict = None,
 ) -> dict:
     """
-    Detect all 10 swing setups and emit minimal geometric coordinates (`geom`) for
+    Detect all 13 swing setups and emit minimal geometric coordinates (`geom`) for
     BananaPatterns-style light chart highlights (zero clutter, mapped cleanly to D/W/M/Q).
     """
     out = {}
@@ -789,9 +789,11 @@ def detect_setups(
     l = df["l"].to_numpy(dtype=np.float64)
     c = df["c"].to_numpy(dtype=np.float64)
     v = df["v"].to_numpy(dtype=np.float64)
-    dates_s = [t.strftime("%Y-%m-%d") for t in df.index]
+    def date_at(k):
+        return df.index[k].date().isoformat()
+
     last_c = float(c[-1])
-    last_d = dates_s[-1]
+    last_d = date_at(-1)
     nd = _px_decimals(last_c)
     e20 = float(ema_d[20][-1]) if len(ema_d[20]) else np.nan
     e50 = float(ema_d[50][-1]) if len(ema_d[50]) else np.nan
@@ -838,7 +840,7 @@ def detect_setups(
                             i0 = int(d_idxs[np.argmax(h[d_idxs])])
                             av_arr = avwap_daily(df, i0)
                             av_now = float(av_arr[-1]) if math.isfinite(av_arr[-1]) else np.nan
-                            anchor_d = dates_s[i0]
+                            anchor_d = date_at(i0)
                             tr_d = w_df.index[tr_w_idx].strftime("%Y-%m-%d")
                             av_floor = 0.99 if branch_c else 0.97
                             if math.isfinite(av_now) and av_now > 0 and (last_c >= av_now * av_floor):
@@ -887,7 +889,7 @@ def detect_setups(
                     "note": "%d bars | depth %.1f%%" % (n, depth),
                     "geom": {
                         "kind": "box",
-                        "t1": dates_s[b_start],
+                        "t1": date_at(b_start),
                         "t2": last_d,
                         "hi": round(piv, nd),
                         "lo": round(lo_base, nd),
@@ -926,7 +928,7 @@ def detect_setups(
                                 "note": "Box %.1f%% (floor %.*f)" % (box_ht, nd, box_bot),
                                 "geom": {
                                     "kind": "box",
-                                    "t1": dates_s[win_start + offset],
+                                    "t1": date_at(win_start + offset),
                                     "t2": last_d,
                                     "hi": round(cand_top, nd),
                                     "lo": round(box_bot, nd),
@@ -956,10 +958,10 @@ def detect_setups(
             piv = max(s1_hi, s2_hi, float(np.max(h[i3_a:n - 1])))
             stg = _classify_stage(c, piv, e50)
             if stg is not None:
-                t_pk = dates_s[i1_a + int(np.argmax(h[i1_a:i2_b]))]
-                t_l1 = dates_s[i1_a + int(np.argmin(l[i1_a:i1_b]))]
-                t_l2 = dates_s[i2_a + int(np.argmin(l[i2_a:i2_b]))]
-                t_l3 = dates_s[i3_a + int(np.argmin(l[i3_a:i3_b]))]
+                t_pk = date_at(i1_a + int(np.argmax(h[i1_a:i2_b])))
+                t_l1 = date_at(i1_a + int(np.argmin(l[i1_a:i1_b])))
+                t_l2 = date_at(i2_a + int(np.argmin(l[i2_a:i2_b])))
+                t_l3 = date_at(i3_a + int(np.argmin(l[i3_a:i3_b])))
                 out["vcp"] = {
                     "stage": stg[0],
                     "pivot": round(piv, nd),
@@ -1009,11 +1011,11 @@ def detect_setups(
                     "note": "Cup %.0f%% | Hdl %.1f%%" % (depth, hdl_depth),
                     "geom": {
                         "kind": "cup_handle",
-                        "t_l": dates_s[lr_idx],
+                        "t_l": date_at(lr_idx),
                         "p_l": round(left_rim, nd),
-                        "t_m": dates_s[ml_idx],
+                        "t_m": date_at(ml_idx),
                         "p_m": round(mid_lo, nd),
-                        "t_r": dates_s[rr_idx],
+                        "t_r": date_at(rr_idx),
                         "p_r": round(right_rim, nd),
                         "t_he": last_d,
                         "h_lo": round(hdl_lo, nd),
@@ -1044,9 +1046,9 @@ def detect_setups(
                     "note": "Pole +%.0f%% | Flag -%.1f%%" % (surge_pct, flag_pct),
                     "geom": {
                         "kind": "flag",
-                        "t_p1": dates_s[pole_lo_idx],
+                        "t_p1": date_at(pole_lo_idx),
                         "p1": round(surge_lo, nd),
-                        "t_p2": dates_s[pole_hi_idx],
+                        "t_p2": date_at(pole_hi_idx),
                         "p2": round(flag_hi, nd),
                         "t_f2": last_d,
                         "f_lo": round(flag_lo, nd),
@@ -1079,13 +1081,13 @@ def detect_setups(
                     "note": "Coil -%.0f%% range" % ((1.0 - w2_r / w1_r) * 100.0),
                     "geom": {
                         "kind": "wedge",
-                        "t_u1": dates_s[hi1_idx],
+                        "t_u1": date_at(hi1_idx),
                         "u1": round(hi_1, nd),
-                        "t_u2": dates_s[hi2_idx],
+                        "t_u2": date_at(hi2_idx),
                         "u2": round(hi_2, nd),
-                        "t_l1": dates_s[lo1_idx],
+                        "t_l1": date_at(lo1_idx),
                         "l1": round(lo_1, nd),
-                        "t_l2": dates_s[lo2_idx],
+                        "t_l2": date_at(lo2_idx),
                         "l2": round(lo_2, nd),
                         "t_end": last_d,
                         "lbl": "Wedge -%.0f%%" % ((1.0 - w2_r / w1_r) * 100.0),
@@ -1108,7 +1110,7 @@ def detect_setups(
                 "note": "ATH %.*f" % (nd, ath),
                 "geom": {
                     "kind": "box",
-                    "t1": dates_s[b_start],
+                    "t1": date_at(b_start),
                     "t2": last_d,
                     "hi": round(old_ath, nd),
                     "lo": round(b_lo, nd),
@@ -1135,7 +1137,7 @@ def detect_setups(
                     "note": "Multi-yr %.*f" % (nd, prior_2y),
                     "geom": {
                         "kind": "ceiling",
-                        "t1": dates_s[pk_idx],
+                        "t1": date_at(pk_idx),
                         "t2": last_d,
                         "hi": round(prior_2y, nd),
                         "lo": round(b_lo, nd),
@@ -1157,12 +1159,12 @@ def detect_setups(
                     "stage": "breakout" if shift == 0 else "climbing",
                     "pivot": round(float(l[idx]), nd),
                     "dist": round(chg_bar, 2),
-                    "anchor_d": dates_s[idx],
+                    "anchor_d": date_at(idx),
                     "avwap": None,
                     "note": "+%.1f%% on %.1fx vol" % (chg_bar, vol_mult),
                     "geom": {
                         "kind": "burst",
-                        "t_bar": dates_s[idx],
+                        "t_bar": date_at(idx),
                         "t2": last_d,
                         "hi": round(float(h[idx]), nd),
                         "lo": round(float(l[idx]), nd),
@@ -1198,7 +1200,7 @@ def detect_setups(
 # ----------------------------------------------------------------------------
 # Master Single-Symbol Computation
 # ----------------------------------------------------------------------------
-def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_anchors=None, idx_meta=None, need_chart: bool = True):
+def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_anchors=None, idx_meta=None, need_chart: bool = True, cached_setups=None):
     ex, name = tv.split(":", 1)
     c_daily = df["c"].to_numpy(dtype=np.float64)
     h_daily = df["h"].to_numpy(dtype=np.float64)
@@ -1376,19 +1378,24 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
             "e200": bool(n_d >= 200 and last_close > float(ed[200][-1])),
             "w10": bool(len(res["W"][0]) >= 10 and float(res["W"][0]["c"].iat[-1]) > float(ew[10][-1])),
         })
-        summary["setups"] = detect_setups(
-            df=df,
-            w_df=res["W"][0],
-            ema_d=ed,
-            ema_w=ew,
-            ad_20=float(ad_d[-1]) if math.isfinite(ad_d[-1]) else np.nan,
-            tight_ratio=float(tr_d[-1]) if math.isfinite(tr_d[-1]) else np.nan,
-            ath=ath,
-            res=res,
-            ha_by_tf=ha_full_by_tf,
-            ema_by_tf=ema_full_by_tf,
-            sp_by_tf=sp,
-        )
+        # A grid request already has the scanner output from the metrics pass.
+        # An empty dict is a valid result, distinct from an uncached symbol.
+        if cached_setups is not None:
+            summary["setups"] = cached_setups
+        else:
+            summary["setups"] = detect_setups(
+                df=df,
+                w_df=res["W"][0],
+                ema_d=ed,
+                ema_w=ew,
+                ad_20=float(ad_d[-1]) if math.isfinite(ad_d[-1]) else np.nan,
+                tight_ratio=float(tr_d[-1]) if math.isfinite(tr_d[-1]) else np.nan,
+                ath=ath,
+                res=res,
+                ha_by_tf=ha_full_by_tf,
+                ema_by_tf=ema_full_by_tf,
+                sp_by_tf=sp,
+            )
 
     if need_chart and av_anchors:
         av_out = {}

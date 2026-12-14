@@ -1,5 +1,5 @@
-# Chartview v13_7
+# Chartview v14
 
-Add weekly, monthly and quarterly HA coils.
+Refresh navigation and cache charts for daily review.
 
 See [release instructions](README.txt). Run from this directory. This is a reconstructed source snapshot. Local data is excluded.

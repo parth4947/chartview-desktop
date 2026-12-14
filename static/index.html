@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Chartview v13</title>
+<title>Chartview v14</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/lib/lw.js" onerror="this.onerror=null;this.src='https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js'"></script>
@@ -13,19 +13,20 @@
   <div class="nav-master">
     <div class="nav-left">
       <div class="brand">
-        <span class="brand-mark"></span>
+        <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#52e2c2"/><path d="M6 17v5m5-11v11m5-8v8m5-16v16" stroke="#102338" stroke-width="3" /></svg>
         <span>Chartview</span>
       </div>
       <div class="nav-tabs" id="g-tabs">
-        <button data-tab="chartview" class="on" title="Multi-timeframe ChartView grid">ChartView</button>
+        <button data-tab="chartview" class="on" title="Multi-timeframe ChartView grid">Charts</button>
         <button data-tab="overview" title="Market Pulse, Breadth, Leading Sectors & Setup Counts">Overview</button>
         <button data-tab="rrg" title="Julius de Kempenaer Relative Rotation Graph (RRG) for Sectors & Industries">Sector Rotation</button>
         <button data-tab="setups" title="Swing Setup Screens: Rising Cup + AVWAP, Weekly/Monthly/Quarterly HA Coils, Darvas, VCP, Cup & Handle, Flags, Blue Sky, Bonde 4%">
-          Setups &amp; Screens <span class="badge-pill" id="tab-setups-cnt" style="display:none">0</span>
+          Setups <span class="badge-pill" id="tab-setups-cnt" style="display:none">0</span>
         </button>
       </div>
     </div>
     <div class="nav-right">
+      <button id="keys" class="btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"></button>
       <span id="status" class="status-pill" title="Data date, universe count, flags, filter and alerts"></span>
       <input type="file" id="file-input" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden>
       <div class="sync-group">
@@ -33,7 +34,7 @@
           <span class="sync-dot" id="sync-dot"></span>
           <span id="sync-label">Sync EOD</span>
         </button>
-        <button class="btn btn-icon" id="b-sync-menu" title="Sync options, Upload Export, Pick Input File, Backup & Logs">v</button>
+        <button class="btn btn-icon" id="b-sync-menu" title="Sync options, Upload Export, Pick Input File, Backup & Logs"></button>
       </div>
       <button class="btn" id="b-issues" style="display:none" title="Data issues, Sync logs and one-click corporate action fixes">
         Issues <span class="badge-pill warn" id="issues-count">0</span>
@@ -41,7 +42,7 @@
     </div>
   </div>
 
-  <!-- TAB 1: CHARTVIEW WORKSPACE (All v12 controls & separate toggles preserved intact) -->
+  <!-- Chart grid -->
   <section id="tab-chartview" class="tab-pane active">
     <header class="bar bar-top">
       <div class="bar-left">
@@ -53,12 +54,12 @@
         </div>
 
         <div class="seg" id="g-type">
-          <button data-type="c" title="Candlestick (key C; Up/Down cycles)">Cand</button>
+          <button data-type="c" title="Candlestick (key C; Up/Down cycles)">Candles</button>
           <button data-type="ha" title="Heiken Ashi (key H; Up/Down cycles)">HA</button>
           <button data-type="l" title="Line chart on real closes (key L; Up/Down cycles)">Line</button>
         </div>
 
-        <span class="lbl">Grid</span>
+        <span class="vdiv"></span>
         <select class="sel sel-compact" id="s-layout" title="Charts per page (key G cycles)">
           <option value="2x2">2x2</option>
           <option value="3x2">3x2</option>
@@ -67,22 +68,38 @@
           <option value="1x1">1x1</option>
         </select>
 
-        <div class="vdiv"></div>
-
+        <button class="btn btn-focus" id="b-focus" title="Focus view: D, W, M and Q of one stock with linked crosshair (key F or double-click)">Focus</button>
+        <span class="vdiv"></span>
         <button class="btn" id="b-ema" title="Choose EMAs to draw (keys 1 to 4)">EMA 50</button>
         <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
         <button class="btn" id="b-hd" title="haDelta (Dan Valcu) pane, Heiken Ashi values only (key T)">haDelta</button>
+        <button class="btn" id="b-ib" title="Highlight inside bars (key I)">Inside Bar</button>
+        <button class="btn" id="b-av" title="Toggle AVWAP lines (set via P or Alt+click on a bar)">AVWAP</button>
+        <button class="btn" id="b-pat" title="Show setup outlines in scanner charts (key O)">Pattern</button>
+        <button class="btn" id="b-vol" title="Volume coloring, SMA length and SMA line">Volume</button>
+        <button class="btn" id="display" title="Chart labels, ATH line and indicator pane height">Display</button>
+      </div>
+      <div class="bar-right">
+        <label class="search-box"><input id="q" list="symlist" aria-label="Find symbol in this view" placeholder="Find symbol" autocomplete="off">
+        <datalist id="symlist"></datalist>
+        <kbd>/</kbd></label>
+        <button class="btn" id="zen" title="Maximize charts (Z)" aria-label="Maximize charts"></button>
+      </div>
+    </header>
+    <nav class="bar bar-sub">
+      <div class="bar-left">
+        <div class="seg" id="g-view">
+          <button data-view="list" title="Stocks of the current export / universe (key V)">Export list</button>
+          <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
+          <button data-view="alert" id="b-alview" title="Alert triggers (key V)">Alerts</button>
+        </div>
 
-        <span id="rhw" class="rh-pill" title="Height of each indicator pane (keys [ and ])">
-          <span class="lbl">Height</span>
-          <input type="range" id="rh" min="10" max="50" step="5">
-          <span id="rhv">25%</span>
-        </span>
+        <select class="sel" id="s-idx" title="Equal-weight indices or industries (key V)"></select>
 
-        <div class="vdiv"></div>
-
-        <select class="sel" id="s-sort" title="Sort charts in this view">
-          <option value="">Sort: export order</option>
+        <select class="sel" id="s-wl" title="Permanent custom watchlists"></select>
+        <span class="vdiv"></span>
+        <span id="sort-icon"></span><select class="sel" id="s-sort" title="Sort charts in this view">
+          <option value="">Export order</option>
           <option value="rs:-1">RS Rating (12M): high to low</option>
           <option value="rs3m:-1">RS Rating (3M): high to low</option>
           <option value="rschg:-1">RS Surge (1M Delta): high to low</option>
@@ -109,32 +126,22 @@
         <button class="btn" id="b-filter" title="Open slide-over Filter & Scanner drawer">
           Filter <span class="badge-pill" id="flt-badge" style="display:none">0</span>
         </button>
-        <button class="btn" id="b-ib" title="Highlight inside bars (key I)">Inside Bar</button>
-        <button class="btn" id="b-av" title="Toggle AVWAP lines (set via P or Alt+click on a bar)">AVWAP</button>
-        <button class="btn" id="b-pat" title="Toggle minimal BananaPatterns-style setup shape overlays (key O)">Pattern</button>
-      </div>
 
+      </div>
       <div class="bar-right">
-        <!-- Context Banner when viewing a Setup Screen from Setups tab -->
-        <span id="setup-ctx-bar" class="ctx-pill" style="display:none">
-          <span id="setup-ctx-label">Setup</span>
-          <button class="ctx-close" id="b-setup-ctx-exit" title="Return to Export list">x</button>
-        </span>
-      </div>
-    </header>
-
-    <nav class="bar bar-sub">
-      <div class="bar-left">
-        <div class="seg" id="g-view">
-          <button data-view="list" title="Stocks of the current export / universe (key V)">Export list</button>
-          <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
-          <button data-view="alert" id="b-alview" title="Alert triggers (key V)">Alerts</button>
+        <div class="review-control">
+          <button class="btn" id="mark" title="Mark visible charts reviewed and advance (Space)"><span id="review-label">Review</span></button>
+          <button class="btn" id="review-menu" aria-label="Review options" title="Resume, undo or reset review"></button>
         </div>
-
-        <select class="sel" id="s-idx" title="Equal-weight indices or industries (key V)"></select>
-
-        <select class="sel" id="s-wl" title="Permanent custom watchlists"></select>
-        <span id="g-wl" class="ctx-group" style="display:none">
+        <div class="seg seg-pager">
+          <button id="b-prev" title="Previous page (Left arrow / PageUp)"></button>
+          <button id="page" title="Jump to page or stock (J)">Page 1</button>
+          <button id="b-next" title="Next page (Right arrow / PageDown)"></button>
+        </div>
+      </div>
+    </nav>
+    <div class="bar context" id="context">
+      <span id="g-wl" class="ctx-group" style="display:none">
           <button class="btn btn-sm" id="b-wl-ren">Rename</button>
           <button class="btn btn-sm" id="b-wl-del">Delete</button>
           <button class="btn btn-sm" id="b-wl-exp">Export</button>
@@ -151,28 +158,14 @@
           <button class="btn btn-sm" id="b-al-seen">Mark all seen</button>
         </span>
 
-        <div class="vdiv"></div>
+<span id="setup-ctx-bar" class="ctx-pill" style="display:none">
+          <span id="setup-ctx-label">Setup</span>
+          <button class="ctx-close" id="b-setup-ctx-exit" title="Return to Export list">x</button>
+        </span>
 
-        <button class="btn" id="b-rsb" title="Show 1-99 RS Rating badge in chart header">RS</button>
-        <button class="btn" id="b-52" title="Show distance to 52-week high in chart header (key Y)">52WH</button>
-        <button class="btn" id="b-athl" title="Draw all-time high line on every chart">ATH line</button>
-        <button class="btn" id="b-vol" title="Volume coloring, SMA length and SMA line">Volume</button>
-        <button class="btn" id="b-vals" title="Show or hide OHLC, EMA and indicator legend rows (key S)">Values</button>
-        <button class="btn btn-focus" id="b-focus" title="Focus view: D, W, M and Q of one stock with linked crosshair (key F or double-click)">Focus</button>
-      </div>
-
-      <div class="bar-right">
-        <div class="seg seg-pager">
-          <button id="b-prev" title="Previous page (Left arrow / PageUp)">Prev</button>
-          <button id="b-next" title="Next page (Right arrow / PageDown)">Next</button>
-        </div>
-        <span id="page" class="page-label">Page 1 / 1</span>
-        <input id="q" list="symlist" placeholder="Find symbol ( / )" autocomplete="off">
-        <datalist id="symlist"></datalist>
-      </div>
-    </nav>
-
+    </div>
     <div id="workspace">
+      <div id="loading" hidden></div>
       <main id="wrap">
         <div id="grid"></div>
         <div id="empty" style="display:none"></div>
@@ -185,11 +178,11 @@
     <div class="container">
       <div class="sec-header">
         <div>
-          <h2>Market Pulse &amp; Universe Breadth</h2>
+          <h2>Market breadth</h2>
           <p class="muted" id="ov-sub">Loading market breadth...</p>
         </div>
         <div class="sec-actions">
-          <button class="btn btn-primary" id="b-ov-open-charts">Open Universe in ChartView</button>
+          <button class="btn btn-primary" id="b-ov-open-charts">Open export in Charts</button>
         </div>
       </div>
 
@@ -199,17 +192,17 @@
         <div class="panel">
           <div class="panel-head">
             <h3 id="ov-sec-title">Top Rotating Sectors &amp; Industries (RRG)</h3>
-            <button class="btn btn-sm" id="b-ov-to-rrg">Open Full RRG Map &rarr;</button>
+            <button class="btn btn-sm" id="b-ov-to-rrg">Rotation &rarr;</button>
           </div>
           <div id="ov-sectors"></div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <h3>Swing Setup Screens (Active Universe)</h3>
-            <button class="btn btn-sm" id="b-ov-to-setups">Open Setup Scanner &rarr;</button>
+            <h3>Setup activity</h3>
+            <button class="btn btn-sm" id="b-ov-to-setups">All setups &rarr;</button>
           </div>
-          <div class="setup-cards-grid" id="ov-setups"></div>
+          <div id="ov-setups"></div>
         </div>
       </div>
     </div>
@@ -255,6 +248,7 @@
             <option value="10">10-bar tail</option>
             <option value="12">12-bar tail</option>
           </select>
+          <button class="btn btn-sm" id="rrg-dots" title="Hide trails except for spotlighted symbols">Points only</button>
           <div class="seg" id="rrg-size" title="Std: 50/50 split | Large: Full-screen RRG + horizontal scroll to Table | Full: Full RRG on top, Table below">
             <button data-sz="std" class="on" title="Half RRG and half Table on a single screen">Std</button>
             <button data-sz="lg" title="Full-screen RRG on left, full Table on right (horizontal scroll)">Large</button>
@@ -312,7 +306,7 @@
         <div class="panel rrg-table-panel">
           <div class="panel-head">
             <h3 id="rrg-list-title">Sector &amp; Industry Rankings</h3>
-            <span class="muted" style="font-size:11px">Up/Down arrows highlight | Click header to sort</span>
+            <span class="muted" id="rrg-match-count"></span>
             <input type="text" id="rrg-search" class="inp-sm" placeholder="Filter name...">
           </div>
           <div class="table-wrap" id="rrg-table-wrap">
@@ -344,18 +338,20 @@
     <div class="container">
       <div class="sec-header">
         <div>
-          <h2>Swing Trading Setups &amp; Screens</h2>
-          <p class="muted">Multi-stage setup tracking (Forming, Fresh Breakout, Climbing). Dismiss irrelevant stocks with x to keep your active queue clean.</p>
+          <h2>Setup scanner</h2>
+          <p class="muted">Review each stage or hide a match with x. Hidden matches can be restored.</p>
         </div>
         <div class="sec-actions">
           <span class="lbl">Scope</span>
           <select class="sel setup-scope-sel" id="setup-scope" title="Run setup screens on Full Universe, Flagged stocks, a Sector (IDX), an Industry, or a Watchlist"></select>
           <button class="btn btn-sm" id="b-setup-scope-reset" style="display:none" title="Reset scope back to Full Universe">All Stocks</button>
+          <button class="btn" id="export-setup" title="Export visible active results as a TradingView TXT watchlist">Export TXT</button>
           <button class="btn btn-primary" id="b-setup-open-cv">Open Results in ChartView (0)</button>
         </div>
       </div>
 
       <div class="setup-pills" id="setup-selector"></div>
+      <p class="muted" id="setup-desc-text"></p>
 
       <div class="panel">
         <div class="panel-head setup-toolbar">
@@ -366,7 +362,7 @@
               <button data-st="breakout">Fresh Breakout</button>
               <button data-st="climbing">Climbing</button>
             </div>
-            <span class="muted" id="setup-desc-text"></span>
+
           </div>
           <div class="bar-right">
             <label class="chk-inline">
@@ -460,6 +456,33 @@
 </div>
 
 <!-- Popovers -->
+<div class="pop" id="rotation-actions"></div>
+<div class="pop" id="display-pop">
+  <div class="pop-h">Chart details</div>
+  <div class="display-grid"><button class="btn" id="b-rsb" title="Show 1-99 RS Rating badge in chart header">RS</button>
+        <button class="btn" id="b-52" title="Show distance to 52-week high in chart header (key Y)">52WH</button>
+        <button class="btn" id="b-athl" title="Draw all-time high line on every chart">ATH line</button>
+        <button class="btn" id="b-vals" title="Show or hide OHLC, EMA and indicator legend rows (key S)">Values</button></div>
+  <span id="rhw" class="rh-pill" title="Height of each indicator pane (keys [ and ])">
+          <span class="lbl">Height</span>
+          <input type="range" id="rh" min="10" max="50" step="5">
+          <span id="rhv">25%</span>
+        </span>
+
+
+</div>
+<div class="pop" id="review-pop">
+  <div class="pop-h" id="review-summary"></div>
+  <progress id="review-progress" max="1" value="0"></progress>
+  <button id="resume">Next unchecked <kbd>N</kbd></button>
+  <button id="undo-review">Undo last review <kbd>U</kbd></button>
+  <button id="reset-review">Reset this view</button>
+  <p class="muted">Review marks follow each symbol across lists until the market data date changes. Saved in this browser.</p>
+</div>
+<dialog id="shortcuts">
+  <div class="panel-head"><h3>Keyboard shortcuts</h3><button class="btn" id="keys-close">Close <kbd>Esc</kbd></button></div>
+  <div id="key-list"></div>
+</dialog>
 <div id="emp" class="pop"></div>
 <div id="vlp" class="pop"></div>
 <div id="pop-sync" class="pop"></div>
@@ -487,7 +510,7 @@
   <div class="drop-box">Drop TradingView Excel (.xlsx), CSV or TXT universe/export here</div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-/* Chartview v13 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
+/* Chartview v14 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
 (function () {
   const LW = window.LightweightCharts;
   const MAXC = 9;
@@ -64,7 +64,7 @@
   };
 
   try {
-    const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
+    const sv = JSON.parse(localStorage.getItem('chartview.v14') || localStorage.getItem('chartview') || '{}');
     Object.assign(state, sv, {
       page: 0, focus: null, forming: true,
       ema: Object.assign({}, state.ema, sv.ema || {}),
@@ -79,7 +79,8 @@
   function saveState() {
     try {
       const copy = Object.assign({}, state, { page: 0, focus: null });
-      localStorage.setItem('chartview', JSON.stringify(copy));
+      delete copy.setupOrder;
+      localStorage.setItem('chartview.v14', JSON.stringify(copy));
     } catch (_) {}
   }
 
@@ -99,6 +100,7 @@
   const $ = id => document.getElementById(id);
   const esc = t => String(t ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const fmt = x => (x == null ? '-' : Number(x).toFixed(2));
+  const priceText = x => (x != null && x > 0 && x < 1 ? x.toFixed(4) : fmt(x));
   const fmtD = v => Number(v).toFixed(2);
   const pad = n => String(n).padStart(2, '0');
   const fmtTime = t => (typeof t === 'string' ? t : t.year + '-' + pad(t.month) + '-' + pad(t.day));
@@ -119,7 +121,10 @@
   // Master Tab Navigation (Instant zero-reload switching)
   function switchTab(tabName) {
     if (tabName !== 'rrg') stopRrgPlay();
+    const changedScreen = state.view === 'setup' && tabName === 'chartview' && lastScreen && lastScreen !== screenKey();
     state.tab = tabName;
+    $('app').classList.remove('zen');
+    if (tabName !== 'chartview') $('filter-drawer').classList.remove('open');
     document.querySelectorAll('#g-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tabName));
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
     saveState();
@@ -127,7 +132,9 @@
     else if (tabName === 'rrg') loadRrg();
     else if (tabName === 'setups') loadSetups(true);
     else if (tabName === 'chartview') {
+      if (changedScreen && !state.focus && !openingResults) runQuery(false);
       requestAnimationFrame(() => cells.forEach(c => { if (c.sym) applyRange(c); }));
+      if (!gridBusy() && !openingResults && !changedScreen) prefetchAdjacent();
     }
   }
   document.querySelectorAll('#g-tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
@@ -162,7 +169,7 @@
   });
 
   // Popovers
-  const ALL_POPS = ['emp', 'vlp', 'pop-sync', 'pal', 'wlp', 'alp', 'pvp'];
+  const ALL_POPS = ['rotation-actions', 'review-pop', 'display-pop', 'emp', 'vlp', 'pop-sync', 'pal', 'wlp', 'alp', 'pvp'];
   const anyPopOpen = () => ALL_POPS.some(id => { const el = $(id); return el && el.style.display && el.style.display !== 'none'; });
   function closePops(e) {
     ALL_POPS.forEach(id => {
@@ -348,7 +355,10 @@
           ctx.save();
           ctx.font = '600 ' + Math.round(10 * vr) + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
           ctx.fillStyle = col || PAT_LBL;
-          ctx.fillText(txt, Math.max(6 * hr, xPx + 4 * hr), Math.max(12 * vr, yPx - 4 * vr));
+          // Short coils often start too near the price axis for a label on the right.
+          const width = ctx.measureText(txt).width;
+          const left = xPx + width + 10 * hr > W ? xPx - width - 4 * hr : xPx + 4 * hr;
+          ctx.fillText(txt, Math.max(6 * hr, left), Math.max(12 * vr, yPx - 4 * vr));
           ctx.restore();
         };
 
@@ -553,17 +563,17 @@
     const cwrap = document.createElement('div'); cwrap.className = 'chart-wrap';
     const el = document.createElement('div'); el.className = 'chart';
     const h2 = document.createElement('div'); h2.className = 'hover-legend';
-    cwrap.appendChild(el); cwrap.appendChild(h2);
-    cell.appendChild(h1); cell.appendChild(cwrap);
+    cwrap.appendChild(el);
+    cell.appendChild(h1); cell.appendChild(h2); cell.appendChild(cwrap);
     gridEl.appendChild(cell);
 
     const chart = LW.createChart(el, {
       autoSize: true,
-      layout: { background: { type: LW.ColorType.Solid, color: '#ffffff' }, textColor: '#131722', fontSize: 11 },
-      grid: { vertLines: { color: '#f2f4fa' }, horzLines: { color: '#f2f4fa' } },
+      layout: { background: { type: LW.ColorType.Solid, color: '#ffffff' }, textColor: '#50647d', fontSize: 11, fontFamily: 'Segoe UI, sans-serif' },
+      grid: { vertLines: { color: '#f4f7fa' }, horzLines: { color: '#e9eff5' } },
       rightPriceScale: { borderColor: '#e4e7ef', scaleMargins: { top: 0.08, bottom: 0.18 } },
       timeScale: { borderColor: '#e4e7ef', timeVisible: false, secondsVisible: false },
-      crosshair: { mode: LW.CrosshairMode.Normal },
+      crosshair: { mode: LW.CrosshairMode.Normal, vertLine: {color:'#8299b2'}, horzLine: {color:'#8299b2'} },
       localization: { locale: 'en-IN' },
       handleScroll: false, handleScale: false
     });
@@ -609,7 +619,7 @@
       if (state.focus && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);
     });
     cell.addEventListener('dblclick', e => {
-      if (e.altKey || !c.sym) return;
+      if (e.altKey || !c.sym || e.target.closest('.cell-head')) return;
       if (state.focus) exitFocus(); else enterFocus(c.sym.tv);
     });
     chart.subscribeClick(p => {
@@ -752,7 +762,7 @@
 
   function paintHead(c) {
     const s = c.sym;
-    if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; return; }
+    if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const tf = tfOf(c);
     const url = 'https://in.tradingview.com/chart/' + (TV_LAYOUT ? TV_LAYOUT + '/' : '') + '?symbol=' + encodeURIComponent(s.tv) + '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[tf];
     const fl = flags[s.tv], il = inLists(s.tv), ix = s.k === 'idx';
@@ -796,31 +806,39 @@
       (ix
         ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (s.g === 'ind' ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
         : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
-      '<span class="meta">' + (ix ? s.n + ' stocks' : esc(s.ex)) + ' | ' + TFNAME[tf] + '</span>' +
-      rsHtml + '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml +
+      '<span class="meta">' + (ix ? s.n + ' stocks' : esc(s.ex)) + '</span>' +
+      '<span class="tf-tag">' + TFNAME[tf] + '</span>' +
+      '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml + rsHtml + '<span class="actions">' +
       '<span class="act-icon flag" data-cell="' + c.i + '" title="' + (fl ? 'Flag: ' + fl + ' (click to change)' : 'Quick flag ' + state.dc + ' (key X). Right-click: palette') + '">' + flagSvg(fl) + '</span>' +
       (ix ? '' : '<span class="act-icon wl" data-cell="' + c.i + '" title="' + (il.length ? 'Watchlists: ' + esc(il.join(', ')) : 'Add to watchlist') + '">' + wlSvg(il.length > 0) + '</span>') +
       '<span class="act-icon bell" data-cell="' + c.i + '" title="' + bTip + '">' + bellSvg(bCol, bFill) + '</span>' +
-      setupInline + alRow;
+      '</span>' + setupInline + alRow;
     paintHv(c, c.hi);
   }
 
   function paintHv(c, i) {
     const el = c.h1.querySelector('.hv'); if (!el) return;
     const pc = c.pc[i], ad = c.ad[i], tr = c.tr && c.tr[i];
+    if (el.dataset.bar === String(i)) return;
+    el.dataset.bar = String(i);
+    const real = c.sym[tfOf(c)].c;
+    const close = real[real.length - c.bars.length + i]?.[4];
     el.innerHTML =
-      '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of real close vs previous bar"><span class="k">Chg</span>' + fpct(pc) + '</span>' +
-      '<span title="Daily ADR(20)%' + (tr != null ? '. Tightness ADR(5)/ADR(20) = ' + tr.toFixed(2) : '') + '"><span class="k">ADR</span>' + (ad == null ? '-' : ad.toFixed(2) + '%') + '</span>';
+      '<strong title="Real close for the selected bar"><span class="k">Real</span>' + priceText(close) + '</strong>' +
+      '<span class="' + (pc == null ? '' : (pc >= 0 ? 'up' : 'down')) + '" title="Change of real close vs previous bar">' + fpct(pc) + '</span>' +
+      '<span class="adr" title="Daily ADR(20)%' + (tr != null ? '. Tightness ADR(5)/ADR(20) = ' + tr.toFixed(2) : '') + '"><span class="k">ADR</span>' + (ad == null ? '-' : ad.toFixed(2) + '%') + '</span>';
   }
 
   function paintRow(c, i) {
+    if (!c.sym) return;
     c.hi = i; paintHv(c, i);
     const b = c.bars[i];
-    if (!b || !state.vals) { c.h2.innerHTML = ''; return; }
+    if (!b || !state.vals) { c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const cls = b[4] >= b[1] ? 'up' : 'down';
-    let h = '<div class="row2 ' + cls + '"><span class="k">' + b[0] + '</span>' +
-      '<span><span class="k">O</span>' + fmt(b[1]) + '</span><span><span class="k">H</span>' + fmt(b[2]) + '</span>' +
-      '<span><span class="k">L</span>' + fmt(b[3]) + '</span><span><span class="k">C</span>' + fmt(b[4]) + '</span></div>';
+    let h = '<div class="row2 ' + cls + '"><span class="k">' + shortDate(b[0]) + ' ' + b[0].slice(2,4) + '</span>' +
+      (state.type === 'ha' ? '<b title="Heiken Ashi OHLC">HA</b>' : '') +
+      '<span><span class="k">O</span>' + priceText(b[1]) + '</span><span><span class="k">H</span>' + priceText(b[2]) + '</span>' +
+      '<span><span class="k">L</span>' + priceText(b[3]) + '</span><span><span class="k">C</span>' + priceText(b[4]) + '</span></div>';
     const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
       .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
     if (ev) h += '<div class="row2">' + ev + '</div>';
@@ -836,7 +854,10 @@
         (sv != null ? ' <span class="k">SMA3</span><span class="' + (sv > 0 ? 'up' : 'down') + '">' + (sv > 0 ? '+' : '') + fmtD(sv) + '</span>' : '') + '</span>';
     }
     if (indRow) h += '<div class="row2">' + indRow + '</div>';
-    c.h2.innerHTML = h;
+    if (c.h2.dataset.html !== h) {
+      c.h2.dataset.html = h;
+      c.h2.innerHTML = h;
+    }
   }
 
   function sliceSeries(s, tf) {
@@ -864,14 +885,23 @@
     };
   }
 
+  // Even clearing an empty series makes Lightweight Charts rebuild its time
+  // scale. Clear only on the transition from populated to empty.
+  const populated = new WeakSet();
+  function setOverlay(series, points) {
+    if (points.length) populated.add(series);
+    else if (!populated.delete(series)) return;
+    series.setData(points);
+  }
+
   function drawPivotsAndAvwap(c, s) {
     (c.pls || []).forEach(pl => c.candle.removePriceLine(pl));
     c.pls = []; c.pvl = [];
     if (!c.pvs) { c.pvs = new PvSeg(); try { c.candle.attachPrimitive(c.pvs); } catch (_) {} }
     if (!s) {
       c.pvs.setRows([]);
-      c.avS.forEach(ser => ser.setData([]));
-      c.prevAvS.setData([]);
+      c.avS.forEach(ser => setOverlay(ser, []));
+      setOverlay(c.prevAvS, []);
       if (c.patOv) c.patOv.setSpec(null);
       return;
     }
@@ -900,7 +930,7 @@
         fetchAv(a.tv, 'D', a.d, 'day').then(() => renderVisible()).catch(() => {}).finally(() => avPend.delete(key));
       }
       const pts = avRows ? (avRows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] })) : [];
-      ser.setData(pts);
+      setOverlay(ser, pts);
       pts.forEach(p => c.pvl.push(p.value));
     });
 
@@ -908,10 +938,10 @@
     const alreadySavedAv = s.preview_av && list.some(a => a.d === s.preview_av.d);
     if (state.av && s.preview_av && s.preview_av.rows && !alreadySavedAv) {
       const pPts = (s.preview_av.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
-      c.prevAvS.setData(pPts);
+      setOverlay(c.prevAvS, pPts);
       pPts.forEach(p => c.pvl.push(p.value));
     } else {
-      c.prevAvS.setData([]);
+      setOverlay(c.prevAvS, []);
     }
 
     // Minimal BananaPatterns-style Setup Shape Overlay
@@ -976,6 +1006,12 @@
     const d = sliceSeries(s, tf);
     c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
     const last = d.b.length - 1, isLn = state.type === 'l';
+    const precision = s.last > 0 && s.last < 1 ? 4 : 2;
+    if (c.precision !== precision) {
+      const priceFormat = {type: 'price', precision, minMove: 10 ** -precision};
+      [c.candle, c.ln, c.prevAvS, ...c.avS, ...c.emaS].forEach(series => series.applyOptions({priceFormat}));
+      c.precision = precision;
+    }
 
     c.candle.setData(d.b.map((r, k) => {
       const p = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] };
@@ -986,9 +1022,12 @@
       }
       return p;
     }));
-    c.ln.setData(isLn ? d.b.map(r => ({ time: r[0], value: r[4] })) : []);
-    c.candle.applyOptions({ lastValueVisible: !isLn, priceLineVisible: !isLn });
-    c.ln.applyOptions({ lastValueVisible: isLn, priceLineVisible: isLn });
+    setOverlay(c.ln, isLn ? d.b.map(r => ({ time: r[0], value: r[4] })) : []);
+    if (c.lineMode !== isLn) {
+      c.candle.applyOptions({ lastValueVisible: !isLn, priceLineVisible: !isLn });
+      c.ln.applyOptions({ lastValueVisible: isLn, priceLineVisible: isLn });
+      c.lineMode = isLn;
+    }
 
     c.vol.setData(d.b.map((r, k) => {
       const v = d.v[k], m = d.vs[k], up = r[4] >= r[1];
@@ -999,8 +1038,8 @@
       }
       return { time: r[0], value: v, color: col };
     }));
-    c.vsma.setData(state.vln ? d.b.map((r, k) => (d.vs[k] == null ? { time: r[0] } : { time: r[0], value: d.vs[k] })) : []);
-    EMAS.forEach((n, k) => c.emaS[k].setData(state.ema[n] ? d.b.map((r, j) => (d.e[n][j] == null ? { time: r[0] } : { time: r[0], value: d.e[n][j] })) : []));
+    setOverlay(c.vsma, state.vln ? d.b.map((r, k) => (d.vs[k] == null ? { time: r[0] } : { time: r[0], value: d.vs[k] })) : []);
+    EMAS.forEach((n, k) => setOverlay(c.emaS[k], state.ema[n] ? d.b.map((r, j) => (d.e[n][j] == null ? { time: r[0] } : { time: r[0], value: d.e[n][j] })) : []));
 
     if (c.rs) {
       c.rs.line.setData(d.b.map((row, j) => {
@@ -1008,7 +1047,7 @@
         const ref = d.r[j + 1] == null ? v : d.r[j + 1];
         return { time: row[0], value: v, color: ref > 0 ? LIME : RSIRED };
       }));
-      c.rs.rail.setData(d.rl.length ? d.b.map((row, j) => ({ time: row[0], value: 1, color: RAILC[d.rl[j]] })) : []);
+      setOverlay(c.rs.rail, d.rl.length ? d.b.map((row, j) => ({ time: row[0], value: 1, color: RAILC[d.rl[j]] })) : []);
     }
     if (c.hd) {
       c.hd.line.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
@@ -1024,56 +1063,126 @@
   }
 
   // Local-Only Page Fetching + Silent Prefetch
-  const chartCacheKey = tv => tv + '|' + (state.view === 'setup' ? state.setupId : '');
-
-  async function loadPageFromLocal(syms) {
-    const missing = syms.filter(tv => tv && !chartCache.has(chartCacheKey(tv)));
-    if (!missing.length) return;
-    const r = await fetch('/api/page', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbols: missing, setup_id: state.view === 'setup' ? state.setupId : '' })
-    });
-    if (!r.ok) return;
-    const data = await r.json();
+  // Collapse overlapping requests from page flips and prefetch. Never reuse a
+  // late response under a different setup, or across a data refresh.
+  const pending = new Map();
+  let epoch = 0, renderSeq = 0, loadingPage = false, loadingQuery = false;
+  const setupKey = () => state.view === 'setup' ? state.setupId : '';
+  // Only the Rising Cup response adds an anchored VWAP preview.
+  const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'rising_cup' ? setup : '');
+  function clearCharts() {
+    epoch++; ++renderSeq; ++prefetchSeq; foreground = null; pending.clear(); chartCache.clear();
+    Object.keys(avc).forEach(key => delete avc[key]);
+  }
+  function gridBusy() { return loadingPage || loadingQuery; }
+  function showLoading() {
+    $('loading').hidden = !gridBusy();
+    $('grid').setAttribute('aria-busy', gridBusy());
+  }
+  function cacheCharts(data, setup) {
     Object.entries(data.charts || {}).forEach(([tv, obj]) => {
-      chartCache.set(chartCacheKey(tv), obj);
+      const key = chartCacheKey(tv, setup);
+      chartCache.delete(key);
+      chartCache.set(key, obj);
       if (obj.av) Object.entries(obj.av).forEach(([d, rows]) => { avc[tv + '|' + d] = rows; });
     });
-  }
-
-  function prefetchAdjacent() {
-    let want = [];
-    if (state.focus) {
-      const idx = curSyms.indexOf(state.focus);
-      want = [curSyms[idx + 1], curSyms[idx - 1]].filter(tv => tv && !chartCache.has(chartCacheKey(tv)));
-    } else {
-      const next1 = curSyms.slice((state.page + 1) * PER, (state.page + 2) * PER);
-      const prev1 = state.page > 0 ? curSyms.slice((state.page - 1) * PER, state.page * PER) : [];
-      want = [...next1, ...prev1].filter(tv => tv && !chartCache.has(chartCacheKey(tv)));
+    while (chartCache.size > 256) {
+      const first = chartCache.keys().next().value;
+      const item = chartCache.get(first);
+      chartCache.delete(first);
+      if (cells.some(c => c.sym === item)) chartCache.set(first, item);
     }
-    if (!want.length) return;
-    fetch('/api/page', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ symbols: want.slice(0, 12), setup_id: state.view === 'setup' ? state.setupId : '' })
-    }).then(r => r.json()).then(d => {
-      Object.entries(d.charts || {}).forEach(([tv, obj]) => chartCache.set(chartCacheKey(tv), obj));
-    }).catch(() => {});
+  }
+  async function loadPageFromLocal(syms) {
+    const setup = setupKey(), version = epoch;
+    const missing = [], jobs = new Set();
+    for (const tv of new Set(syms)) {
+      const key = chartCacheKey(tv, setup);
+      if (!tv) continue;
+      if (chartCache.has(key)) continue;
+      if (pending.has(key)) jobs.add(pending.get(key));
+      else missing.push(tv);
+    }
+    if (missing.length) {
+      const job = fetch('/api/page', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({symbols: missing, setup_id: setup})
+      }).then(r => {
+        if (!r.ok) throw new Error('Page unavailable');
+        return r.json();
+      }).then(data => {
+        if (version === epoch) cacheCharts(data, setup);
+      }).finally(() => {
+        if (version === epoch) missing.forEach(tv => pending.delete(chartCacheKey(tv, setup)));
+      });
+      missing.forEach(tv => pending.set(chartCacheKey(tv, setup), job));
+      jobs.add(job);
+    }
+    await Promise.all(jobs);
+  }
+  // Fetch one grid at a time. A turn must never wait for symbols on the
+  // opposite side. Replan after every navigation, including a reversal.
+  let prefetchSeq = 0, previousList, previousStart = 0, direction = 1, prefetchJob = null;
+  async function prefetchAdjacent() {
+    const seq = ++prefetchSeq, list = curSyms;
+    const step = state.focus ? 1 : PER;
+    const start = state.focus ? list.indexOf(state.focus) : state.page * step;
+    if (start < 0 || !list.length || state.tab !== 'chartview') return;
+    if (list !== previousList) direction = 1;
+    else if (start !== previousStart) direction = Math.sign(start - previousStart);
+    previousList = list;
+    previousStart = start;
+    const offsets = [direction, 2 * direction, -direction, 3 * direction];
+    if (prefetchJob) await prefetchJob;
+    for (const offset of offsets) {
+      if (seq !== prefetchSeq || state.tab !== 'chartview') return;
+      const from = start + step * offset;
+      if (from < 0 || from >= list.length) continue;
+      const wanted = list.slice(from, from + step).filter(tv => !chartCache.has(chartCacheKey(tv)));
+      if (!wanted.length) continue;
+      prefetchJob = loadPageFromLocal(wanted).catch(() => {});
+      await prefetchJob;
+      prefetchJob = null;
+    }
   }
 
+  // Holding an arrow can move faster than a cold SQLite read. Allow a single
+  // visible-page job and drop superseded destinations before issuing more.
+  let foreground = null;
   async function renderVisible() {
+    ++prefetchSeq;
+    const seq = ++renderSeq;
     applyLayout();
     const targetSyms = state.focus ? [state.focus] : curSyms.slice(state.page * PER, (state.page + 1) * PER);
-    await loadPageFromLocal(targetSyms);
+    loadingPage = targetSyms.some(tv => !chartCache.has(chartCacheKey(tv)));
+    showLoading();
+    try {
+      if (loadingPage) {
+        if (foreground) await foreground.catch(() => {});
+        if (seq !== renderSeq) return;
+        const job = loadPageFromLocal(targetSyms);
+        foreground = job;
+        try { await job; }
+        finally { if (foreground === job) foreground = null; }
+      }
+    } catch (_) {
+      if (seq === renderSeq) toast('Could not load this page. Check the local Chartview server.');
+    } finally {
+      if (seq === renderSeq) { loadingPage = false; showLoading(); }
+    }
+    if (seq !== renderSeq) return;
+    if (!targetSyms.includes(selectedTv)) selectedTv = null;
 
     for (let i = 0; i < PER; i++) {
       const tv = state.focus ? state.focus : targetSyms[i];
-      const obj = tv ? chartCache.get(chartCacheKey(tv)) : null;
+      const key = tv && chartCacheKey(tv);
+      const obj = key && chartCache.get(key);
+      if (obj) { chartCache.delete(key); chartCache.set(key, obj); }
       renderCell(cells[i], obj);
     }
 
     const emp = $('empty');
-    const hasContent = state.focus ? chartCache.has(chartCacheKey(state.focus)) : curSyms.length > 0;
+    const hasContent = targetSyms.some(tv => chartCache.has(chartCacheKey(tv)));
     emp.style.display = hasContent ? 'none' : 'flex';
     if (!hasContent) {
       let msg = 'No symbols with data in this view.';
@@ -1084,7 +1193,14 @@
       else if (state.view === 'alert') msg = 'No alert triggers here.';
       else if (state.view === 'idx') msg = 'No indices yet. Put "IDX Name.csv" in data/lists and click Sync EOD.';
       else if (state.view === 'ind') msg = 'No industries yet. Put industries.xlsx in data/ and click Sync EOD.';
-      emp.textContent = msg;
+      emp.textContent = targetSyms.length ? 'Chart data unavailable for this page.' : msg;
+      if (targetSyms.length || activeFilterCount()) {
+        const action = document.createElement('button');
+        action.className = 'btn btn-primary';
+        action.textContent = targetSyms.length ? 'Retry' : 'Clear filters';
+        action.onclick = () => targetSyms.length ? renderVisible() : $('b-flt-clear').click();
+        emp.appendChild(action);
+      }
     }
 
     updateToolbarUI();
@@ -1093,7 +1209,23 @@
   }
 
   async function runQuery(keepPage = false) {
-    const seq = ++querySeq;
+    const seq = ++querySeq, setup = setupKey();
+    ++renderSeq; ++prefetchSeq;
+    loadingPage = false; loadingQuery = true; showLoading();
+    applyLayout();
+    try { await fetchView(seq, setup, keepPage); }
+    catch (e) {
+      if (seq === querySeq) {
+        console.error(e);
+        $('empty').style.display = 'flex';
+        $('empty').textContent = 'View unavailable. Check the local server and reload.';
+      }
+    } finally {
+      if (seq === querySeq) { loadingQuery = false; showLoading(); }
+    }
+  }
+
+  async function fetchView(seq, setup, keepPage) {
     if (!keepPage) state.page = 0;
     const r = await fetch('/api/query', {
       method: 'POST',
@@ -1101,20 +1233,27 @@
       body: JSON.stringify({
         view: state.view, wl: state.wl, fc: state.fc, alv: state.alv, mem: state.mem,
         flt: state.flt, sort: state.sort, per_page: PER, page: state.page, focus: state.focus,
-        setup_id: state.setupId, setup_stage: state.setupStage, setup_scope: state.setupScope || 'all',
-        include_charts: true
+        setup_id: setup, setup_stage: state.setupStage, setup_scope: state.setupScope || 'all',
+        include_charts: !setup
       })
     });
-    if (!r.ok || seq !== querySeq) return;
+    if (!r.ok) throw new Error('Query failed');
     const data = await r.json();
+    if (seq !== querySeq) return;
+    lastScreen = setup ? screenKey() : null;
     curSyms = data.symbols || [];
     symNames = data.names || {};
     totalInView = data.total || 0;
     if (data.asof) META.asof = data.asof;
-    Object.entries(data.charts || {}).forEach(([tv, obj]) => {
-      chartCache.set(chartCacheKey(tv), obj);
-      if (obj.av) Object.entries(obj.av).forEach(([d, rows]) => { avc[tv + '|' + d] = rows; });
-    });
+    cacheCharts(data, setup);
+    if (setup && state.setupOrder?.key === screenKey()) {
+      const rank = new Map(state.setupOrder.symbols.map((tv,i) => [tv,i]));
+      curSyms = curSyms.filter(tv => rank.has(tv));
+      if (!state.sort) curSyms.sort((a,b) => rank.get(a) - rank.get(b));
+      totalInView = state.setupOrder.symbols.length;
+    }
+
+    applyLayout();
     pages = Math.max(1, Math.ceil(curSyms.length / PER));
     state.page = Math.min(state.page, pages - 1);
 
@@ -1126,6 +1265,7 @@
   // TAB 2: OVERVIEW / MARKET PULSE
   // =========================================================================
   async function loadOverview() {
+    $('ov-sub').textContent = 'Updating breadth and rotation...';
     const r = await fetch('/api/overview');
     if (!r.ok) return;
     const d = await r.json();
@@ -1134,23 +1274,24 @@
       return;
     }
     const b = d.breadth;
-    $('ov-sub').textContent = 'Universe: ' + d.total + ' stocks (' + (d.source || 'cached') + ') | Data as of ' + (d.asof || '-');
+    $('ov-sub').textContent = d.total.toLocaleString('en-US') + ' stocks  /  ' + (d.source || 'Cached universe') + '  /  ' + (d.asof || '-');
 
+    const splitBar = (up, down) => up + down ? '<div class="kpi-bar split"><div style="width:' + (100*up/(up+down)) + '%"></div></div>' : '';
     const kpiCard = (label, val, sub, pctBar = null) =>
       '<div class="kpi-card"><div class="kpi-label">' + label + '</div><div class="kpi-val">' + val + '</div>' +
       '<div class="kpi-sub">' + sub + '</div>' +
-      (pctBar != null ? '<div class="kpi-bar"><div style="width:' + Math.min(100, Math.max(0, pctBar)) + '%"></div></div>' : '') + '</div>';
+      (typeof pctBar === 'string' ? pctBar : pctBar != null ? '<div class="kpi-bar"><div style="width:' + Math.min(100, Math.max(0, pctBar)) + '%"></div></div>' : '') + '</div>';
 
     $('ov-kpis').innerHTML =
-      kpiCard('Above 10D / 20D EMA', b.e10 + '% / ' + b.e20 + '%', 'Short-term momentum participation', b.e20) +
+      kpiCard('Above 10D / 20D EMA', b.e10 + '% / ' + b.e20 + '%', 'Short term (bar shows 20D)', b.e20) +
       kpiCard('Above 50D EMA', b.e50 + '%', 'Intermediate trend breadth', b.e50) +
-      kpiCard('Above 200D EMA', b.e200 + '%', 'Long-term bull regime breadth', b.e200) +
-      kpiCard('Above 10W EMA', b.w10 + '%', 'Weekly Stage-2 alignment', b.w10) +
-      kpiCard('Advance / Decline', '<span class="up">' + b.adv + '</span> / <span class="down">' + b.dec + '</span>', 'Latest session gainers vs losers') +
-      kpiCard('52-Week Highs / Lows', '<span class="up">' + b.hi52 + '</span> / <span class="down">' + b.lo52 + '</span>', 'New 252-day highs vs lows');
+      kpiCard('Above 200D EMA', b.e200 + '%', 'Long-term trend', b.e200) +
+      kpiCard('Above 10W EMA', b.w10 + '%', 'Weekly trend', b.w10) +
+      kpiCard('Advance / Decline', '<span class="up">' + b.adv + '</span> / <span class="down">' + b.dec + '</span>', 'Latest session', splitBar(b.adv,b.dec)) +
+      kpiCard('52-Week Highs / Lows', '<span class="up">' + b.hi52 + '</span> / <span class="down">' + b.lo52 + '</span>', '252 trading days', splitBar(b.hi52,b.lo52));
 
     // Top rotating sectors
-    if (d.rrg_bench_label) $('ov-sec-title').textContent = 'Top Rotating Sectors & Industries (vs ' + d.rrg_bench_label + ')';
+    if (d.rrg_bench_label) $('ov-sec-title').textContent = 'Leading & improving (vs ' + d.rrg_bench_label + ')';
     const secs = d.top_sectors || [];
     $('ov-sectors').innerHTML = secs.length
       ? '<table class="data-table"><thead><tr><th>Group</th><th>Quadrant</th><th>1W %</th><th>1M %</th><th>&gt;10W</th><th>Charts</th></tr></thead><tbody>' +
@@ -1170,15 +1311,24 @@
     $('tab-setups-cnt').style.display = uniqSetups ? '' : 'none';
     $('tab-setups-cnt').textContent = uniqSetups;
 
-    $('ov-setups').innerHTML = cards.map(c =>
-      '<div class="setup-card" data-goto-setup="' + esc(c.id) + '">' +
-      '<div class="setup-card-top"><span class="setup-card-title">' + esc(c.name) + '</span><span class="setup-tag">' + esc(c.tag) + '</span></div>' +
-      '<div class="setup-counts"><span>Total: <b>' + c.total + '</b></span><span class="up">Brk: ' + c.breakout + '</span><span style="color:var(--accent)">Form: ' + c.forming + '</span><span class="muted">Climb: ' + c.climbing + '</span></div>' +
-      '<div class="setup-samples">' + (c.sample.length ? esc(c.sample.join(', ')) : 'No active matches') + '</div></div>'
-    ).join('');
+    const maxCount = Math.max(1, ...cards.map(c => c.total));
+    const stages = ['forming','breakout','climbing'];
+    $('ov-setups').innerHTML =
+      '<table class="data-table activity"><thead><tr><th>Pattern</th><th>Matches</th><th>Forming</th><th>Breakout</th><th>Climbing</th><th>Total</th></tr></thead><tbody>' +
+      cards.map(c => {
+        const sample = c.sample.length ? 'Highest RS: ' + c.sample.join(', ') : 'No active matches';
+        const stageButton = stage => '<td><button class="stage-count st-' + stage + '" data-stage="' + stage +
+          '" title="Open ' + esc(c.name) + ' / ' + stage + '" ' + (!c[stage] ? 'disabled' : '') + '>' + c[stage] + '</button></td>';
+        return '<tr data-goto-setup="' + esc(c.id) + '" title="' + esc(sample) + '">' +
+          '<td><button class="setup-name" ' + (c.total ? '' : 'disabled') + '>' + esc(c.name) + '</button></td>' +
+          '<td><div class="stack">' + stages.map(stage => '<i class="st-' + stage + '" style="width:' +
+            c[stage] * 100 / maxCount + '%"></i>').join('') + '</div></td>' +
+          stages.map(stageButton).join('') + '<td><b>' + c.total + '</b></td></tr>';
+      }).join('') + '</tbody></table>';
   }
 
-  $('b-ov-open-charts').onclick = () => { state.view = 'list'; switchTab('chartview'); runQuery(false); };
+
+  $('b-ov-open-charts').onclick = () => { state.focus = null; state.view = 'list'; switchTab('chartview'); runQuery(false); };
   $('b-ov-to-rrg').onclick = () => switchTab('rrg');
   $('b-ov-to-setups').onclick = () => switchTab('setups');
   $('ov-sectors').addEventListener('click', e => {
@@ -1189,8 +1339,10 @@
   });
   $('ov-setups').addEventListener('click', e => {
     const c = e.target.closest('[data-goto-setup]'); if (!c) return;
+    if (!c.querySelector('.setup-name:enabled')) return;
     state.setupId = c.dataset.gotoSetup;
-    state.setupStage = 'all';
+    $('setup-search').value = '';
+    state.setupStage = e.target.closest('[data-stage]')?.dataset.stage || 'all';
     state.setupScope = 'all';
     switchTab('setups');
   });
@@ -1214,6 +1366,7 @@
 
   function openParentInRrg(parentKey) {
     stopRrgPlay();
+    $('rrg-search').value = '';
     state.rrgParent = parentKey;
     state.rrgBench = 'auto';
     state.rrgQuad = 'all';
@@ -1256,6 +1409,8 @@
     document.querySelectorAll('#rrg-quads button').forEach(b => b.classList.toggle('on', b.dataset.q === state.rrgQuad));
     document.querySelectorAll('#rrg-size button').forEach(b => b.classList.toggle('on', b.dataset.sz === state.rrgSize));
     $('rrg-tail').value = String(state.rrgTail);
+    $('rrg-dots').classList.toggle('on', !!state.rrgDots);
+    $('rrg-dots').setAttribute('aria-pressed', !!state.rrgDots);
 
     // Sort indicator arrows on column headers
     document.querySelectorAll('#rrg-thead th.sortable').forEach(th => {
@@ -1268,8 +1423,11 @@
 
     // Populate Watchlist RRG selector
     const wsel = $('rrg-wl-sel');
-    wsel.innerHTML = '<option value="">Watchlist in RRG...</option>' +
+    if (wsel._lists !== wls) {
+      wsel._lists = wls;
+      wsel.innerHTML = '<option value="">Watchlist in RRG...</option>' +
       wls.map(l => '<option value="WL:' + esc(l.name) + '">' + esc(l.name) + ' (' + l.symbols.length + ')</option>').join('');
+    }
     wsel.value = state.rrgParent.startsWith('WL:') ? state.rrgParent : '';
 
     if (inMembers && rrgData.parent) {
@@ -1296,7 +1454,9 @@
     }
   }
 
+  let rrgSeq = 0;
   async function loadRrg() {
+    const seq = ++rrgSeq;
     stopRrgPlay();
     const qs = new URLSearchParams({
       group: state.rrgGroup,
@@ -1306,9 +1466,13 @@
       bench: state.rrgBench || 'auto',
       history: state.rrgTf === 'D' ? '60' : '52'
     });
+    $('rrg-sub').textContent = 'Loading rotation...';
     const r = await fetch('/api/rrg?' + qs.toString());
     if (!r.ok) return;
-    rrgData = await r.json();
+    const result = await r.json();
+    if (seq !== rrgSeq) return;
+    rrgData = result;
+    $('rrg-sub').textContent = 'Up / Down to spotlight, Left / Right to move through time, Enter to open members.';
     rrgDates = rrgData.dates || [];
     rrgCurIdx = Math.max(0, rrgDates.length - 1);
     const sl = $('rrg-slider');
@@ -1441,6 +1605,7 @@
     syncRrgToolbar();
 
     const list = activeRrgSnapshots();
+    $('rrg-match-count').textContent = list.length + ' shown';
     rrgLastList = list;
     drawBenchmarkStrip();
     drawSmoothRrgCanvas(list);
@@ -1465,7 +1630,9 @@
         '<td class="' + ((n.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1m) + '</td>' +
         '<td>' + (inMembers ? (n.br[0] ? '<span class="up">Yes</span>' : '<span class="muted">No</span>') : (n.br[0] + '/' + n.br[1])) + '</td>' +
         '<td>' + (n.med_rs != null ? n.med_rs : '-') + '</td>' +
-        '<td>' + actions + '</td></tr>';
+        '<td class="rotation-cell"><span class="rotation-inline">' + actions + '</span>' +
+        '<button class="btn btn-sm rotation-more" aria-label="Actions for ' + esc(n.name) + '" title="Actions for ' +
+        esc(n.name) + '" aria-haspopup="true">...</button></td></tr>';
     }).join('') || '<tr><td colspan="10" class="muted">No items match this filter.</td></tr>';
 
     // Scroll ONLY inside the table box itself (never scrolls the outer page away from the RRG chart!)
@@ -1540,10 +1707,9 @@
   function drawSmoothRrgCanvas(nodes) {
     const canvas = $('rrg-canvas');
     if (!canvas) return;
-    const rect = canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    const W = Math.max(320, Math.min(Math.floor(rect.width), window.innerWidth));
-    const H = Math.max(320, Math.min(Math.floor(rect.height), window.innerHeight));
+    const W = Math.max(1, canvas.clientWidth);
+    const H = Math.max(1, canvas.clientHeight);
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
       canvas.width = Math.round(W * dpr);
       canvas.height = Math.round(H * dpr);
@@ -1622,6 +1788,10 @@
       ? [...nodes.filter(n => !rrgFocus.has(n.tv)), ...nodes.filter(n => rrgFocus.has(n.tv))]
       : nodes;
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL,padT,plotW,plotH);
+    ctx.clip();
     const placedBoxes = [];
     const overlaps = box => placedBoxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2));
 
@@ -1629,7 +1799,7 @@
       const isFoc = rrgFocus.has(n.tv);
       const col = qCol[n.quad] || '#2962ff';
       const pts = n.activeTail.map(p => [toX(p[1]), toY(p[2]), p[0]]);
-      const alpha = hasFocus ? (isFoc ? 1.0 : 0.12) : (nodes.length > 25 ? 0.62 : 0.85);
+      const alpha = hasFocus ? (isFoc ? 1.0 : 0.12) : (nodes.length > 25 ? 0.4 : 0.8);
       // StockCharts-style distance-weighted line width (stronger distance from 100,100 = slightly bolder line)
       const distCenter = Math.hypot(n.cx - 100, n.cy - 100);
       const baseW = Math.min(2.6, 1.3 + distCenter * 0.22);
@@ -1637,7 +1807,7 @@
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      if (pts.length > 1) {
+      if (pts.length > 1 && (!state.rrgDots || isFoc)) {
         ctx.strokeStyle = col;
         ctx.lineWidth = isFoc ? 3.2 : baseW;
         ctx.lineCap = 'round';
@@ -1664,6 +1834,7 @@
       }
 
       const head = pts[pts.length - 1];
+      if (!hasFocus) ctx.globalAlpha = 0.95;
       ctx.fillStyle = col;
       ctx.beginPath();
       ctx.arc(head[0], head[1], isFoc ? 6.4 : 4.5, 0, Math.PI * 2);
@@ -1675,19 +1846,21 @@
       const label = n.name.slice(0, 18);
       ctx.font = isFoc ? '700 11.5px sans-serif' : '600 10px sans-serif';
       const tw = ctx.measureText(label).width;
-      const box = { x1: head[0] + 8, y1: head[1] - 8, x2: head[0] + 10 + tw, y2: head[1] + 5 };
+      const x = head[0] + tw + 10 > W - padR ? head[0] - tw - 8 : head[0] + 8;
+      const box = { x1: x, y1: head[1] - 8, x2: x + tw + 2, y2: head[1] + 5 };
       if (isFoc || (!hasFocus && !overlaps(box))) {
-        if (isFoc) {
-          ctx.fillStyle = 'rgba(255,255,255,0.90)';
+        if (isFoc || nodes.length > 25) {
+          ctx.fillStyle = 'rgba(255,255,255,0.84)';
           ctx.fillRect(box.x1 - 2, box.y1 - 1, tw + 4, 14);
         }
         ctx.fillStyle = isFoc ? '#0d1321' : '#262d3d';
-        ctx.fillText(label, head[0] + 8, head[1] + 3);
+        ctx.fillText(label, x, head[1] + 3);
         placedBoxes.push(box);
       }
       ctx.restore();
       rrgHitTargets.push({ x: head[0], y: head[1], node: n });
     });
+    ctx.restore();
   }
 
   function rrgFindHit(e) {
@@ -1831,6 +2004,7 @@
     saveState();
     applyRrgSize();
   });
+  $('rrg-dots').onclick = () => { state.rrgDots = !state.rrgDots; saveState(); renderRrgFrame(); };
   $('rrg-tail').onchange = e => { state.rrgTail = +e.target.value; e.target.blur(); saveState(); renderRrgFrame(); };
   $('rrg-search').oninput = () => renderRrgFrame();
 
@@ -1848,7 +2022,29 @@
     renderRrgFrame(true);
   });
 
-  $('rrg-tbody').addEventListener('click', e => {
+  $('rotation-actions').onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    closePops();
+    rotationClick(e);
+  };
+  $('rrg-tbody').addEventListener('click', rotationClick);
+  function rotationClick(e) {
+    const more = e.target.closest('.rotation-more');
+    if (more) {
+      e.stopPropagation();
+      stopRrgPlay();
+      const pop = $('rotation-actions');
+      if (pop.dataset.tv !== more.closest('tr').dataset.rrgTv) closePops();
+      togglePop(more, pop.id, p => {
+        p.dataset.tv = more.closest('tr').dataset.rrgTv;
+        const title = document.createElement('div');
+        title.className = 'pop-h';
+        title.textContent = more.closest('tr').querySelector('b').textContent;
+        p.replaceChildren(title, ...Array.from(more.previousElementSibling.children, b => b.cloneNode(true)));
+      });
+      return;
+    }
     const dr = e.target.closest('[data-rrg-drill]');
     if (dr) { e.stopPropagation(); openParentInRrg(dr.dataset.rrgDrill); return; }
     const stp = e.target.closest('[data-rrg-setups]');
@@ -1867,7 +2063,7 @@
       else { rrgFocus.clear(); rrgFocus.add(tv); }
     }
     renderRrgFrame();
-  });
+  }
 
   // Auto-redraw RRG smoothly ONLY when wrapper size genuinely changes (>= 2px)
   let _rrgLastW = 0, _rrgLastH = 0;
@@ -1893,6 +2089,7 @@
   }
 
   function openScopeInSetups(scopeKey) {
+    $('setup-search').value = '';
     state.setupScope = scopeKey || 'all';
     state.setupStage = 'all';
     saveState();
@@ -1945,7 +2142,13 @@
     $('b-setup-scope-reset').style.display = state.setupScope !== 'all' ? '' : 'none';
   }
 
+  let setupSeq = 0, activeResults = [], lastScreen = null, openingResults = false;
+  const screenKey = () => JSON.stringify([state.setupId,state.setupStage,state.setupScope]);
   async function loadSetups(autoPickIfEmpty = false) {
+    const seq = ++setupSeq;
+    $('setup-tbody').setAttribute('inert', '');
+    $('setup-search').disabled = true;
+    $('b-setup-open-cv').disabled = $('export-setup').disabled = true;
     paintSetupScopeSelect();
     document.querySelectorAll('#setup-stages button').forEach(b => b.classList.toggle('on', b.dataset.st === state.setupStage));
     $('chk-show-dismissed').checked = !!state.showDismissed;
@@ -1956,11 +2159,28 @@
       scope: state.setupScope || 'all',
       show_dismissed: state.showDismissed ? '1' : '0'
     });
-    const r = await fetch('/api/setups?' + qs.toString());
-    if (!r.ok) return;
-    const d = await r.json();
+    let d;
+    try {
+      const r = await fetch('/api/setups?' + qs.toString());
+      if (!r.ok) throw new Error();
+      d = await r.json();
+    } catch (_) {
+      if (seq === setupSeq) {
+        $('setup-tbody').innerHTML = '<tr><td colspan="13">Unable to load results. Select a setup to retry.</td></tr>';
+        $('setup-tbody').removeAttribute('inert');
+        $('setup-search').disabled = false;
+        setupRows = []; activeResults = [];
+      }
+      return;
+    }
+    if (seq !== setupSeq) return;
+    $('setup-tbody').removeAttribute('inert');
+    $('setup-search').disabled = false;
     setupCatalogCounts = d.catalog_counts || {};
     setupScopeLabel = d.scope_label || 'Full Universe';
+    if (state.setupScope === 'all' && d.scope_total != null) {
+      $('setup-scope').options[0].textContent = 'Full Universe (' + d.scope_total + ')';
+    }
 
     // If user just jumped to a scoped sector/watchlist and current setup has 0 matches, auto-select the first setup with matches
     if (autoPickIfEmpty && (setupCatalogCounts[state.setupId] || 0) === 0) {
@@ -2031,7 +2251,10 @@
     const q = ($('setup-search').value || '').trim().toUpperCase();
     const raw = q ? setupRows.filter(r => r.s.toUpperCase().includes(q) || r.tv.toUpperCase().includes(q)) : setupRows.slice();
     const list = sortSetupList(raw);
-    $('b-setup-open-cv').textContent = 'Open Results in ChartView (' + list.filter(r => !r.dismissed).length + ')';
+    activeResults = list.filter(r => !r.dismissed).map(r => r.tv);
+    $('b-setup-open-cv').textContent = 'Open charts (' + activeResults.length + ')';
+    $('b-setup-open-cv').title = activeFilterCount() ? 'Active chart filters will also apply' : 'Open active results in table order';
+    $('b-setup-open-cv').disabled = $('export-setup').disabled = !activeResults.length;
 
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
@@ -2050,7 +2273,7 @@
         '<td class="' + ((r.dist || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.dist) + '</td>' +
         '<td class="muted">' + esc(r.note) + '</td>' +
         '<td>' +
-          '<button class="btn btn-sm btn-primary" data-sc-chart="' + esc(r.tv) + '">Chart</button> ' +
+          '<button class="btn btn-sm" data-sc-chart="' + esc(r.tv) + '">Chart</button> ' +
           '<button class="btn btn-sm" data-sc-flag="' + esc(r.tv) + '" title="Toggle Flag">' + (fl ? cap(fl) : 'Flag') + '</button> ' +
           (r.dismissed
             ? '<button class="btn btn-sm" data-sc-restore="' + esc(r.tv) + '">Restore</button>'
@@ -2074,10 +2297,10 @@
 
   $('setup-selector').addEventListener('click', e => {
     const b = e.target.closest('[data-sid]'); if (!b) return;
-    state.setupId = b.dataset.sid; loadSetups();
+    state.setupId = b.dataset.sid; saveState(); loadSetups();
   });
   document.querySelectorAll('#setup-stages button').forEach(b => b.onclick = () => {
-    state.setupStage = b.dataset.st; loadSetups();
+    state.setupStage = b.dataset.st; saveState(); loadSetups();
   });
   $('chk-show-dismissed').onchange = e => { state.showDismissed = e.target.checked; loadSetups(); };
   $('setup-search').oninput = () => renderSetupTable();
@@ -2093,27 +2316,33 @@
     loadSetups(false);
   };
 
+  $('export-setup').onclick = () => {
+    downloadTxt('chartview_' + state.setupId + '_' + todayIso() + '.txt', activeResults.join(','));
+    toast(activeResults.length + ' symbols exported for TradingView.');
+  };
+
   const SETUP_DEFAULT_TF = { ha_coil_w: 'W', ha_coil_m: 'M', ha_coil_q: 'Q' };
 
-  $('b-setup-open-cv').onclick = () => {
+  async function openResults(tv) {
+    if (SETUP_DEFAULT_TF[state.setupId]) state.tf = SETUP_DEFAULT_TF[state.setupId];
+    state.setupOrder = {key: screenKey(), symbols: activeResults.slice(), search: $('setup-search').value.trim()};
+    state.sort = '';
     state.view = 'setup';
     state.focus = null;
-    if (SETUP_DEFAULT_TF[state.setupId]) state.tf = SETUP_DEFAULT_TF[state.setupId];
+    openingResults = true;
     switchTab('chartview');
-    runQuery(false);
-  };
+    openingResults = false;
+    await runQuery(false);
+    if (tv && curSyms.includes(tv)) jumpTo(curSyms.indexOf(tv));
+    else if (activeFilterCount()) toast('Chart filters are active. Use Filter to adjust the results.');
+  }
+  $('b-setup-open-cv').onclick = () => openResults();
 
   $('setup-tbody').addEventListener('click', async e => {
     const ch = e.target.closest('[data-sc-chart]');
     if (ch) {
-      const targetTv = ch.dataset.scChart;
-      state.view = 'setup';
-      state.focus = null;
-      if (SETUP_DEFAULT_TF[state.setupId]) state.tf = SETUP_DEFAULT_TF[state.setupId];
-      switchTab('chartview');
-      await runQuery(false);
-      const idx = curSyms.indexOf(targetTv);
-      if (idx >= 0) { state.page = Math.floor(idx / PER); renderVisible(); }
+      if (!activeResults.includes(ch.dataset.scChart)) openSingleStockInChartView(ch.dataset.scChart);
+      else await openResults(ch.dataset.scChart);
       return;
     }
     const fl = e.target.closest('[data-sc-flag]');
@@ -2395,7 +2624,7 @@
     const d = await r.json();
     if (!r.ok) { toast(d.error || 'Adjustment failed'); return; }
     ISSUES = d.issues || [];
-    chartCache.clear();
+    clearCharts();
     paintOpsDrawer();
     toast(it.tv_sym + (fac === 1 ? ' marked as real move.' : ' adjusted x' + fac + '.'));
     runQuery(true);
@@ -2428,7 +2657,9 @@
         updateToolbarUI();
         if (!d.sync.running) {
           clearInterval(syncTimer);
-          chartCache.clear();
+          clearCharts();
+          state.setupOrder = null;
+          refreshSetupBadge();
           if (state.tab === 'overview') await loadOverview();
           else if (state.tab === 'rrg') await loadRrg();
           else if (state.tab === 'setups') await loadSetups();
@@ -2538,7 +2769,7 @@
 
   // Flags, Watchlists, Alerts, Pivots & AVWAP
   function saveFlags() { postStore('flags', () => flags, () => bootstrap(), 'Flags'); }
-  function saveWls() { postStore('watchlists', () => ({ lists: wls }), () => bootstrap(), 'Watchlists'); }
+  function saveWls() { $('rrg-wl-sel')._lists = null; postStore('watchlists', () => ({ lists: wls }), () => bootstrap(), 'Watchlists'); }
   function saveAlerts() { postStore('alerts', () => ({ alerts }), () => bootstrap(), 'Alerts'); }
   function savePivots() { postStore('pivots', () => ({ pivots }), () => bootstrap(), 'Pivots'); }
   function saveAvwaps() { postStore('avwaps', () => ({ avwaps }), () => bootstrap(), 'AVWAP lines'); }
@@ -2792,6 +3023,10 @@
         body: JSON.stringify({ setup_id: state.setupId, tv, dismissed: true })
       });
       toast('Removed ' + tv.split(':')[1] + ' from this setup screen');
+      if (state.focus === tv) {
+        const i = curSyms.indexOf(tv);
+        state.focus = curSyms[i + 1] || curSyms[i - 1] || null;
+      }
       refreshSetupBadge();
       runQuery(true);
       return;
@@ -2828,16 +3063,21 @@
 
   // Toolbar UI Sync
   function updateToolbarUI() {
-    if (META.market) document.title = 'Chartview ' + META.market.toUpperCase();
+    const market = META.market ? META.market.toUpperCase() : 'India';
+    document.title = 'Chartview v14 | ' + market;
+    $('context').hidden = !['wl','alert','flag','setup'].includes(state.view);
+    $('s-sort').options[0].textContent = state.view === 'setup' ? 'Setup order' : 'Export order';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', !state.focus && b.dataset.tf === state.tf));
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
     document.querySelectorAll('#g-view button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
 
     $('s-layout').value = state.layout;
     $('s-sort').value = state.sort;
+    $('s-sort').title = $('s-sort').selectedOptions[0]?.textContent || 'Sort charts';
 
     const onEmas = EMAS.filter(n => state.ema[n]);
-    $('b-ema').textContent = 'EMA ' + (onEmas.length ? onEmas.join(' ') : 'off');
+    $('b-ema').textContent = 'EMA ' + (onEmas.length > 2 ? '(' + onEmas.length + ')' : onEmas.join(' ') || 'off');
+    $('b-ema').title = 'EMAs (1 to 4) | ' + (onEmas.join(', ') || 'None');
     $('b-ema').classList.toggle('on', onEmas.length > 0);
     $('b-rsi').classList.toggle('on', state.rsi);
     $('b-hd').classList.toggle('on', state.hd);
@@ -2859,7 +3099,10 @@
     if (inSetup) {
       const m = SETUP_CATALOG.find(x => x.id === state.setupId);
       const scTxt = (state.setupScope && state.setupScope !== 'all') ? (' | ' + setupScopeLabel) : '';
-      $('setup-ctx-label').textContent = (m ? m.name : state.setupId) + scTxt + ' (' + curSyms.length + ')';
+      const search = state.setupOrder?.key === screenKey() ? state.setupOrder.search : '';
+      $('setup-ctx-label').textContent = (m ? m.name : state.setupId) + scTxt +
+        (state.setupStage !== 'all' ? ' / ' + cap(state.setupStage) : '') +
+        (search ? ' / ' + search : '') + ' (' + curSyms.length + ')';
     }
 
     const fc = activeFilterCount();
@@ -2900,9 +3143,10 @@
         FC.map(c => '<button data-fc="' + c + '" title="' + cap(c) + '" class="' + (state.fc === c ? 'on' : '') + '"><i class="dot" style="background:' + FHEX[c] + '"></i>' + (cnt[c] || 0) + '</button>').join('');
     }
 
-    $('status').textContent = (META.asof ? 'Data ' + META.asof + ' | ' : '') +
-      (fc > 0 ? curSyms.length + '/' + totalInView : (META.shown || curSyms.length) + ' stocks') +
-      ' | ' + Object.keys(flags).length + ' flagged';
+    $('status').innerHTML = '<b>' + esc(market) + '</b> ' + esc(META.asof || '') +
+      '<span>' + curSyms.length.toLocaleString('en-US') + (fc ? ' / ' + totalInView : '') + ' in view</span>';
+    $('status').title = (META.source || '') + ' | ' + Object.keys(flags).length + ' flagged | ' + (META.shown || 0) + ' cached symbols';
+    paintReview();
 
     const fi = state.focus ? curSyms.indexOf(state.focus) : -1;
     $('page').textContent = state.focus
@@ -2976,6 +3220,7 @@
   };
   $('b-wl-del').onclick = () => {
     const k = wls.findIndex(x => x.name === state.wl); if (k < 0) return;
+    if (!confirm('Delete watchlist "' + wls[k].name + '" with ' + wls[k].symbols.length + ' symbols?')) return;
     wls.splice(k, 1); saveWls(); state.view = 'list'; runQuery(false); toast('Watchlist deleted');
   };
 
@@ -3009,8 +3254,8 @@
     let i = curSyms.findIndex(tv => tv.toUpperCase() === v || (symNames[tv] || '').toUpperCase() === v);
     if (i < 0) i = curSyms.findIndex(tv => (symNames[tv] || tv).toUpperCase().startsWith(v));
     if (i >= 0) {
-      if (state.focus) focusStep(0, i);
-      else { state.page = Math.floor(i / PER); renderVisible(); }
+      jumpTo(i);
+      qEl.value = '';
     } else toast(v + ' is not in this view');
   }
   qEl.addEventListener('change', () => { doSearch(); qEl.blur(); });
@@ -3022,17 +3267,19 @@
 
   // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
-    if ($('modal-bg').style.display !== 'none') return;
+    if ($('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
     const k = e.key;
+    if (k === '?') { e.preventDefault(); $('keys').click(); return; }
     if (k === 'Escape') {
       if (anyPopOpen()) closePops();
       else if ($('filter-drawer').classList.contains('open')) $('filter-drawer').classList.remove('open');
       else if ($('ops-drawer').classList.contains('open')) $('ops-drawer').classList.remove('open');
       else if (state.tab === 'rrg' && rrgFocus.size > 0) { rrgFocus.clear(); renderRrgFrame(); }
       else if (state.tab === 'rrg' && state.rrgParent) { $('b-rrg-back').click(); }
+      else if ($('app').classList.contains('zen')) $('zen').click();
       else if (state.focus) exitFocus();
       return;
     }
@@ -3054,6 +3301,14 @@
       return;
     }
     if (state.tab !== 'chartview') return;
+    if (k === ' ' && (tag === 'BUTTON' || tag === 'INPUT')) return;
+    if (gridBusy() && ['x','a','p'].includes(k.toLowerCase())) return;
+    const command = {' ': 'mark', n:'resume', u:'undo-review', j:'page', z:'zen'}[k.toLowerCase()];
+    if (command) {
+      e.preventDefault();
+      if (!e.repeat) $(command).click();
+      return;
+    }
 
     if (state.focus && (k === 'ArrowRight' || k === 'PageDown')) focusStep(1);
     else if (state.focus && (k === 'ArrowLeft' || k === 'PageUp')) focusStep(-1);
@@ -3098,9 +3353,8 @@
     else if (k === 't' || k === 'T') { state.hd = !state.hd; renderVisible(); }
     else if (k === 'g' || k === 'G') {
       const ks = Object.keys(LAYOUTS);
-      state.layout = ks[(ks.indexOf(state.layout) + 1) % ks.length];
-      state.focus = null; applyLayout(); pages = Math.max(1, Math.ceil(curSyms.length / PER));
-      state.page = Math.min(pages - 1, state.page); renderVisible();
+      $('s-layout').value = ks[(ks.indexOf(state.layout) + 1) % ks.length];
+      $('s-layout').dispatchEvent(new Event('change'));
     }
     else if (k === '/') { e.preventDefault(); qEl.focus(); qEl.select(); }
     else return;
@@ -3112,12 +3366,149 @@
   });
 
   function refreshSetupBadge() {
-    fetch('/api/overview').then(res => res.json()).then(ov => {
+    fetch('/api/overview?count=1').then(res => res.json()).then(ov => {
       const tot = ov.unique_setups != null ? ov.unique_setups : (ov.setups || []).reduce((acc, x) => acc + x.total, 0);
       $('tab-setups-cnt').style.display = tot ? '' : 'none';
       $('tab-setups-cnt').textContent = tot;
     }).catch(() => {});
   }
+
+  // Explicit review marks. A page visit alone never marks a symbol.
+  let reviewKey = '', checked = new Set(), undo = [], selectedTv = null;
+  function readReview() {
+    const key = 'chartview.v14.review.' + (META.market || 'in');
+    const stamp = key + '|' + META.asof;
+    if (reviewKey === stamp) return;
+    reviewKey = stamp;
+    checked.clear(); undo = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      if (saved && saved.date === META.asof) checked = new Set(saved.symbols);
+    } catch (_) {}
+  }
+  function saveReview() {
+    try {
+      localStorage.setItem(reviewKey.split('|')[0], JSON.stringify({date: META.asof, symbols: [...checked]}));
+    } catch (_) { toast('Review progress is available in this tab only.'); }
+    paintReview();
+  }
+  function paintReview() {
+    readReview();
+    let count = 0;
+    for (const tv of curSyms) if (checked.has(tv)) count++;
+    const total = curSyms.length;
+    $('review-label').textContent = 'Review ' + count + ' / ' + total;
+    $('review-summary').textContent = (total - count) + ' unchecked in this view';
+    $('review-progress').max = total || 1;
+    $('review-progress').value = count;
+    $('mark').disabled = !total || count === total || (state.focus && !curSyms.includes(state.focus));
+    $('resume').disabled = count === total;
+    $('undo-review').disabled = !undo.length;
+    $('reset-review').disabled = !count;
+    cells.forEach(c => {
+      c.cell.classList.toggle('reviewed', !!c.sym && checked.has(c.sym.tv));
+      c.cell.classList.toggle('located', !state.focus && !!c.sym && c.sym.tv === selectedTv);
+    });
+  }
+  function jumpTo(i, highlight = true) {
+    if (i < 0 || i >= curSyms.length) return;
+    selectedTv = highlight ? curSyms[i] : null;
+    if (state.focus) focusStep(0, i);
+    else { state.page = Math.floor(i / PER); renderVisible(); }
+  }
+  function nextUnchecked(from) {
+    for (let n = 0; n < curSyms.length; n++) {
+      const i = (from + n) % curSyms.length;
+      if (!checked.has(curSyms[i])) { jumpTo(i); return; }
+    }
+    toast('All ' + curSyms.length + ' symbols reviewed.');
+  }
+  function markVisible() {
+    if (gridBusy() || $('mark').disabled) return;
+    const shown = [...new Set(cells.slice(0, PER).map(c => c.sym?.tv).filter(Boolean))];
+    const added = shown.filter(tv => !checked.has(tv));
+    if (added.length) {
+      undo.push(added);
+      added.forEach(tv => checked.add(tv));
+      saveReview();
+    }
+    nextUnchecked(state.focus ? curSyms.indexOf(state.focus) + 1 : (state.page + 1) * PER);
+  }
+  $('mark').onclick = markVisible;
+  $('resume').onclick = () => nextUnchecked(0);
+  $('undo-review').onclick = () => {
+    const last = undo.pop();
+    if (!last) return;
+    last.forEach(tv => checked.delete(tv));
+    saveReview();
+    jumpTo(curSyms.indexOf(last[0]));
+    toast('Unmarked ' + last.length + ' symbol(s).');
+  };
+  $('reset-review').onclick = () => {
+    if (!confirm('Remove review marks for the symbols in this view? Flags and watchlists will stay unchanged.')) return;
+    curSyms.forEach(tv => checked.delete(tv));
+    undo = [];
+    saveReview();
+  };
+  $('page').onclick = () => {
+    if (!curSyms.length) return;
+    const max = state.focus ? curSyms.length : pages;
+    openModal({title: state.focus ? 'Go to stock number' : 'Go to page', desc: 'Enter a number from 1 to ' + max,
+      value: String(state.focus ? curSyms.indexOf(state.focus) + 1 : state.page + 1), okText: 'Go',
+      onOk: value => {
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 1 || n > max) return toast('Enter a number from 1 to ' + max);
+        jumpTo((n - 1) * (state.focus ? 1 : PER), false);
+      }});
+  };
+  $('review-menu').onclick = e => { e.stopPropagation(); togglePop(e.currentTarget, 'review-pop'); };
+  $('display').onclick = e => { e.stopPropagation(); togglePop(e.currentTarget, 'display-pop'); };
+  $('display-pop').onclick = e => e.stopPropagation();
+  $('zen').onclick = () => {
+    const expanded = $('app').classList.toggle('zen');
+    $('zen').title = expanded ? 'Restore toolbars (Z or Esc)' : 'Maximize charts (Z)';
+    $('zen').setAttribute('aria-pressed', expanded);
+  };
+
+  // A mouse click on a toolbar button should leave Space available for review.
+  document.addEventListener('click', e => {
+    if (e.detail && e.target.closest('button') === document.activeElement) document.activeElement.blur();
+  }, true);
+  const shortcuts = {
+    'Review': [['Space','Mark visible and advance'],['N','First unchecked symbol'],['U','Undo last review'],['J','Jump to page or stock'],['/','Find symbol'],['Left / Right','Previous / next'],['Home / End','First / last']],
+    'Charts': [['D W M Q','Timeframe'],['C H L','Candles, HA, line'],['Up / Down','Cycle chart type'],['G','Cycle grid'],['F','Focus on hovered stock'],['V','Cycle views'],['Z','Maximize charts']],
+    'Indicators': [['1 2 3 4','EMA 10, 20, 50, 200'],['R','RSI spread'],['T','haDelta'],['[ ]','Pane height'],['S','Values'],['I / O','Inside bars / patterns'],['Y','52-week high distance']],
+    'Actions': [['X','Quick flag'],['A','Alert'],['P','Pivot / AVWAP'],['?','Keyboard shortcuts'],['Esc','Back or close'],['Up / Down','Spotlight in rotation'],['Space','Play / pause rotation']]
+  };
+  $('key-list').innerHTML = Object.entries(shortcuts).map(([title,rows]) =>
+    '<section><h4>' + title + '</h4>' + rows.map(([keys,action]) =>
+      '<div><span>' + action + '</span><kbd>' + keys + '</kbd></div>').join('') + '</section>').join('');
+  $('keys').onclick = () => $('shortcuts').showModal();
+  $('keys-close').onclick = () => $('shortcuts').close();
+
+  // Small inline icons stay available without a network connection.
+  const glyphs = {
+    grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    pulse:'M2 12h5l3-9 4 18 3-9h5',
+    orbit:'M20 7a9 9 0 1 0 1 8M20 2v5h-5M12 9v6M9 12h6',
+    scan:'M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M6 15l4-5 4 3 4-5',
+    keys:'M2 5h20v14H2zM6 9h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M6 12h.1m3.9 0h.1m3.9 0h.1m3.9 0h.1M8 15h8',
+    chevron:'M6 9l6 6 6-6', left:'M15 5l-7 7 7 7', right:'M9 5l7 7-7 7',
+    filter:'M3 5h18l-7 8v6l-4 2v-8z', search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6',
+    expand:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6',
+    sliders:'M3 7h7m4 0h7M3 17h3m4 0h11M10 5h4v4h-4zM6 15h4v4H6z',
+    check:'M4 12l5 5L20 6', focus:'M3 12h4m10 0h4M12 3v4m0 10v4M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0',
+    sort:'M3 5h13M3 11h9M3 17h5M18 10v11m-4-4 4 4 4-4'
+  };
+  const icon = name => '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="' + glyphs[name] + '"/></svg>';
+  const icons = {'#keys':'keys','#display':'sliders','#b-sync-menu':'chevron','#review-menu':'chevron','#mark':'check','#b-prev':'left','#b-next':'right','#b-filter':'filter','#b-focus':'focus','#zen':'expand','.search-box':'search','#sort-icon':'sort'};
+  document.querySelectorAll('#g-tabs button').forEach((b,i) => b.insertAdjacentHTML('afterbegin',icon(['grid','pulse','orbit','scan'][i])));
+  Object.entries(icons).forEach(([selector,name]) => {
+    const el = document.querySelector(selector);
+    if (el.title && !el.textContent.trim()) el.setAttribute('aria-label',el.title);
+    el.insertAdjacentHTML('afterbegin',icon(name));
+  });
+
 
   // Boot
   async function bootstrap() {
