@@ -23,8 +23,8 @@
   #page { min-width:92px; text-align:center; color:var(--muted); font-variant-numeric:tabular-nums; }
   #q { width:150px; padding:4px 8px; border:1px solid var(--line); border-radius:5px; font:inherit; }
   #q:focus { outline:1px solid var(--accent); }
-  #spacer { flex:1; }
-  #status { color:var(--muted); font-size:12px; }
+  #spacer { flex:1; min-width:8px; }
+  #status { color:var(--muted); font-size:12px; white-space:nowrap; }
   #grid { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr;
     gap:1px; background:var(--line); }
   .cell { position:relative; background:#fff; min-width:0; min-height:0; overflow:hidden; }
@@ -72,7 +72,7 @@
     background:#fff; font-size:14px; text-align:center; padding:20px; }
   #wrap { position:relative; flex:1; min-height:0; display:flex; }
   #wrap #grid { flex:1; }
-  .t-unmapped,.t-failed { background:var(--down); } .t-stale { background:#ff9800; } .t-note { background:var(--muted); }
+  .t-unmapped,.t-failed { background:var(--down); } .t-stale, .t-check { background:#ff9800; } .t-note { background:var(--muted); }
   .legend .bdg { margin-left:8px; font-weight:600; font-size:12px; color:var(--muted); }
   .legend .bdg.up { color:var(--up); }
   .pop { position:fixed; display:none; z-index:30; background:#fff; border:1px solid var(--line); border-radius:8px;
@@ -120,9 +120,11 @@
       </select>
       <button class="btn" id="b-ema" title="Choose the EMAs to draw (keys 1 to 4)">EMA</button>
       <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
-      <span id="rhw" title="Height of the RSI pane in every chart (keys [ and ])"><span class="lbl" style="margin:0">RSI height</span><input type="range" id="rh" min="10" max="50" step="5"><span id="rhv"></span></span>
+      <button class="btn" id="b-hd" title="haDelta (Dan Valcu): Heiken Ashi close minus Heiken Ashi open, with its SMA 3. Uses ONLY Heiken Ashi values, on the Cand chart too (key T)">haDelta</button>
+      <span id="rhw" title="Height of EACH indicator pane (RSI spread, haDelta) in every chart (keys [ and ])"><span class="lbl" style="margin:0">Indicator height</span><input type="range" id="rh" min="10" max="50" step="5"><span id="rhv"></span></span>
       <select class="sel" id="s-sort" title="Sort the charts of this view">
         <option value="">Sort: export order</option>
+        <option value="az:1">Name: A to Z</option><option value="az:-1">Name: Z to A</option>
         <option value="p1d:-1">Today %: high to low</option><option value="p1d:1">Today %: low to high</option>
         <option value="p1w:-1">1 week %: high to low</option><option value="p1w:1">1 week %: low to high</option>
         <option value="p1m:-1">1 month %: high to low</option><option value="p1m:1">1 month %: low to high</option>
@@ -134,6 +136,8 @@
       </select>
       <button class="btn" id="b-filter" title="Show only the stocks that pass your rules: price above EMA, ADR%, inside bar">Filter</button>
       <button class="btn" id="b-ib" title="Highlight inside bars: high at or below the previous high and low at or above the previous low (key I)">Inside Bar</button>
+      <span id="spacer"></span>
+      <span id="status"></span>
     </div>
     <div class="row">
       <div class="grp" id="g-view">
@@ -154,10 +158,7 @@
       </span>
       <button class="btn" id="b-export" title="Download the flagged stocks as a TradingView watchlist file">Export flags</button>
       <button class="btn" id="b-52" title="Show the distance to the 52-week high in the chart header (key Y)">52WH</button>
-      <button class="btn" id="b-vc">Vol Color</button>
-      <select class="sel" id="s-vl" title="Volume SMA length for the volume colors and the SMA line"><option value="10">Vol.SMA 10</option><option value="20">Vol.SMA 20</option><option value="50">Vol.SMA 50</option></select>
-      <button class="btn" id="b-vln" title="Draw the volume SMA line (the length chosen in the list) over the volume bars">Vol.SMA Line</button>
-      <button class="btn" id="b-forming" title="Show or hide the unfinished weekly or monthly candle (key F)">Forming candle</button>
+      <button class="btn" id="b-vol">Volume</button>
       <button class="btn" id="b-vals" title="Show or hide the OHLC, EMA and RSI values in all legends. Chg, ADR and 52WH in the top row stay (key S)">Values</button>
       <div class="grp">
         <button id="b-prev" title="Previous page (Left arrow)">Prev</button>
@@ -166,8 +167,6 @@
       <span id="page"></span>
       <input id="q" list="symlist" placeholder="Find symbol  ( / )" autocomplete="off">
       <datalist id="symlist"></datalist>
-      <span id="spacer"></span>
-      <span id="status"></span>
       <button class="btn" id="b-issues"></button>
     </div>
   </div>
@@ -178,6 +177,7 @@
   <div id="emp" class="pop"></div>
   <div id="flp" class="pop"></div>
   <div id="alp" class="pop"></div>
+  <div id="vlp" class="pop"></div>
   <div id="toast"></div>
 </div>
 
@@ -188,7 +188,7 @@
   const DATA = JSON.parse(document.getElementById('data').textContent);
   if (DATA.meta.market) document.title = 'Chartview ' + DATA.meta.market.toUpperCase();   // tells two open windows apart
   const LW = LightweightCharts;
-  const NTF = DATA.meta.candles, MAXC = 6, syms = DATA.symbols;
+  const NTF = DATA.meta.candles, MAXC = 9, syms = DATA.symbols;
   const LAYOUTS = { '2x2': [2, 2], '3x2': [3, 2], '2x1': [2, 1], '1x1': [1, 1]};
   let PER = 4;
   const UP = '#089981', DOWN = '#f23645', UPV = 'rgba(8,153,129,0.35)', DOWNV = 'rgba(242,54,69,0.35)';
@@ -206,13 +206,13 @@
   const RAIL_TOP = 0.93;   // rail band height = (1 - RAIL_TOP) of the RSI pane. Raise it (0.95) for a thinner rail.
   const ADRLEN = DATA.meta.adr_len || 20;
   // v5 filter rules: e* = price above EMAs, a* = ADR% minimum, i* = inside bar. Nothing is active by default.
-  const newFlt = () => ({ eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D' });
-  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new' };
+  const newFlt = () => ({ eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D', hds: false, hdz: false, htf: 'W', hda: 0, ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0 });
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new' };
   try {
     const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
-    Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); if (!LAYOUTS[state.layout]) state.layout = '2x2';
+    Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); state.forming = true; if (!LAYOUTS[state.layout]) state.layout = '2x2';
   } catch (e) {}
-  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv })); } catch (e) {} }
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv })); } catch (e) {} }
 
   let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1, hov = null, fltInfo = '', alerts = [], aevents = [], astate = {}, alOK = false;
   const byTv = new Map(syms.map(s => [s.tv, s]));
@@ -296,33 +296,119 @@
     cells.forEach((c, i) => { c.cell.style.display = i < PER ? '' : 'none'; });
   }
 
-  // RSI spread lives in a second pane of the same chart: one canvas, one time axis, no sync code
+  // ---- indicator panes (v7): RSI spread and haDelta each live in their own pane of the SAME chart ----------------
+  // One canvas, one time axis, no sync code. Order from the top: price, RSI spread, haDelta. The slider sets the height of EACH
+  // indicator pane. With both on, the price pane keeps at least 30 percent. The pane index of haDelta depends on RSI being on,
+  // so a change of the indicator set rebuilds the indicator series of that chart (the data is set again in the same render).
+  // haDelta colors. The LAST NUMBER of each rgba() is the opacity: 1 = solid, 0.5 = 50 percent, 0 = invisible. Change them here.
+  const HD_LINE = 'rgba(0,0,0,0.5)', HD_SMA = 'rgba(255,82,82,0.5)';          // haDelta line (black) and SMA 3 line (red): 50 percent
+  const HD_BLUE = 'rgba(41,98,255,0.30)', HD_RED = 'rgba(255,82,82,0.30)';    // fill between them (Valcu: 70 percent transparent): haDelta >= SMA blue, below red
+  function fmtD(v) { const a = Math.abs(v); return a >= 1 ? v.toFixed(2) : v.toFixed(3); }     // two decimals like TradingView
+  const indN = () => (state.rsi ? 1 : 0) + (state.hd ? 1 : 0);
+  const rhMax = () => (indN() === 2 ? 35 : 50);
+  function syncRh() {
+    const v = Math.min(state.rh, rhMax()), el = document.getElementById('rh');
+    el.max = rhMax(); el.value = v; document.getElementById('rhv').textContent = v + '%';
+  }
+
+  // Fill between haDelta and its SMA. The chart library has no fill-between, so a series primitive draws it under the lines.
+  // fillPolys is pure geometry: rows [{t, a, b}], X(time) and Y(price) give pixels or null. Where the lines cross between two bars
+  // the quad is split at the crossing, so each color stops exactly there.
+  function fillPolys(rows, X, Y) {
+    const out = [];
+    for (let j = 1; j < rows.length; j++) {
+      const p = rows[j - 1], q = rows[j], x0 = X(p.t), x1 = X(q.t);
+      if (x0 == null || x1 == null) continue;
+      const d0 = p.a - p.b, d1 = q.a - q.b, c0 = d0 >= 0 ? HD_BLUE : HD_RED, c1 = d1 >= 0 ? HD_BLUE : HD_RED;
+      const ya0 = Y(p.a), yb0 = Y(p.b), ya1 = Y(q.a), yb1 = Y(q.b);
+      if (ya0 == null || yb0 == null || ya1 == null || yb1 == null) continue;
+      if (c0 === c1) { out.push({ color: c0, pts: [[x0, ya0], [x1, ya1], [x1, yb1], [x0, yb0]] }); continue; }
+      const t = d0 / (d0 - d1), xi = x0 + t * (x1 - x0), yi = Y(p.a + t * (q.a - p.a));
+      if (yi == null) continue;
+      out.push({ color: c0, pts: [[x0, ya0], [xi, yi], [x0, yb0]] });
+      out.push({ color: c1, pts: [[xi, yi], [x1, ya1], [x1, yb1]] });
+    }
+    return out;
+  }
+  class HdFill {
+    constructor() {
+      this._rows = []; this._chart = null; this._series = null; this._req = null;
+      this._view = { zOrder: () => 'bottom', renderer: () => ({ draw: target => this._draw(target) }) };
+    }
+    attached(p) { this._chart = p.chart; this._series = p.series; this._req = p.requestUpdate; }
+    detached() { this._chart = null; this._series = null; this._req = null; }
+    updateAllViews() {}
+    paneViews() { return [this._view]; }
+    setRows(r) { this._rows = r; if (this._req) this._req(); }
+    _draw(target) {
+      if (!this._chart || !this._series || !this._rows.length) return;
+      const ts = this._chart.timeScale(), se = this._series;
+      const polys = fillPolys(this._rows, t => ts.timeToCoordinate(t), v => se.priceToCoordinate(v));
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, hr = sc.horizontalPixelRatio, vr = sc.verticalPixelRatio;
+        [HD_BLUE, HD_RED].forEach(col => {          // one path per color: touching pieces do not double the transparency
+          ctx.beginPath();
+          polys.filter(pg => pg.color === col).forEach(pg => { pg.pts.forEach((q, k) => { if (k) ctx.lineTo(q[0] * hr, q[1] * vr); else ctx.moveTo(q[0] * hr, q[1] * vr); }); ctx.closePath(); });
+          ctx.fillStyle = col; ctx.fill();
+        });
+      });
+    }
+  }
+
   function ensureRsi(c) {
-    if (state.rsi && !c.rs) {
+    const sig = (state.rsi ? 'r' : '') + (state.hd ? 'h' : '');
+    if (c.ind === sig) return;
+    if (c.rs) { c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null; }
+    if (c.hd) { c.chart.removeSeries(c.hd.line); c.chart.removeSeries(c.hd.sma); c.hd = null; }
+    if (typeof c.chart.removePane === 'function') {          // no empty pane may stay behind
+      const p = c.chart.panes();
+      for (let k = p.length - 1; k >= 1; k--) if (typeof p[k].getSeries === 'function' && p[k].getSeries().length === 0) c.chart.removePane(k);
+    }
+    c.ind = sig;
+    let pane = 1;
+    if (state.rsi) {
       const line = c.chart.addSeries(LW.LineSeries, {
         color: LIME, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
-      }, 1);
+      }, pane);
       line.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 1 - RAIL_TOP + 0.08 } });
       line.createPriceLine({ price: 0, color: '#9aa0ad', lineWidth: 1, lineStyle: LW.LineStyle.Dashed, axisLabelVisible: false });
       const rail = c.chart.addSeries(LW.HistogramSeries, {
         priceScaleId: 'rail', priceLineVisible: false, lastValueVisible: false,
         autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }),
-      }, 1);
+      }, pane);
       rail.priceScale().applyOptions({ scaleMargins: { top: RAIL_TOP, bottom: 0 } });
       c.rs = { line, rail };
-      applyRsiH(c);
-    } else if (!state.rsi && c.rs) {
-      c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null;
+      pane++;
     }
+    if (state.hd) {
+      const fmt3 = { type: 'custom', formatter: fmtD, minMove: 0.001 };
+      const line = c.chart.addSeries(LW.LineSeries, {
+        color: HD_LINE, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt3,
+        autoscaleInfoProvider: orig => {                       // the zero line is always inside the visible range
+          const r = orig(); if (r === null) return r;
+          r.priceRange.minValue = Math.min(r.priceRange.minValue, 0); r.priceRange.maxValue = Math.max(r.priceRange.maxValue, 0); return r;
+        },
+      }, pane);
+      line.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.12 } });
+      line.createPriceLine({ price: 0, color: '#787b86', lineWidth: 2, lineStyle: LW.LineStyle.Dotted, axisLabelVisible: false });
+      const sma = c.chart.addSeries(LW.LineSeries, {
+        color: HD_SMA, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt3,
+      }, pane);
+      let prim = null;
+      try { prim = new HdFill(); line.attachPrimitive(prim); } catch (e) { prim = null; }     // without the fill the lines still work
+      c.hd = { line, sma, prim };
+    }
+    applyRsiH(c);
   }
 
-  // one global RSI pane height (percent of the chart), applied to every chart at once
+  // one global height for every indicator pane (percent of the chart), applied to every chart at once
   function applyRsiH(c) {
-    if (!c.rs) return;
-    const p = c.chart.panes();
-    if (p.length < 2) return;
-    p[0].setStretchFactor(100 - state.rh); p[1].setStretchFactor(state.rh);
+    const n = indN(); if (!n) return;
+    const p = c.chart.panes(); if (p.length < 2) return;
+    const h = Math.min(state.rh, rhMax());
+    p[0].setStretchFactor(100 - n * h);
+    for (let k = 1; k < p.length; k++) p[k].setStretchFactor(h);
   }
 
   function applyRange(c) {
@@ -377,18 +463,23 @@
       h += '<div class="row2"><span class="k">RSI spread</span><span class="' + (c.r[i] > 0 ? 'up' : 'down') + '">' + (c.r[i] > 0 ? '+' : '') + fmt(c.r[i]) + '</span>' +
         (nm && rl ? '<span class="k">' + nm + '</span><span class="' + (rl > 0 ? 'up' : 'down') + '">' + (rl > 0 ? 'up' : 'down') + '</span>' : '') + '</div>';
     }
+    if (state.hd && c.hdv && c.hdv[i] != null) {
+      const dv = c.hdv[i], sv = c.hsv[i], sg = v => (v > 0 ? '+' : '') + fmtD(v);
+      h += '<div class="row2"><span class="k">haDelta</span><span class="' + (dv > 0 ? 'up' : 'down') + '">' + sg(dv) + '</span>' +
+        (sv == null ? '' : '<span class="k">SMA3</span><span class="' + (sv > 0 ? 'up' : 'down') + '">' + sg(sv) + '</span>') + '</div>';
+    }
     c.h2.innerHTML = h;
   }
 
   function series(s) {
     const N = NTF[state.tf];
     const x = s[state.tf], key = state.type === 'ha' ? 'h' : 'c';
-    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]), ad = x.a, ib = x[state.type === 'ha' ? 'ibh' : 'ib'], vs = x.vs[state.vl] || x.vs['20'];
+    let b = x[key], v = x.v, e = {}, r = x.r, rl = x.rail, rc = x.c.map(q => q[4]), ad = x.a, ib = x[state.type === 'ha' ? 'ibh' : 'ib'], vs = x.vs[state.vl] || x.vs['20'], hd = x.hd, hs = x.hs;
     EMAS.forEach(n => { e[n] = x.e[n]; });
-    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); ad = ad.slice(0, -1); ib = ib.slice(0, -1); vs = vs.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
+    if (!state.forming && x.f) { b = b.slice(0, -1); v = v.slice(0, -1); r = r.slice(0, -1); rl = rl.slice(0, -1); rc = rc.slice(0, -1); ad = ad.slice(0, -1); ib = ib.slice(0, -1); vs = vs.slice(0, -1); hd = hd.slice(0, -1); hs = hs.slice(0, -1); EMAS.forEach(n => { e[n] = e[n].slice(0, -1); }); }
     EMAS.forEach(n => { e[n] = e[n].slice(-N); });
     const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));   // needs the candle before the window
-    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), ad: ad.slice(-N), ib: ib.slice(-N), vs: vs.slice(-N), fm: !!(x.f && state.forming), e };
+    return { b: b.slice(-N), v: v.slice(-N), r: r.slice(-N), rl: rl.slice(-N), pc: pcAll.slice(-N), ad: ad.slice(-N), ib: ib.slice(-N), vs: vs.slice(-N), hd: hd.slice(-N), hs: hs.slice(-N), fm: !!(x.f && state.forming), e };
   }
 
   function refilter() {
@@ -428,7 +519,7 @@
       c.sym = s || null;
       if (!s) { c.bars = []; c.ema = {}; c.pc = []; c.ad = []; continue; }
       const d = series(s);
-      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad;
+      c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs;
       const last = d.b.length - 1;
       c.candle.setData(d.b.map((r, k) => {
         const p = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] };
@@ -455,6 +546,12 @@
         }));
         c.rs.rail.setData(d.rl.length ? d.b.map((row, j) => ({ time: row[0], value: 1, color: RAILC[d.rl[j]] })) : []);
       }
+      if (c.hd) {
+        // haDelta comes from Heiken Ashi values only (see chartview.py hadelta()). The chart type does not change it.
+        c.hd.line.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
+        c.hd.sma.setData(d.b.map((r, j) => (d.hs[j] == null ? { time: r[0] } : { time: r[0], value: d.hs[j] })));
+        if (c.hd.prim) c.hd.prim.setRows(d.b.map((r, j) => ({ t: r[0], a: d.hd[j], b: d.hs[j] })).filter(q => q.a != null && q.b != null));
+      }
       applyRange(c);
       paintHead(c); paintRow(c, d.b.length - 1);
     }
@@ -469,37 +566,32 @@
     paintAlBadge();
     document.getElementById('s-layout').value = state.layout;
     document.getElementById('b-rsi').classList.toggle('on', state.rsi);
+    document.getElementById('b-hd').classList.toggle('on', state.hd);
     document.getElementById('b-vals').classList.toggle('on', state.vals);
     document.getElementById('b-ib').classList.toggle('on', state.ib);
-    document.getElementById('b-vc').classList.toggle('on', state.vc);
-    document.getElementById('b-vln').classList.toggle('on', state.vln);
-    document.getElementById('s-vl').value = state.vl;
-    document.getElementById('b-vc').title = 'Volume colors: ' + (state.vc ? 'ON' : 'OFF') + '. Grey bar = volume below ' + VDRY + ' x SMA ' + state.vl +
-      ' (dry-up). Purple bar = bullish candle with volume at least ' + VCLX + ' x SMA ' + state.vl + ' (climax). Click to switch on or off. Pick the SMA length in the list.';
+    syncVol();
     document.getElementById('b-52').classList.toggle('on', state.wh);
     document.getElementById('b-filter').classList.toggle('on', filterOn());
     document.getElementById('s-sort').value = state.sort;
-    document.getElementById('rhw').style.display = state.rsi ? '' : 'none';
-    document.getElementById('rh').value = state.rh; document.getElementById('rhv').textContent = state.rh + '%';
+    document.getElementById('rhw').style.display = (state.rsi || state.hd) ? '' : 'none';
+    syncRh();
     document.getElementById('g-wl').style.display = state.view === 'wl' ? '' : 'none';
     paintWlSel();
     document.getElementById('g-fc').style.display = state.view === 'flag' ? '' : 'none';
     document.getElementById('b-export').style.display = state.view === 'flag' ? '' : 'none';
-    document.getElementById('b-forming').classList.toggle('on', state.forming);
-    document.getElementById('b-forming').style.display = state.tf === 'D' ? 'none' : '';
     document.getElementById('page').textContent = cur.length ? 'Page ' + (state.page + 1) + ' / ' + pages : 'No charts';
     paintChips(); paintStatus(); save();
   }
 
   function paintStatus() {
     const m = DATA.meta;
-    document.getElementById('status').textContent = 'Data to ' + m.asof + '  |  ' + m.shown + ' charts  |  ' +
-      Object.keys(flags).length + ' flagged' + (fltInfo ? '  |  filter ' + fltInfo : '') + (alerts.length ? '  |  ' + alerts.length + ' alert' + (alerts.length === 1 ? '' : 's') : '') + (flagsOK ? '' : '  |  flags OFF (use run.bat)');
+    document.getElementById('status').textContent = 'Data ' + m.asof + ' | ' + m.shown + ' charts | ' + Object.keys(flags).length + ' flagged' + (fltInfo ? ' | filter ' + fltInfo : '') +
+      (alerts.length ? ' | ' + alerts.length + ' alert' + (alerts.length === 1 ? '' : 's') : '') + (flagsOK ? '' : ' | flags OFF (use run.bat)');
   }
 
   function go(p) { state.page = Math.min(pages - 1, Math.max(0, p)); render(); }
-  function setTf(t) { state.tf = t; render(); }
-  function setType(t) { state.type = t; render(); }
+  function setTf(t) { state.tf = t; if (filterOn()) refilter(); render(); }
+  function setType(t) { state.type = t; if (filterOn()) refilter(); render(); }
   function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; state.page = 0; refilter(); render(); }
   function viewCycle() {
     const seq = [['list'], ['flag'], ['alert']].concat(wls.map(l => ['wl', l.name]));
@@ -510,7 +602,7 @@
   function setRh(v) {
     state.rh = Math.max(10, Math.min(50, Math.round(v)));
     cells.forEach(applyRsiH);
-    document.getElementById('rh').value = state.rh; document.getElementById('rhv').textContent = state.rh + '%';
+    syncRh();
     save();
   }
   function setLayout(l) {
@@ -521,6 +613,7 @@
     render();
   }
   function toggleRsi() { state.rsi = !state.rsi; render(); }
+  function toggleHd() { state.hd = !state.hd; render(); }
   function toggleEma(n) { state.ema[n] = !state.ema[n]; render(); }
   function toggleIb() { state.ib = !state.ib; render(); }
   function toggleWh() { state.wh = !state.wh; render(); }
@@ -530,13 +623,12 @@
   document.getElementById('b-ema').onclick = e => { e.stopPropagation(); openPop(e.currentTarget, emp); };
   document.getElementById('b-filter').onclick = e => { e.stopPropagation(); paintFlp(); openPop(e.currentTarget, flp); };
   document.getElementById('b-ib').onclick = toggleIb;
-  document.getElementById('b-vc').onclick = () => { state.vc = !state.vc; render(); };
-  document.getElementById('b-vln').onclick = () => { state.vln = !state.vln; render(); };
-  document.getElementById('s-vl').onchange = e => { state.vl = e.target.value; e.target.blur(); render(); };
+  document.getElementById('b-vol').onclick = e => { e.stopPropagation(); openPop(e.currentTarget, vlp); };
   document.getElementById('b-52').onclick = toggleWh;
   document.getElementById('s-sort').onchange = e => { state.sort = e.target.value; e.target.blur(); state.page = 0; refilter(); render(); };
   document.getElementById('s-layout').onchange = e => { setLayout(e.target.value); e.target.blur(); };
   document.getElementById('b-rsi').onclick = toggleRsi;
+  document.getElementById('b-hd').onclick = toggleHd;
   document.querySelectorAll('#g-view button').forEach(b => b.onclick = () => setView(b.dataset.view));
   document.getElementById('b-vals').onclick = toggleVals;
   document.getElementById('rh').oninput = e => setRh(+e.target.value);
@@ -545,13 +637,26 @@
     const b = e.target.closest('button'); if (!b) return;
     state.fc = b.dataset.fc; state.page = 0; refilter(); render();
   };
-  document.getElementById('b-forming').onclick = () => { state.forming = !state.forming; render(); };
   document.getElementById('b-prev').onclick = () => go(state.page - 1);
   document.getElementById('b-next').onclick = () => go(state.page + 1);
 
   // ---- v5: popovers (EMAs, filter), sort, scan filter, quick flag --------------------------------
-  const emp = document.getElementById('emp'), flp = document.getElementById('flp'), alp = document.getElementById('alp');
-  function closePops() { [pal, wlp, emp, flp, alp].forEach(p => { p.style.display = 'none'; }); }
+  const emp = document.getElementById('emp'), flp = document.getElementById('flp'), alp = document.getElementById('alp'), vlp = document.getElementById('vlp');
+  function closePops() { [pal, wlp, emp, flp, alp, vlp].forEach(p => { p.style.display = 'none'; }); }
+  // Volume menu: one button for the colors, the SMA length and the SMA line
+  vlp.innerHTML = '<div class="h">Volume</div>' +
+    '<label><input type="checkbox" data-v="vc">Color the bars: dry-up (grey) and climax (purple)</label>' +
+    '<div class="ln">Volume SMA <select data-v="vl"><option value="10">10</option><option value="20">20</option><option value="50">50</option></select></div>' +
+    '<label><input type="checkbox" data-v="vln">Show the SMA line</label>' +
+    '<div class="h" id="vlh"></div>';
+  vlp.addEventListener('click', e => e.stopPropagation());
+  vlp.addEventListener('change', e => { const k = e.target.dataset.v; if (!k) return; state[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; render(); });
+  function syncVol() {
+    vlp.querySelector('[data-v="vc"]').checked = state.vc; vlp.querySelector('[data-v="vln"]').checked = state.vln; vlp.querySelector('[data-v="vl"]').value = state.vl;
+    document.getElementById('vlh').textContent = 'Grey: volume below ' + VDRY + ' x SMA ' + state.vl + '. Purple: bullish candle at ' + VCLX + ' x SMA ' + state.vl + ' or more.';
+    const b = document.getElementById('b-vol'); b.classList.toggle('on', state.vc || state.vln);
+    b.title = 'Volume: colors ' + (state.vc ? 'ON' : 'OFF') + ', SMA ' + state.vl + ', SMA line ' + (state.vln ? 'ON' : 'OFF') + '. Click to change.';
+  }
   function openPop(btn, p) {
     const was = p.style.display === 'block';
     closePops(); if (was) return;
@@ -574,19 +679,20 @@
   // Sort. value = key:direction. direction -1 = high to low, 1 = low to high. Missing values always go last.
   const lastAdr = s => { const a = s.D.a; return a[a.length - 1]; };
   const SORTKEYS = { p1d: s => s.chg, p1w: s => s.perf[0], p1m: s => s.perf[1], p3m: s => s.perf[2], p6m: s => s.perf[3], p1y: s => s.perf[4],
-    h52: s => s.pct_52wh, adr: lastAdr };
+    h52: s => s.pct_52wh, adr: lastAdr, az: s => s.s };
   function applySort() {
     const [k, d] = (state.sort || ':').split(':'), f = SORTKEYS[k]; if (!f) return;
     const dir = +d || -1, ix = new Map(cur.map((s, i) => [s, i]));
     cur.sort((a, b) => {
       const x = f(a), y = f(b);
       if (x == null || y == null) return x == null && y == null ? ix.get(a) - ix.get(b) : (x == null ? 1 : -1);
-      return (x - y) * dir || ix.get(a) - ix.get(b);        // equal values keep the old order
+      const cmp = typeof x === 'string' ? x.localeCompare(y, 'en', { numeric: true, sensitivity: 'base' }) : x - y;
+      return cmp * dir || ix.get(a) - ix.get(b);        // equal values keep the old order
     });
   }
 
   // Scan filter. Rules use the LAST shown candle of the chosen timeframe. ADR% uses the daily real candles.
-  const filterOn = () => { const f = state.flt; return (f.eon && f.elen.length > 0) || f.aon || f.ion; };
+  const filterOn = () => { const f = state.flt; return (f.eon && f.elen.length > 0) || f.aon || f.ion || f.hds || f.hdz || f.ron; };
   const lastIx = x => x.c.length - 1 - (!state.forming && x.f ? 1 : 0);
   function adrOf(s, len) {                      // 100 * (average of high/low over len days - 1), same formula as chartview.py
     const c = s.D.c, n = c.length; if (n < len) return null;
@@ -602,6 +708,18 @@
     }
     if (f.aon) { const a = adrOf(s, f.alen); if (a == null || a < f.amin) return false; }
     if (f.ion) { const x = s[f.itf], i = lastIx(x); if ((state.type === 'ha' ? x.ibh : x.ib)[i] !== '1') return false; }
+    if (f.hds || f.hdz) {           // haDelta crossed above its SMA 3 and/or above 0, on timeframe f.htf, exactly f.hda candles ago (0 = latest candle)
+      const x = s[f.htf], j = lastIx(x) - (f.hda || 0);
+      if (j < 1 || x.hd[j] == null || x.hd[j - 1] == null || x.hs[j] == null || x.hs[j - 1] == null) return false;
+      if (f.hds && !(x.hd[j - 1] <= x.hs[j - 1] && x.hd[j] > x.hs[j])) return false;
+      if (f.hdz && !(x.hd[j - 1] <= 0 && x.hd[j] > 0)) return false;
+    }
+    if (f.ron) {                    // RSI spread crossed 0 on timeframe f.rtf, exactly f.rda candles ago (0 = latest candle)
+      const x = s[f.rtf], j = x.c.length - 1 - (!f.rrun && x.f ? 1 : 0) - (f.rda || 0);   // running candle off: the running bar is skipped
+      const a = x.r[j], b = x.r[j - 1];
+      if (j < 1 || a == null || b == null) return false;
+      if (f.rdir === 'above' ? !(b <= 0 && a > 0) : !(b > 0 && a <= 0)) return false;     // above: buy, below: sell (0 or less is red)
+    }
     return true;
   }
   const tfOpts = v => ['D', 'W', 'M', 'Q'].map(t => '<option value="' + t + '"' + (t === v ? ' selected' : '') + '>' + TFNAME[t] + '</option>').join('');
@@ -617,6 +735,16 @@
       '<div class="ln"><input type="number" data-f="amin" step="0.1" min="0" value="' + f.amin + '">% over <input type="number" data-f="alen" min="2" max="' + (NTF.D + 1) + '" value="' + f.alen + '"> days (daily)</div>' +
       '<hr><label><input type="checkbox" data-f="ion"' + (f.ion ? ' checked' : '') + '>Inside bar</label>' +
       '<div class="ln"><select data-f="itf" title="Timeframe of the check">' + tfOpts(f.itf) + '</select><span style="color:var(--muted)">on ' + (state.type === 'ha' ? 'Heiken Ashi' : 'candlestick') + ' bars (follows the chart type)</span></div>' +
+      '<hr><div class="h">RSI spread, real closes of the timeframe chosen here</div>' +
+      '<div class="ln"><label><input type="checkbox" data-f="ron"' + (f.ron ? ' checked' : '') + '>Crossed</label>' +
+      '<select data-f="rdir"><option value="above"' + (f.rdir === 'above' ? ' selected' : '') + '>above 0 (buy)</option><option value="below"' + (f.rdir === 'below' ? ' selected' : '') + '>below 0 (sell)</option></select>' +
+      '<select data-f="rtf" title="Timeframe of the RSI spread">' + tfOpts(f.rtf) + '</select></div>' +
+      '<div class="ln"><label><input type="checkbox" data-f="rrun"' + (f.rrun ? ' checked' : '') + '>Running candle counts (checked at the latest daily close)</label></div>' +
+      '<div class="ln">on the candle <input type="number" data-f="rda" min="0" max="5" value="' + (f.rda || 0) + '"> ago <span style="color:var(--muted)">(0 = latest, 1 = the one before)</span></div>' +
+      '<hr><div class="h">haDelta (Heiken Ashi values only)</div>' +
+      '<label><input type="checkbox" data-f="hds"' + (f.hds ? ' checked' : '') + '>Crossed above its SMA 3</label>' +
+      '<label><input type="checkbox" data-f="hdz"' + (f.hdz ? ' checked' : '') + '>Crossed above 0</label>' +
+      '<div class="ln"><select data-f="htf" title="Timeframe of the check">' + tfOpts(f.htf) + '</select> on the candle <input type="number" data-f="hda" min="0" max="5" value="' + (f.hda || 0) + '"> ago <span style="color:var(--muted)">(0 = latest)</span></div>' +
       '<div class="foot"><span id="flc"></span><button class="btn" data-f="clear">Clear all</button></div>';
     fltCount();
   }
@@ -635,7 +763,7 @@
       if (t.type === 'checkbox') f[k] = t.checked;
       else if (t.type === 'number') {
         let v = parseFloat(t.value); if (!(v >= 0)) v = newFlt()[k];
-        f[k] = k === 'alen' ? Math.max(2, Math.min(NTF.D + 1, Math.round(v))) : v; t.value = f[k];
+        f[k] = k === 'alen' ? Math.max(2, Math.min(NTF.D + 1, Math.round(v))) : ((k === 'hda' || k === 'rda') ? Math.max(0, Math.min(5, Math.round(v))) : v); t.value = f[k];
       } else f[k] = t.value;
     } else return;
     state.page = 0; refilter(); render(); fltCount();
@@ -660,11 +788,14 @@
   const evOf = tv => aevents.filter(e => e.tv === tv);
   const isDone = a => !!(astate[a.id] && astate[a.id].done);
   function ruleText(a) {        // works for an alert and for a trigger (same fields)
-    const tail = a.tf === 'D' ? '' : (a.live ? (a.type === 'rsi' ? ', running candle counts' : ', any daily close counts') : ', finished bar only');
-    return a.type === 'rsi' ? TFL[a.tf] + ' RSI spread crosses ' + a.dir + ' 0' + tail : TFL[a.tf] + ' close ' + a.dir + ' ' + a.level + tail;
+    const tail = a.tf === 'D' ? '' : (a.live ? (a.type === 'price' ? ', any daily close counts' : ', running candle counts') : ', finished bar only');
+    if (a.type === 'rsi') return TFL[a.tf] + ' RSI spread crosses ' + a.dir + ' 0' + tail;
+    if (a.type === 'hd') return TFL[a.tf] + ' haDelta crosses ' + a.dir + (a.ref === 'sma' ? ' its SMA 3' : ' 0') + tail;
+    return TFL[a.tf] + ' close ' + a.dir + ' ' + a.level + tail;
   }
-  const evTag = e => (e.type === 'rsi' ? (e.dir === 'above' ? 'BUY' : 'SELL') : (e.dir === 'above' ? 'BREAKOUT' : 'BREAKDOWN'));
-  const evText = e => ruleText(e) + ' on ' + shortDate(e.date) + (e.val != null ? ' (' + (e.type === 'rsi' ? 'spread ' : 'close ') + e.val + ')' : '');
+  const evTag = e => (e.type === 'price' ? (e.dir === 'above' ? 'BREAKOUT' : 'BREAKDOWN') : (e.dir === 'above' ? 'BUY' : 'SELL'));
+  const evText = e => ruleText(e) + ' on ' + shortDate(e.date) +
+    (e.val != null ? ' (' + (e.type === 'rsi' ? 'spread ' : e.type === 'hd' ? (e.ref === 'sma' ? 'haDelta minus SMA ' : 'haDelta ') : 'close ') + e.val + ')' : '');
   function bellSvg(col, fill) {
     return '<svg width="15" height="15" viewBox="0 0 16 16"><path d="M8 1.8c-2.4 0-4 1.8-4 4.2v2.4L2.8 10.6v.9h10.4v-.9L12 8.4V6c0-2.4-1.6-4.2-4-4.2z" fill="' + (fill ? col : 'none') +
       '" stroke="' + col + '" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.4 13.2a1.7 1.7 0 0 0 3.2 0" fill="none" stroke="' + col + '" stroke-width="1.3" stroke-linecap="round"/></svg>';
@@ -694,21 +825,24 @@
   const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()); };
 
   // The "new alert" form. It remembers your last choices.
-  let alf = { type: 'rsi', tf: 'W', dir: 'above', level: '', live: true, repeat: false };
-  function curVal(s, f) {       // the value the alert would see now: RSI spread or real close of the latest finished or running bar
+  let alf = { type: 'rsi', tf: 'W', dir: 'above', level: '', live: true, repeat: false, ref: 'sma' };
+  function curVal(s, f) {       // the value the alert would see now: RSI spread, haDelta (or its gap to the SMA), or the real close
     const x = s[f.tf], i = x.c.length - 1, running = f.tf === 'D' || f.live, k = (!running && x.f) ? i - 1 : i;
-    return f.type === 'rsi' ? x.r[k] : (x.c[k] ? x.c[k][4] : null);
+    if (f.type === 'rsi') return x.r[k];
+    if (f.type === 'hd') return x.hd[k] == null ? null : (f.ref === 'sma' ? (x.hs[k] == null ? null : x.hd[k] - x.hs[k]) : x.hd[k]);
+    return x.c[k] ? x.c[k][4] : null;
   }
   function satisfied(f, v) {
     if (v == null) return false;
-    const t = f.type === 'rsi' ? 0 : +f.level;
+    const t = f.type === 'price' ? +f.level : 0;
     return f.dir === 'above' ? v > t : (f.type === 'rsi' ? v <= t : v < t);
   }
   function hintText(s) {
     const f = alf, v = curVal(s, f);
     if (f.type === 'price' && !(+f.level > 0)) return 'Enter a price level.';
     if (v == null) return 'Not enough history for this timeframe.';
-    return (f.type === 'rsi' ? 'Spread now ' + (v > 0 ? '+' : '') : 'Close now ') + v.toFixed(2) + '. ' +
+    const lead = f.type === 'rsi' ? 'Spread now ' : f.type === 'hd' ? (f.ref === 'sma' ? 'haDelta minus SMA 3 now ' : 'haDelta now ') : 'Close now ';
+    return lead + (f.type !== 'price' && v > 0 ? '+' : '') + (f.type === 'hd' ? fmtD(v) : v.toFixed(2)) + '. ' +
       (satisfied(f, v) ? 'Already ' + f.dir + ': it fires only after a new cross.' : 'Waiting for the cross.');
   }
   function paintAlp() {
@@ -721,12 +855,13 @@
     if (mine.length) h += '<div class="h">Set</div>' + mine.map(a => '<div class="alr' + (isDone(a) ? ' done' : '') + '"><span>' + esc(ruleText(a)) + '</span><span>' +
       (isDone(a) ? 'fired ' + shortDate(astate[a.id].done) : (a.repeat ? 'keeps watching' : 'waiting')) + '</span><button class="x" data-del="' + esc(a.id) + '" title="Delete this alert">x</button></div>').join('');
     h += '<hr><div class="h">New alert</div>' +
-      '<div class="ln"><select data-a="type">' + opt('rsi', 'RSI spread', f.type) + opt('price', 'Price close', f.type) + '</select>' +
+      '<div class="ln"><select data-a="type">' + opt('rsi', 'RSI spread', f.type) + opt('hd', 'haDelta', f.type) + opt('price', 'Price close', f.type) + '</select>' +
       '<select data-a="tf">' + opt('D', 'Daily', f.tf) + opt('W', 'Weekly', f.tf) + opt('M', 'Monthly', f.tf) + '</select>' +
-      '<select data-a="dir">' + opt('above', f.type === 'rsi' ? 'crosses above 0 (buy)' : 'closes above', f.dir) + opt('below', f.type === 'rsi' ? 'crosses below 0 (sell)' : 'closes below', f.dir) + '</select></div>';
+      '<select data-a="dir">' + opt('above', f.type === 'rsi' ? 'crosses above 0 (buy)' : f.type === 'hd' ? 'crosses above (buy)' : 'closes above', f.dir) + opt('below', f.type === 'rsi' ? 'crosses below 0 (sell)' : f.type === 'hd' ? 'crosses below (sell)' : 'closes below', f.dir) + '</select></div>';
+    if (f.type === 'hd') h += '<div class="ln"><select data-a="ref">' + opt('sma', 'against its SMA 3', f.ref) + opt('zero', 'against the zero line', f.ref) + '</select></div>';
     if (f.type === 'price') h += '<div class="ln">Level <input type="number" step="any" min="0" data-a="level" value="' + esc(f.level) + '"></div>';
     if (f.tf !== 'D') h += '<div class="ln"><label><input type="checkbox" data-a="live"' + (f.live ? ' checked' : '') + '>' +
-      (f.type === 'rsi' ? 'Count the running ' + (f.tf === 'W' ? 'week' : 'month') + ' (checked at every daily close)' : 'Any daily close counts (running candle). Unchecked: only the finished ' + (f.tf === 'W' ? 'weekly' : 'monthly') + ' close') + '</label></div>';
+      (f.type !== 'price' ? 'Count the running ' + (f.tf === 'W' ? 'week' : 'month') + ' (checked at every daily close)' : 'Any daily close counts (running candle). Unchecked: only the finished ' + (f.tf === 'W' ? 'weekly' : 'monthly') + ' close') + '</label></div>';
     h += '<div class="ln"><label><input type="checkbox" data-a="repeat"' + (f.repeat ? ' checked' : '') + '>Keep watching after it fires</label></div>' +
       '<div class="ln" id="alhint" style="color:var(--muted);max-width:320px">' + esc(hintText(s)) + '</div>' +
       '<div class="foot"><span></span><button class="btn" data-a="add">Create alert</button></div>';
@@ -757,7 +892,7 @@
       if (f.type === 'price' && !(+f.level > 0)) { toast('Enter a price level above 0'); return; }
       if (alerts.length >= 500) { toast('Too many alerts. The limit is 500.'); return; }
       const a = { id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), tv: s.tv, type: f.type, tf: f.tf, dir: f.dir,
-        level: f.type === 'price' ? +f.level : null, live: f.tf !== 'D' && !!f.live, repeat: !!f.repeat, from: lastDay(s), created: todayIso() };
+        level: f.type === 'price' ? +f.level : null, ref: f.type === 'hd' ? f.ref : null, live: f.tf !== 'D' && !!f.live, repeat: !!f.repeat, from: lastDay(s), created: todayIso() };
       alerts.push(a); saveAlerts(); paintAlp(); paintHeads(); paintAlBadge();
       toast('Alert set: ' + ruleText(a) + '. It is checked the next time you run Chartview.');
     }
@@ -766,7 +901,7 @@
     const t = e.target, k = t.dataset.a; if (!k || k === 'add') return;
     if (k === 'level') { alf.level = t.value; return; }                  // no repaint: the Create button must stay under the mouse
     alf[k] = t.type === 'checkbox' ? t.checked : t.value;
-    if (k === 'type') alf.live = alf.type === 'rsi';
+    if (k === 'type') alf.live = alf.type !== 'price';
     paintAlp();
   });
   alp.addEventListener('input', e => {
@@ -962,7 +1097,6 @@
     else if (k === 'q' || k === 'Q') setTf('Q');
     else if (k === 'h' || k === 'H' || k === 'ArrowDown') { e.preventDefault(); setType('ha'); }
     else if (k === 'c' || k === 'C' || k === 'ArrowUp') { e.preventDefault(); setType('c'); }
-    else if (k === 'f' || k === 'F') { state.forming = !state.forming; render(); }
     else if (k === 'v' || k === 'V') viewCycle();
     else if (k === 's' || k === 'S') toggleVals();
     else if (k === 'i' || k === 'I') toggleIb();
@@ -973,6 +1107,7 @@
     else if (k === ']') setRh(state.rh + 5);
     else if (k >= '1' && k <= '4') toggleEma(EMAS[+k - 1]);
     else if (k === 'r' || k === 'R') toggleRsi();
+    else if (k === 't' || k === 'T') toggleHd();
     else if (k === 'g' || k === 'G') { const ks = Object.keys(LAYOUTS); setLayout(ks[(ks.indexOf(state.layout) + 1) % ks.length]); }
     else if (k === 'Escape') closePops();
     else if (k === '/') { e.preventDefault(); q.focus(); q.select(); }

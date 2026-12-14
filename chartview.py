@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v6: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v7: India and US).
 
 What it does (in this order):
   1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -56,6 +56,10 @@ WORKERS = 4           # parallel downloads. Lower this if Yahoo blocks you
 BATCH = 60            # v5: symbols per yfinance batch call in the daily update (50 to 70 works well)
 VOL_SMAS = (10, 20, 50)   # v5: volume SMA lengths. The page picks one for the volume colors and the SMA line
 HI_LEN = 252          # v5: daily bars for the 52-week high
+HD_SMA = 3            # v7: haDelta smoothing length (Valcu default)
+HOLIDAY_SHARE = 0.8   # v7: a date is an exchange holiday when this share of the stocks shows a flat candle
+HOLIDAY_MIN = 30      # v7: ... and at least this many stocks have a bar on that date
+FLAT_SQL = "o = h AND h = l AND l = c"   # v7: SQL for a flat candle
 PERF_LAGS = (5, 21, 63, 126, 252)   # v5: trading days for the 1W, 1M, 3M, 6M, 1Y change (sort menu)
 
 ROOT = Path(__file__).resolve().parent     # this version folder (code only)
@@ -75,6 +79,9 @@ ALERTS = DATA_DIR / "alerts.json"          # v6: alert definitions (saved by the
 ALERTLOG = DATA_DIR / "alert_log.json"     # v6: triggered alerts and check progress (written at every run)
 MAX_ALERTS = 500       # v6: most alerts in total
 LOG_KEEP = 400         # v6: seen alert events kept in the log (unseen ones are always kept)
+ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"   # v7: manual price adjustments Yahoo does not make (demergers, rights issues)
+CLIFF_DROP = 0.30      # v7: a one-day fall of this size or more is flagged as a possible unadjusted corporate action
+CLIFF_YEARS = 6        # v7: how far back the check looks
 WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
 MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
 
@@ -492,6 +499,195 @@ def inside_str(h, l, cnt):
     return "".join("1" if x else "0" for x in ib[-(cnt + 1):])
 
 
+def tail_sig(a, cnt=CANDLES):
+    """v7: the last cnt+1 values with 6 significant digits. haDelta of a cheap stock is a tiny number, so fixed decimals would hurt."""
+    a = np.asarray(a, float)[-(cnt + 1):]
+    return [None if np.isnan(x) else float("%.6g" % x) for x in a]
+
+
+def hadelta(ha):
+    """v7: haDelta (Dan Valcu) = Heiken Ashi close minus Heiken Ashi open, and its SMA over HD_SMA bars.
+    Built ONLY from Heiken Ashi values of the timeframe, whatever chart type the page shows.
+    ha is the (ho, hh, hl, hc) tuple of f_ha_cols(). Same maths as the Pine script (HA open = (previous HA open + previous HA close) / 2)."""
+    d = np.asarray(ha[3], float) - np.asarray(ha[0], float)
+    return d, pd.Series(d).rolling(HD_SMA).mean().values
+
+
+def clean_holidays(con, recent_days=45):
+    """v7: Yahoo sends a bogus FLAT candle (open = high = low = close) for exchange holidays and for days without any trade.
+    It is not a session. It adds a zero change to the daily RSI, EMA, ADR and Heiken Ashi, so the recent values drift from TradingView.
+    Rule A: a flat bar with zero volume is deleted.
+    Rule B: on a date where at least HOLIDAY_SHARE of the stocks show a flat bar (and at least HOLIDAY_MIN stocks have a bar) the
+            exchange was closed. The flat bars of that date are deleted, whatever their volume.
+    First run on a database: the whole history (one time, remembered in PRAGMA user_version). Later runs: the last recent_days.
+    Weekly and monthly bars keep their closes, because the flat bar copies the previous close. Returns the number of deleted rows."""
+    first = con.execute("PRAGMA user_version").fetchone()[0] < 1
+    deleted = 0
+    if first:
+        hol = [d for d, n, f in con.execute("SELECT d, COUNT(*), SUM(%s) FROM daily GROUP BY d" % FLAT_SQL)
+               if n >= HOLIDAY_MIN and f >= HOLIDAY_SHARE * n]
+        deleted += con.execute("DELETE FROM daily WHERE v = 0 AND " + FLAT_SQL).rowcount
+        for i in range(0, len(hol), 400):
+            part = hol[i:i + 400]
+            deleted += con.execute("DELETE FROM daily WHERE %s AND d IN (%s)" % (FLAT_SQL, ",".join("?" * len(part))), part).rowcount
+        con.execute("PRAGMA user_version = 1")
+    else:
+        since = (date.today() - timedelta(days=recent_days)).isoformat()
+        syms = [r[0] for r in con.execute("SELECT tv FROM symbols")]
+        tally = {}
+        for s in syms:                                   # one stock at a time: uses the (sym, d) index, so it stays fast
+            for d, f in con.execute("SELECT d, (%s) FROM daily WHERE sym = ? AND d >= ?" % FLAT_SQL, (s, since)):
+                t = tally.setdefault(d, [0, 0])
+                t[0] += 1
+                t[1] += 1 if f else 0
+        hol = [d for d, (n, f) in tally.items() if n >= HOLIDAY_MIN and f >= HOLIDAY_SHARE * n]
+        for s in syms:
+            deleted += con.execute("DELETE FROM daily WHERE sym = ? AND d >= ? AND v = 0 AND " + FLAT_SQL, (s, since)).rowcount
+            if hol:
+                deleted += con.execute("DELETE FROM daily WHERE sym = ? AND %s AND d IN (%s)" % (FLAT_SQL, ",".join("?" * len(hol))),
+                                       [s] + hol).rowcount
+    con.commit()
+    return deleted
+
+
+def read_adjustments():
+    """v7: manual price adjustments that Yahoo does not make (demergers, rights issues, other corporate actions).
+    File data\\price_adjustments.csv, one line per event: TradingView symbol, ex-date (first day at the NEW price level), factor.
+    Example:   NSE:RAYMOND,2025-07-15,0.343     (every price BEFORE that date is multiplied by 0.343)
+    Lines starting with # and bad lines are ignored. Returns {tv: [(ex-date, factor), ...]}. The database itself is never changed."""
+    out = {}
+    if ADJUSTMENTS.exists():
+        with open(ADJUSTMENTS, newline="", encoding="utf-8-sig") as f:
+            for r in csv.reader(f):
+                try:
+                    tv, ex, fac = r[0].strip().upper(), r[1].strip(), float(r[2])
+                except (IndexError, ValueError):
+                    continue
+                if tv.startswith("#") or not TV_RE.match(tv) or not DATE_RE.match(ex) or not (0.01 <= fac <= 100) or fac == 1:
+                    continue
+                out.setdefault(tv, []).append((ex, fac))
+    return out
+
+
+def apply_adjustments(df, tv, adj):
+    """v7: multiply the prices before each ex-date by its factor (volume stays as it is). Works on the frame in place."""
+    for ex, fac in adj.get(tv, ()):
+        m = df.index < pd.Timestamp(ex)
+        if m.any():
+            df.loc[m, ["o", "h", "l", "c"]] = df.loc[m, ["o", "h", "l", "c"]] * fac
+    return df
+
+
+def find_cliffs(df, years=CLIFF_YEARS):
+    """v7: one-day price falls of CLIFF_DROP or more in the last years. NSE price bands stop most stocks at 20 percent a day and an
+    F&O stock very rarely falls 30 percent, so such a cliff is nearly always a corporate action that Yahoo did not adjust (demerger, rights issue, special
+    dividend). TradingView adjusts for it, Yahoo does not, and the old prices then distort the RSI. US stocks can fall that far on
+    news, so there it is only a hint. Returns [(date, percent, factor)]. factor = open of that day / previous close, the price
+    level the exchange resumes from. df is the daily frame (after manual adjustments)."""
+    if len(df) < 3:
+        return []
+    c, o = df["c"].values.astype(float), df["o"].values.astype(float)
+    ch = c[1:] / c[:-1] - 1
+    since = df.index[-1] - pd.Timedelta(days=int(365.25 * years))
+    out = []
+    for i in np.nonzero(ch <= -CLIFF_DROP)[0]:
+        k = i + 1
+        if df.index[k] < since:
+            continue
+        fac = o[k] / c[k - 1]
+        if not (0.01 < fac < 1):
+            fac = c[k] / c[k - 1]
+        out.append((df.index[k].date(), round(float(ch[i]) * 100, 1), round(float(fac), 3)))
+    return out
+
+
+def prepare_prices(df, tv, adj, auto):
+    """v7: the daily frame as every calculation should see it. Manual adjustments first, then the cliff check.
+    With auto on (config.json: "auto_adjust": true, India only) the cliffs are adjusted too. Returns (frame, cliffs found)."""
+    df = apply_adjustments(df, tv, adj)
+    found = find_cliffs(df)
+    if auto:
+        for d_, pct, fac in found:
+            df = apply_adjustments(df, tv, {tv: [(str(d_), fac)]})
+    return df, found
+
+
+def auto_adjust_on():
+    return bool(load_config().get("auto_adjust")) and not MARKET
+
+
+def drop_flat(df):
+    """v7: rule A of clean_holidays() on a frame: a flat bar with zero volume is not a session."""
+    return df[~((df["v"] == 0) & (df["o"] == df["h"]) & (df["h"] == df["l"]) & (df["l"] == df["c"]))]
+
+
+def do_audit(arg):
+    """v7:  python chartview.py --audit NSE:STLTECH
+    Downloads the full Yahoo history of ONE stock and shows the RSI spread of its last bar (D, W, M) under different price
+    treatments, so you can see which one matches the number TradingView shows. Also lists the corporate actions Yahoo knows,
+    big one-day moves and the recent month-end closes, to compare with the TradingView chart."""
+    import yfinance as yf
+    tv = arg.strip().upper()
+    if ":" not in tv:
+        tv = "NSE:" + tv
+    con = open_db()
+    row = con.execute("SELECT yf FROM symbols WHERE tv = ?", (tv,)).fetchone()
+    tickers = [row[0]] if row and row[0] else candidates(tv, read_overrides())
+    h, used = None, None
+    for t in tickers:
+        try:
+            x = yf.Ticker(t).history(period="max", auto_adjust=False, actions=True)
+        except Exception as e:
+            print("  %s: %s" % (t, str(e)[:80]))
+            continue
+        if x is not None and len(x) > 30:
+            h, used = x, t
+            break
+    if h is None:
+        print("No Yahoo data found for %s (tried: %s)." % (tv, ", ".join(tickers)))
+        return
+    if getattr(h.index, "tz", None) is not None:
+        h.index = h.index.tz_localize(None)
+    today = date.today()
+    adj, auto = read_adjustments(), auto_adjust_on()
+    raw = drop_flat(normalize(h))
+    ratio = h["Adj Close"] / h["Close"]
+    hd = h.copy()
+    for col in ("Open", "High", "Low", "Close"):
+        hd[col] = h[col] * ratio
+    divadj = drop_flat(normalize(hd))
+    now_df, found = prepare_prices(raw.copy(), tv, adj, auto)
+    variants = [("as Chartview now", now_df)]
+    if found and not auto:
+        variants.append(("one-day cliffs adjusted", prepare_prices(raw.copy(), tv, adj, True)[0]))
+    variants.append(("dividends adjusted (Yahoo Adj Close)", apply_adjustments(divadj.copy(), tv, adj)))
+    print("\nAudit %s  (Yahoo %s, %d daily bars, last bar %s)" % (tv, used, len(raw), raw.index[-1].date()))
+    print("\nRSI spread of the LAST bar          %8s %8s %8s" % ("D", "W", "M"))
+    for name, d in variants:
+        sp = {tf: float(spread(resample(d, tf, today)[0]["c"].values.astype(float))[-1]) for tf in ("D", "W", "M")}
+        print("  %-34s %8.2f %8.2f %8.2f" % (name, sp["D"], sp["W"], sp["M"]))
+    print("\nOpen the 1W and 1M charts on TradingView, read the first number of the 'RSI Spread' legend, and look for the row above that matches.")
+    spl = h["Stock Splits"][h["Stock Splits"] > 0] if "Stock Splits" in h else []
+    dv = h["Dividends"][h["Dividends"] > 0] if "Dividends" in h else []
+    recent = dv[dv.index >= h.index[-1] - pd.DateOffset(years=CLIFF_YEARS)] if len(dv) else dv
+    print("\nCorporate actions Yahoo knows: %d split(s)%s; %d dividend(s) in the last %d years%s" % (
+        len(spl), "".join("  %s x%g" % (i.date(), v) for i, v in spl.items()), len(recent), CLIFF_YEARS,
+        ", total %.2f per share" % recent.sum() if len(recent) else ""))
+    c = raw["c"].values.astype(float)
+    ch = c[1:] / c[:-1] - 1
+    big = sorted(((float(ch[i]), raw.index[i + 1].date()) for i in np.nonzero(np.abs(ch) >= 0.25)[0]), key=lambda t: -abs(t[0]))[:6]
+    print("One-day moves of 25 percent or more:%s" % ("  none" if not big else ""))
+    for v, d_ in big:
+        print("  %s  %+6.1f %%" % (d_, v * 100))
+    for d_, pct, fac in found:
+        print("  cliff %s (%+.1f %%): if TradingView adjusts this day, the line for data\\price_adjustments.csv is   %s,%s,%.3f" % (d_, pct, tv, d_, fac))
+    m_now, m_div = resample(now_df, "M", today)[0]["c"], resample(variants[-1][1], "M", today)[0]["c"]
+    print("\nMonth-end closes          Chartview     dividends adjusted   (hover the same months on TradingView)")
+    for i in range(max(0, len(m_now) - 14), len(m_now)):
+        print("  %s %14.2f %14.2f" % (m_now.index[i].strftime("%Y-%m"), m_now.iloc[i], m_div.iloc[i] if i < len(m_div) else float("nan")))
+    print("")
+
+
 def hi52(df):
     """v5: 52-week high = highest real daily High of the last HI_LEN bars (fewer bars for a young stock).
     Returns (high, percent of the last real close against that high). The percent is 0 or negative."""
@@ -595,19 +791,24 @@ def clean_alerts(d):
             typ, tf, dr = it["type"], it["tf"], it["dir"]
             if not ID_RE.match(aid) or aid in seen or not TV_RE.match(tv):
                 continue
-            if typ not in ("rsi", "price") or tf not in ("D", "W", "M") or dr not in ("above", "below"):
+            if typ not in ("rsi", "price", "hd") or tf not in ("D", "W", "M") or dr not in ("above", "below"):
                 continue
             level = None
             if typ == "price":
                 level = float(it["level"])
                 if not math.isfinite(level) or level <= 0:
                     continue
+            ref = None
+            if typ == "hd":                          # v7: haDelta against its SMA 3, or against the zero line
+                ref = it["ref"]
+                if ref not in ("sma", "zero"):
+                    continue
             frm = str(it["from"])
             if not DATE_RE.match(frm):
                 continue
             cr = str(it.get("created", frm))[:10]
             seen.add(aid)
-            out.append({"id": aid, "tv": tv, "type": typ, "tf": tf, "dir": dr, "level": level,
+            out.append({"id": aid, "tv": tv, "type": typ, "tf": tf, "dir": dr, "level": level, "ref": ref,
                         "live": bool(it.get("live")) and tf != "D", "repeat": bool(it.get("repeat")),
                         "from": frm, "created": cr if DATE_RE.match(cr) else frm})
         except (KeyError, TypeError, ValueError):
@@ -693,6 +894,37 @@ def _period_info(df, tf):
     return codes, pclose, lastday, complete
 
 
+def _hd_points(df, a, since):
+    """v7: check points of a haDelta alert, oldest first. Value = haDelta minus its SMA (ref "sma") or haDelta itself (ref "zero").
+    Built only from Heiken Ashi values of the alert timeframe. W and M: finished bars only, or the running bar as of every daily
+    close (its HA close uses the open, high, low and close so far; its HA open comes from the finished bars before it)."""
+    dates = [t.date() for t in df.index]
+    val = (lambda d, s: d - s) if a["ref"] == "sma" else (lambda d, s: d)
+    if a["tf"] == "D":
+        d, s = hadelta(f_ha_cols(df))
+        return [(dates[i], val(d[i], s[i])) for i in range(len(d))]
+    fr, _ = resample(df, a["tf"], date(2100, 1, 1))
+    codes, pclose, lastday, complete = _period_info(df, a["tf"])
+    if len(fr) != len(pclose):
+        return []
+    ha = f_ha_cols(fr)
+    d, s = hadelta(ha)
+    if not a["live"]:
+        return [(pd.Timestamp(lastday[k]).date(), val(d[k], s[k])) for k in range(len(d)) if complete[k]]
+    ho, po = ha[0], fr["o"].values.astype(float)
+    ph = pd.Series(df["h"].values.astype(float)).groupby(codes).cummax().values
+    pl = pd.Series(df["l"].values.astype(float)).groupby(codes).cummin().values
+    c = df["c"].values.astype(float)
+    i0 = max(0, int(np.searchsorted(df.index.values, np.datetime64(since, "ns"), side="right")) - 1)
+    out = []
+    for i in range(i0, len(c)):
+        k = codes[i]
+        di = (po[k] + ph[i] + pl[i] + c[i]) / 4.0 - ho[k]
+        si = (d[k - 2] + d[k - 1] + di) / 3.0 if k >= 2 else float("nan")
+        out.append((dates[i], val(di, si)))
+    return out
+
+
 def alert_points(df, a, since):
     """Check points of one alert, oldest first: a list of (date, value). Value = RSI spread or close, as it stood at that point.
     df holds FINISHED daily bars only. RSI spread always uses the REAL closes of the timeframe.
@@ -702,6 +934,8 @@ def alert_points(df, a, since):
       RSI, W or M, running     every daily close: the weekly or monthly bar so far, ending with that close"""
     c = df["c"].values.astype(float)
     dates = [t.date() for t in df.index]
+    if a["type"] == "hd":
+        return _hd_points(df, a, since)
     if a["type"] == "price" and (a["tf"] == "D" or a["live"]):
         return list(zip(dates, c))
     if a["type"] == "rsi" and a["tf"] == "D":
@@ -721,7 +955,7 @@ def find_events(pts, a, since):
     thr = a["level"] if a["type"] == "price" else 0.0
     if a["dir"] == "above":
         test = lambda v: v > thr
-    elif a["type"] == "price":
+    elif a["type"] != "rsi":
         test = lambda v: v < thr
     else:
         test = lambda v: v <= thr
@@ -742,6 +976,8 @@ def alert_text(e):
     run = " (running candle)" if e.get("live") and e["tf"] != "D" else ""
     if e["type"] == "rsi":
         what, tag = "RSI spread crossed %s 0" % e["dir"], "BUY" if e["dir"] == "above" else "SELL"
+    elif e["type"] == "hd":
+        what, tag = "haDelta crossed %s %s" % (e["dir"], "its SMA 3" if e.get("ref") == "sma" else "0"), "BUY" if e["dir"] == "above" else "SELL"
     else:
         what, tag = "closed %s %g" % (e["dir"], e["level"]), "BREAKOUT" if e["dir"] == "above" else "BREAKDOWN"
     return "%s %s%s on %s  [%s]" % (e["tf"], what, run, e["date"], tag)
@@ -754,6 +990,7 @@ def check_alerts(con, today=None, now=None):
     today = today or date.today()
     al = read_alerts()["alerts"]
     new, frames = [], {}
+    adj, auto = read_adjustments(), auto_adjust_on()      # v7: alerts see the same adjusted prices as the charts
     with LOG_LOCK:
         lg = read_alertlog()
         st, have = lg["state"], {e["id"] for e in lg["events"]}
@@ -767,6 +1004,7 @@ def check_alerts(con, today=None, now=None):
                 df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(a["tv"],))
                 if len(df):
                     df.index = pd.to_datetime(df.pop("d"))
+                    df = prepare_prices(df, a["tv"], adj, auto)[0]
                 frames[a["tv"]] = df if len(df) else None
             df = frames[a["tv"]]
             if df is None:
@@ -783,7 +1021,8 @@ def check_alerts(con, today=None, now=None):
                 if eid in have:
                     continue
                 new.append({"id": eid, "aid": a["id"], "tv": a["tv"], "type": a["type"], "tf": a["tf"], "dir": a["dir"],
-                            "level": a["level"], "live": a["live"], "date": d.isoformat(), "val": round(v, 2),
+                            "level": a["level"], "ref": a.get("ref"), "live": a["live"], "date": d.isoformat(),
+                            "val": round(v, 2) if a["type"] != "hd" else float("%.4g" % v),
                             "det": today.isoformat(), "seen": False})
             s["upto"] = fin.index[-1].date().isoformat()
             if evs and not a["repeat"]:
@@ -876,6 +1115,8 @@ def do_backup(bdir):
             old.unlink()
     if ALERTLOG.exists():
         shutil.copy2(ALERTLOG, bdir / "alert_log_latest.json")
+    if ADJUSTMENTS.exists():
+        shutil.copy2(ADJUSTMENTS, bdir / "price_adjustments.csv")
     for ov in (OVERRIDES, OVERRIDES_OLD):
         if ov.exists():
             shutil.copy2(ov, bdir / "symbol_overrides.csv")
@@ -892,7 +1133,7 @@ def do_restore(bdir):
     with gzip.open(files[-1], "rb") as g, open(DB, "wb") as f:
         shutil.copyfileobj(g, f, 1 << 20)
     for name, dest in (("flags_latest.json", FLAGS), ("watchlists_latest.json", WATCH), ("alerts_latest.json", ALERTS),
-                       ("alert_log_latest.json", ALERTLOG), ("symbol_overrides.csv", OVERRIDES)):
+                       ("alert_log_latest.json", ALERTLOG), ("symbol_overrides.csv", OVERRIDES), ("price_adjustments.csv", ADJUSTMENTS)):
         if (bdir / name).exists() and not dest.exists():
             shutil.copy2(bdir / name, dest)
     print("Restored %s into %s" % (files[-1].name, DATA_DIR))
@@ -977,6 +1218,7 @@ def serve(port, open_browser):
 # ----------------------------------------------------------------------------
 def build(con, symbols, issues, source_name, today, listed):
     items, market_last, last_dates = [], None, {}
+    adj, auto = read_adjustments(), auto_adjust_on()      # v7: manual price adjustments and the optional automatic cliff adjustment
     for tv in symbols:
         df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
         if len(df) == 0:
@@ -984,6 +1226,14 @@ def build(con, symbols, issues, source_name, today, listed):
                 issues.append({"tv": tv, "kind": "unmapped", "msg": "no data in cache"})
             continue
         df.index = pd.to_datetime(df.pop("d"))
+        df, cliffs = prepare_prices(df, tv, adj, auto)     # v7: manual adjustments first, then the one-day cliff check
+        for ex_, fac_ in adj.get(tv, ()):
+            issues.append({"tv": tv, "kind": "note", "msg": "prices before %s multiplied by %.3f (price_adjustments.csv)" % (ex_, fac_)})
+        for d_, pct_, fac_ in cliffs:
+            if auto:
+                issues.append({"tv": tv, "kind": "note", "msg": "one-day fall of %.0f%% on %s adjusted automatically, factor %.3f (auto_adjust)" % (-pct_, d_, fac_)})
+            else:
+                issues.append({"tv": tv, "kind": "check", "msg": "price fell %.0f%% in one day on %s. Possible demerger or rights issue that Yahoo did not adjust, so older prices distort the RSI. If TradingView adjusts it, add this line to data\\price_adjustments.csv:  %s,%s,%.3f" % (-pct_, d_, tv, d_, fac_)})
         last_dates[tv] = df.index[-1].date()
         market_last = max(market_last or last_dates[tv], last_dates[tv])
         row = con.execute("SELECT yf FROM symbols WHERE tv=?", (tv,)).fetchone()
@@ -1008,6 +1258,7 @@ def build(con, symbols, issues, source_name, today, listed):
             ha = f_ha_cols(fr)            # v5: computed once. pack() and the Heiken Ashi inside bar flags both use it
             item[tf] = {"c": pack(fr, False, cnt), "h": pack(fr, True, cnt, ha),
                         "ib": inside_str(fr["h"].values, fr["l"].values, cnt),    # v5: inside bar flags on candles
+                        "hd": tail_sig(hadelta(ha)[0], cnt), "hs": tail_sig(hadelta(ha)[1], cnt),     # v7: haDelta and its SMA 3 (Heiken Ashi values only)
                         "ibh": inside_str(ha[1], ha[2], cnt),                     # v5: inside bar flags on Heiken Ashi
                         "vs": {str(n): tail_list(fr["v"].rolling(n).mean().values, 0, cnt) for n in VOL_SMAS},   # v5: volume SMAs
                         "v": [float(x) for x in fr["v"].iloc[-(cnt + 1):].tolist()],
@@ -1051,8 +1302,9 @@ def main():
     ap.add_argument("--restore", action="store_true", help="restore the newest backup into data/ and exit")
     ap.add_argument("--backup-dir", help="backup folder (default: backup_dir in config.json)")
     ap.add_argument("--market", default="", help="separate data set, for example: us (uses data_us, input_us, output_us)")
+    ap.add_argument("--audit", metavar="SYMBOL", help="v7: compare the RSI spread of one stock under different price treatments, for example --audit NSE:STLTECH")
     a = ap.parse_args()
-    global BACKUP_DIR, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, FLAGS, WATCH, MARKET, ALERTS, ALERTLOG
+    global BACKUP_DIR, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, FLAGS, WATCH, MARKET, ALERTS, ALERTLOG, ADJUSTMENTS
     m = re.sub(r"[^a-z0-9_-]", "", a.market.lower())
     if m:
         MARKET = m
@@ -1060,6 +1312,7 @@ def main():
         OUT_HTML, DB = OUT_DIR / "chartview.html", DATA_DIR / "prices.sqlite"
         OVERRIDES, FLAGS, WATCH = DATA_DIR / "symbol_overrides.csv", DATA_DIR / "flags.json", DATA_DIR / "watchlists.json"
         ALERTS, ALERTLOG = DATA_DIR / "alerts.json", DATA_DIR / "alert_log.json"
+        ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"
         INPUT_DIR.mkdir(exist_ok=True)
         print("Market: %s  (data folder: %s)" % (m, DATA_DIR.name))
     BACKUP_DIR = get_backup_dir(a.backup_dir)
@@ -1074,6 +1327,10 @@ def main():
         else:
             do_backup(BACKUP_DIR)
             print("Backup saved in %s" % BACKUP_DIR)
+        return
+
+    if a.audit:
+        do_audit(a.audit)
         return
 
     path = Path(a.input) if a.input else newest_input()
@@ -1092,9 +1349,15 @@ def main():
     issues = []
     flagged = read_flags()
     allsyms = list(symbols)    # export symbols first, then flagged stocks and watchlist stocks (kept up to date too)
-    for t in list(flagged) + watch_symbols() + alert_symbols():
+    wsyms, asyms = watch_symbols(), alert_symbols()
+    for t in list(flagged) + wsyms + asyms:
         if t not in allsyms:
             allsyms.append(t)
+    if len(allsyms) > len(symbols):          # v7: say it clearly. Tracked stocks are part of every normal update.
+        out = set(symbols)
+        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d). %s" % (
+            len(allsyms) - len(symbols), len(set(flagged) - out), len(set(wsyms) - out), len(set(asyms) - out),
+            "NOT updated now: this is a --no-fetch run." if a.no_fetch else "They are updated in every normal run, like the input file."))
     if not a.no_fetch:
         have = con.execute("SELECT v FROM meta WHERE k='history_years'").fetchone()
         full = a.full or have is None or have[0] != str(HISTORY_YEARS)
@@ -1104,6 +1367,12 @@ def main():
         if not any(i["kind"] == "failed" for i in issues):
             con.execute("INSERT OR REPLACE INTO meta VALUES ('history_years', ?)", (str(HISTORY_YEARS),))
             con.commit()
+    try:
+        n_hol = clean_holidays(con)
+        if n_hol:
+            print("Cleaned %d bogus holiday candles (flat bars on days the exchange was closed)." % n_hol)
+    except Exception as ex:
+        print("Holiday clean-up FAILED: %s" % ex)
     try:
         n_al, new_al = check_alerts(con)
         if n_al:
@@ -1124,11 +1393,26 @@ def main():
     extra = len(allsyms) - len(symbols)
     print("\nBuilt %s  (%d charts. Input file: %d symbols. Extra from flags and watchlists: %d)"
           % (OUT_HTML, shown, len(symbols), extra))
-    bad = [i for i in issues if i["kind"] != "note"]
+    bad = [i for i in issues if i["kind"] not in ("note", "check")]
     if bad:
         print("Issues (%d). The page lists them under the Issues button:" % len(bad))
         for i in bad:
             print("  %-18s %-9s %s" % (i["tv"], i["kind"], i["msg"]))
+    chk = [i for i in issues if i["kind"] == "check"]
+    if chk:                                  # v7: suspected corporate actions, printed ready to copy into the adjustments file
+        print("\nPossible price jumps Yahoo did not adjust: %d (a one-day fall of %d%% or more)." % (len(chk), round(CLIFF_DROP * 100)))
+        print("A demerger, split or bonus that Yahoo missed leaves a false cliff in the history, and it distorts the RSI spread.")
+        print("Check each date on the TradingView chart. If TradingView shows NO crash there, keep the line. If it shows the same crash, delete it.")
+        print("Then copy the lines between the markers into this file (add them at the end if it exists):")
+        print("  " + str(ADJUSTMENTS))
+        print("----- copy from here -----")
+        for i in chk:
+            m_ = re.search(r"csv:\s+(\S+,\d{4}-\d{2}-\d{2},[0-9.]+)", i["msg"])
+            f_ = re.search(r"fell (\d+)%", i["msg"])
+            if m_:
+                print("%s,fell %s%%" % (m_.group(1), f_.group(1) if f_ else "?"))
+        print("----- to here -----")
+        print("Run open.bat after you save the file. The lines then show as notes, not as checks.")
     if a.no_serve:
         print("Server not started: flags and watchlists cannot be saved from this page.")
     else:
