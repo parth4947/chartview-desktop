@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v7: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v8: India and US).
 
-What it does (in this order):
-  1. Reads the newest file in the input/ folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
-  2. Updates a local SQLite cache of daily OHLCV. It downloads only the missing days.
-  3. Builds Weekly and Monthly candles from the daily data. It computes Heiken Ashi on the FULL history.
-  4. Writes output/chartview.html (one file, works offline) and opens it in your browser.
+What a normal run does (in this order):
+  1. Reads the newest file in the input folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
+  2. Updates a local SQLite cache of daily OHLCV: only the missing days, in batch downloads, with a split check.
+     Once a week the split check compares DEEP_DAYS days (v8), because Yahoo sometimes adjusts a split weeks late.
+  3. Removes Yahoo's bogus flat holiday candles, then checks the alerts on finished daily bars.
+  4. Builds D, W, M and Q candles. Heiken Ashi, EMA, RSI spread, haDelta and ADR use the FULL history.
+  5. Writes output/chartview.html (one file, works offline), backs up the data and starts the local server.
 
+Bat files: india_run.bat, india_open.bat, india_backup.bat and us_run.bat, us_open.bat, us_backup.bat.
 Usage:
-  python chartview.py                  normal run (update cache, build page, open page)
-  python chartview.py --no-fetch       skip the download, only rebuild the page from the cache
+  python chartview.py                  normal run (update cache, build page, back up, serve, open page)
+  python chartview.py --no-fetch       no download, no backup: rebuild the page from the cache (the open bat)
   python chartview.py --full           download the full history again for every symbol
   python chartview.py --input FILE     use a specific input file
   python chartview.py --no-open        do not open the browser
+  python chartview.py --no-serve       only build the page, no local server
+  python chartview.py --port N         server port (India 8765, US 8766)
+  python chartview.py --market us      the US data set: data_us, input_us, output_us
+  python chartview.py --backup         back up the data now.  --restore: restore the newest backup (new PC)
+  python chartview.py --audit SYMBOL   RSI spread of one stock with and without price adjustments
 """
 import argparse
 import csv
@@ -27,6 +35,7 @@ import sys
 import threading
 import time
 import webbrowser
+from bisect import bisect_left, bisect_right
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import date, datetime, timedelta, timezone
@@ -61,6 +70,9 @@ HOLIDAY_SHARE = 0.8   # v7: a date is an exchange holiday when this share of the
 HOLIDAY_MIN = 30      # v7: ... and at least this many stocks have a bar on that date
 FLAT_SQL = "o = h AND h = l AND l = c"   # v7: SQL for a flat candle
 PERF_LAGS = (5, 21, 63, 126, 252)   # v5: trading days for the 1W, 1M, 3M, 6M, 1Y change (sort menu)
+DEEP_DAYS = 120       # v8: once a week the split check compares this many days (Yahoo sometimes adjusts a split weeks late)
+DEEP_EVERY = 7        # v8: days between two deep split checks (date kept in meta "deep_check")
+ADJ_MIN = 0.4         # v8: a price_adjustments.csv line is applied only while the raw prices still show 40 percent of its gap
 
 ROOT = Path(__file__).resolve().parent     # this version folder (code only)
 REPO = ROOT.parent                         # repo folder: shared by all versions
@@ -69,7 +81,7 @@ DATA_DIR = REPO / "data"                   # prices.sqlite, flags.json, symbol_o
 OUT_DIR = ROOT / "output"
 DB = DATA_DIR / "prices.sqlite"
 OVERRIDES = DATA_DIR / "symbol_overrides.csv"
-OVERRIDES_OLD = ROOT / "symbol_overrides.csv"   # fallback for older setups
+OVERRIDES_OLD = ROOT / "symbol_overrides.csv"   # fallback for older setups (India only, see set_market)
 CONFIG = REPO / "config.json"              # optional: {"backup_dir": "G:/My Drive/ChartviewBackup", "backup_keep": 5}
 TEMPLATE = ROOT / "template.html"
 LIB = ROOT / "lib" / "lightweight-charts.standalone.production.js"
@@ -84,6 +96,26 @@ CLIFF_DROP = 0.30      # v7: a one-day fall of this size or more is flagged as a
 CLIFF_YEARS = 6        # v7: how far back the check looks
 WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
 MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
+
+
+def set_market(m):
+    """v8: point every market path at one data set. "" = India (data, input, output). Any other name, for example "us",
+    uses data_<m>, input_<m>, output_<m>. Every path that depends on the market is set here and nowhere else."""
+    global MARKET, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, OVERRIDES_OLD, FLAGS, WATCH, ALERTS, ALERTLOG, ADJUSTMENTS
+    sfx = "_" + m if m else ""
+    MARKET = m
+    INPUT_DIR, DATA_DIR, OUT_DIR = REPO / ("input" + sfx), REPO / ("data" + sfx), ROOT / ("output" + sfx)
+    OUT_HTML, DB = OUT_DIR / "chartview.html", DATA_DIR / "prices.sqlite"
+    OVERRIDES = DATA_DIR / "symbol_overrides.csv"
+    OVERRIDES_OLD = None if m else ROOT / "symbol_overrides.csv"    # the old fallback file in the version folder is India's
+    FLAGS, WATCH = DATA_DIR / "flags.json", DATA_DIR / "watchlists.json"
+    ALERTS, ALERTLOG = DATA_DIR / "alerts.json", DATA_DIR / "alert_log.json"
+    ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"
+
+
+def bat(kind):
+    """v8: the name of your bat file for this market, for example india_open.bat or us_open.bat."""
+    return "%s_%s.bat" % (MARKET or "india", kind)
 
 
 # ----------------------------------------------------------------------------
@@ -143,7 +175,7 @@ def read_symbols(path):
 def read_overrides():
     """symbol_overrides.csv has two columns: tradingview symbol, yahoo symbol."""
     ov = {}
-    src = OVERRIDES if OVERRIDES.exists() else OVERRIDES_OLD
+    src = OVERRIDES if OVERRIDES.exists() or OVERRIDES_OLD is None else OVERRIDES_OLD   # v8: no India fallback for the US
     if src.exists():
         with open(src, newline="", encoding="utf-8-sig") as f:
             for r in csv.reader(f):
@@ -268,7 +300,7 @@ def prefetch(jobs):
     nb, got_n = (len(todo) + BATCH - 1) // BATCH, 0
     for b in range(nb):
         chunk = todo[b * BATCH:(b + 1) * BATCH]
-        start = chunk[0]["tail"].index[-1].date() - timedelta(days=OVERLAP_DAYS)
+        start = chunk[0]["tail"].index[-1].date() - timedelta(days=max(j["overlap"] for j in chunk))   # v8: DEEP_DAYS in a deep check
         names = list(dict.fromkeys(j["known"] for j in chunk))
         try:
             got = retry(lambda: batch_download(names, start), tries=2)
@@ -300,7 +332,7 @@ def process(job):
                 if job.get("pre") is not None and yfs == known:
                     df = job["pre"]                          # v5: from the batch download
                 else:
-                    start = tail.index[-1].date() - timedelta(days=OVERLAP_DAYS)
+                    start = tail.index[-1].date() - timedelta(days=job["overlap"])   # v8: DEEP_DAYS in a deep check
                     df = retry(lambda: fetch_yahoo(yfs, start))
             else:
                 df = retry(lambda: fetch_yahoo(yfs, start_full))
@@ -319,6 +351,8 @@ def process(job):
                     res["note"] = "history rebuilt (split or bonus detected)"
             except Exception as e:
                 res["note"] = "split suspected, rebuild failed: %s" % str(e)[:80]
+        if have_cache and not res["replace"]:     # v8: a deep check downloads more days for the comparison. Only the usual overlap is stored.
+            df = df[df.index >= pd.Timestamp(tail.index[-1].date() - timedelta(days=OVERLAP_DAYS))]
         if not have_cache and not res["note"]:
             base = tv.split(":", 1)[1]
             if yfs not in (base + ".NS", base + ".BO"):
@@ -328,23 +362,31 @@ def process(job):
             elif tv.startswith("BSE:") and yfs.endswith(".NS"):
                 res["note"] = "BSE ticker not found, using NSE data (%s)" % yfs
         res["df"] = df
+        res["fresh"] = not have_cache or res["replace"]    # v8: the whole history was stored: clean_holidays() cleans all of it
         return res
     return res
 
 
 def update_cache(con, symbols, overrides, full, workers):
     jobs = []
+    last = con.execute("SELECT v FROM meta WHERE k='deep_check'").fetchone()      # v8: weekly deep split check
+    deep = not full and (last is None or (date.today() - date.fromisoformat(last[0])).days >= DEEP_EVERY)
+    overlap, keep = (DEEP_DAYS, DEEP_DAYS) if deep else (OVERLAP_DAYS, 15)
+    if deep:
+        print("Deep split check: the last %d days are compared with Yahoo (once every %d days)." % (DEEP_DAYS, DEEP_EVERY))
+    row = con.execute("SELECT v FROM meta WHERE k='clean_full'").fetchone()
+    pend = set(json.loads(row[0])) if row else set()     # v8: symbols whose WHOLE history clean_holidays() must clean
     for tv in symbols:
         row = con.execute("SELECT yf FROM symbols WHERE tv=?", (tv,)).fetchone()
         known = row[0] if row else None
-        tail = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d DESC LIMIT 15",
-                                 con, params=(tv,))
+        tail = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d DESC LIMIT ?",
+                                 con, params=(tv, keep))
         if len(tail):
             tail.index = pd.to_datetime(tail.pop("d"))
             tail = tail.sort_index()
         else:
             tail = None
-        jobs.append({"tv": tv, "tail": tail, "known": known, "cands": candidates(tv, overrides), "full": full})
+        jobs.append({"tv": tv, "tail": tail, "known": known, "cands": candidates(tv, overrides), "full": full, "overlap": overlap})
 
     if not full:
         prefetch(jobs)                    # v5: one yfinance call per batch instead of one call per symbol
@@ -369,6 +411,9 @@ def update_cache(con, symbols, overrides, full, workers):
                  for d, r in df.iterrows()])
             con.execute("INSERT OR REPLACE INTO symbols VALUES (?,?,?)",
                         (tv, res["yf"], datetime.now().strftime("%Y-%m-%d %H:%M")))
+            if res.get("fresh"):                   # v8: in the same commit, so a crash cannot skip the clean-up
+                pend.add(tv)
+                con.execute("INSERT OR REPLACE INTO meta VALUES ('clean_full', ?)", (json.dumps(sorted(pend)),))
             con.commit()
             after = con.execute("SELECT COUNT(*) FROM daily WHERE sym=?", (tv,)).fetchone()[0]
             n_ok += 1
@@ -376,32 +421,52 @@ def update_cache(con, symbols, overrides, full, workers):
                 issues.append({"tv": tv, "kind": "note", "msg": res["note"]})
             print("[%3d/%d] %-18s ok  %-16s +%d rows  %s" % (i, len(jobs), tv, res["yf"], after - before, res["note"]))
     print("Download finished: %d ok, %d failed." % (n_ok, n_fail))
+    if deep or full:                           # a full download is as fresh as a deep check
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('deep_check', ?)", (date.today().isoformat(),))
+        con.commit()
     return issues
 
 
 # ----------------------------------------------------------------------------
 # 3. Resample and Heiken Ashi
 # ----------------------------------------------------------------------------
+PERIOD_FREQ = {"W": "W-SUN", "M": "M", "Q": "Q"}     # v8: weekly = Monday to Sunday, monthly and quarterly = calendar
+
+
+def period_rows(index, tf):
+    """v8: ONE grouping of a sorted daily index into W, M or Q periods. resample(), adr_by_bar() and the alerts all use it.
+    Returns (period of each row, row number of the first row of each period, row number of the last row of each period)."""
+    key = index.to_period(PERIOD_FREQ[tf])
+    a = key.asi8
+    st = np.r_[0, np.nonzero(a[1:] != a[:-1])[0] + 1]
+    return key, st, np.r_[st[1:], len(a)] - 1
+
+
+def period_end(p, tf):
+    """v8: the last business day (Monday to Friday) of period p. Exchange holidays are not known here.
+    A month that ends on a Saturday or Sunday ends on its last Friday, so on that weekend the month is already finished."""
+    end = (p.start_time + pd.Timedelta(days=4)) if tf == "W" else p.end_time.normalize()
+    while end.weekday() > 4:
+        end -= pd.Timedelta(days=1)
+    return end.date()
+
+
 def resample(df, tf, today):
-    """Return (frame, forming_flag). The bar time is the first trading day of the period."""
+    """Return (frame, forming_flag). The bar time is the first trading day of the period.
+    v8: numpy reduceat on period_rows() (same numbers as the pandas groupby of v7, about 6 times faster).
+    The bar is forming while today is not past the last business day of the period and the data has not reached that day.
+    (v7 used the calendar end, so a finished month still counted as forming on the weekend after it.)"""
     last_date = df.index[-1].date()
     if tf == "D":
         return df, False
-    if tf == "W":
-        key = df.index.to_period("W-SUN")
-    elif tf == "M":
-        key = df.index.to_period("M")
-    elif tf == "Q":
-        key = df.index.to_period("Q")
-    else:
+    if tf not in PERIOD_FREQ:
         raise ValueError(f"Unsupported timeframe: {tf}")
-    g = df.groupby(key)
-    out = g.agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"), v=("v", "sum"))
-    first = pd.Series(df.index, index=df.index).groupby(key).first()
-    out.index = pd.DatetimeIndex(first.values)
-    p = key[-1]
-    period_end = (p.start_time + pd.Timedelta(days=4)).date() if tf == "W" else p.end_time.date()
-    forming = (today <= period_end) and (last_date < period_end)
+    key, st, en = period_rows(df.index, tf)
+    o, h, l, c, v = (df[k].values for k in ("o", "h", "l", "c", "v"))
+    out = pd.DataFrame({"o": o[st], "h": np.maximum.reduceat(h, st), "l": np.minimum.reduceat(l, st), "c": c[en],
+                        "v": np.add.reduceat(v, st)}, index=pd.DatetimeIndex(df.index[st]).rename(None))
+    end = period_end(key[-1], tf)
+    forming = (today <= end) and (last_date < end)
     return out, forming
 
 
@@ -420,7 +485,7 @@ def heiken_ashi(o, h, l, c):
 
 
 def pack(frame, with_ha, cnt=CANDLES, ha=None):
-    """Convert the last CANDLES+1 rows to compact lists. The extra row lets the viewer hide a forming candle."""
+    """Convert the last cnt+1 rows to compact lists. The spare row gives the first shown candle its Chg%."""
     f = frame.iloc[-(cnt + 1):]
     t = [d.strftime("%Y-%m-%d") for d in f.index]
     if with_ha:
@@ -480,8 +545,7 @@ def adr_by_bar(df, tf):
     adr = adr.replace([np.inf, -np.inf], np.nan)
     if tf == "D":
         return adr.values
-    key = df.index.to_period({"W": "W-SUN", "M": "M", "Q": "Q"}[tf])
-    return adr.groupby(key).last().values
+    return adr.values[period_rows(df.index, tf)[2]]     # v8: the last row of each period (same grouping as resample)
 
 
 def tail_list(a, nd=2, cnt=CANDLES):
@@ -520,10 +584,16 @@ def clean_holidays(con, recent_days=45):
     Rule B: on a date where at least HOLIDAY_SHARE of the stocks show a flat bar (and at least HOLIDAY_MIN stocks have a bar) the
             exchange was closed. The flat bars of that date are deleted, whatever their volume.
     First run on a database: the whole history (one time, remembered in PRAGMA user_version). Later runs: the last recent_days.
+    v8: a symbol whose WHOLE history was stored in this run (a new symbol, a split rebuild, --full) is listed in meta "clean_full"
+    by update_cache(). Its whole history is cleaned too (_clean_fresh). When half of the symbols or more are on that list (--full),
+    the whole database is cleaned again, as in the first run.
     Weekly and monthly bars keep their closes, because the flat bar copies the previous close. Returns the number of deleted rows."""
     first = con.execute("PRAGMA user_version").fetchone()[0] < 1
+    row = con.execute("SELECT v FROM meta WHERE k = 'clean_full'").fetchone()
+    fresh = set(json.loads(row[0])) if row else set()
+    syms = [r[0] for r in con.execute("SELECT tv FROM symbols")]
     deleted = 0
-    if first:
+    if first or len(fresh) >= max(1, 0.5 * len(syms)):
         hol = [d for d, n, f in con.execute("SELECT d, COUNT(*), SUM(%s) FROM daily GROUP BY d" % FLAT_SQL)
                if n >= HOLIDAY_MIN and f >= HOLIDAY_SHARE * n]
         deleted += con.execute("DELETE FROM daily WHERE v = 0 AND " + FLAT_SQL).rowcount
@@ -533,7 +603,6 @@ def clean_holidays(con, recent_days=45):
         con.execute("PRAGMA user_version = 1")
     else:
         since = (date.today() - timedelta(days=recent_days)).isoformat()
-        syms = [r[0] for r in con.execute("SELECT tv FROM symbols")]
         tally = {}
         for s in syms:                                   # one stock at a time: uses the (sym, d) index, so it stays fast
             for d, f in con.execute("SELECT d, (%s) FROM daily WHERE sym = ? AND d >= ?" % FLAT_SQL, (s, since)):
@@ -546,7 +615,45 @@ def clean_holidays(con, recent_days=45):
             if hol:
                 deleted += con.execute("DELETE FROM daily WHERE sym = ? AND %s AND d IN (%s)" % (FLAT_SQL, ",".join("?" * len(hol))),
                                        [s] + hol).rowcount
+        if fresh:
+            deleted += _clean_fresh(con, sorted(fresh), syms)
+    con.execute("DELETE FROM meta WHERE k = 'clean_full'")
     con.commit()
+    return deleted
+
+
+def _clean_fresh(con, fresh, syms):
+    """v8: clean the WHOLE history of the symbols in fresh. Rule A as always (flat bar with zero volume).
+    Rule B against the other stocks, which are already clean: a flat bar of a fresh symbol is deleted on a date where at least
+    HOLIDAY_MIN other stocks were listed (first bar on or before that date, last bar on or after it) and fewer than
+    (1 - HOLIDAY_SHARE) of them traded (a bar that is not flat). On a real holiday they mostly have no bar at all."""
+    deleted, cands = 0, set()
+    for s in fresh:
+        deleted += con.execute("DELETE FROM daily WHERE sym = ? AND v = 0 AND " + FLAT_SQL, (s,)).rowcount
+        cands.update(d for (d,) in con.execute("SELECT d FROM daily WHERE sym = ? AND " + FLAT_SQL, (s,)))
+    if not cands:
+        return deleted
+    cl, fs = sorted(cands), set(fresh)
+    listed, traded = dict.fromkeys(cl, 0), dict.fromkeys(cl, 0)
+    for s in syms:
+        if s in fs:
+            continue
+        lo, hi = con.execute("SELECT MIN(d), MAX(d) FROM daily WHERE sym = ?", (s,)).fetchone()
+        if lo is None:
+            continue
+        for d in cl[bisect_left(cl, lo):bisect_right(cl, hi)]:
+            listed[d] += 1
+        for i in range(0, len(cl), 400):
+            part = cl[i:i + 400]
+            for d, f in con.execute("SELECT d, (%s) FROM daily WHERE sym = ? AND d IN (%s)" % (FLAT_SQL, ",".join("?" * len(part))), [s] + part):
+                if not f:
+                    traded[d] += 1
+    hol = [d for d in cl if listed[d] >= HOLIDAY_MIN and traded[d] < (1 - HOLIDAY_SHARE) * listed[d]]
+    for s in fresh:
+        for i in range(0, len(hol), 400):
+            part = hol[i:i + 400]
+            deleted += con.execute("DELETE FROM daily WHERE sym = ? AND %s AND d IN (%s)" % (FLAT_SQL, ",".join("?" * len(part))),
+                                   [s] + part).rowcount
     return deleted
 
 
@@ -554,7 +661,9 @@ def read_adjustments():
     """v7: manual price adjustments that Yahoo does not make (demergers, rights issues, other corporate actions).
     File data\\price_adjustments.csv, one line per event: TradingView symbol, ex-date (first day at the NEW price level), factor.
     Example:   NSE:RAYMOND,2025-07-15,0.343     (every price BEFORE that date is multiplied by 0.343)
-    Lines starting with # and bad lines are ignored. Returns {tv: [(ex-date, factor), ...]}. The database itself is never changed."""
+    Lines starting with # and bad lines are ignored. Returns {tv: [(ex-date, factor), ...]}. The database itself is never changed.
+    v8: factor 1 marks a checked one-day fall as REAL (TradingView shows the same crash): the cliff check does not report it again.
+    v8: a line is applied only while the raw Yahoo prices still show its gap (adjustment_needed)."""
     out = {}
     if ADJUSTMENTS.exists():
         with open(ADJUSTMENTS, newline="", encoding="utf-8-sig") as f:
@@ -563,17 +672,36 @@ def read_adjustments():
                     tv, ex, fac = r[0].strip().upper(), r[1].strip(), float(r[2])
                 except (IndexError, ValueError):
                     continue
-                if tv.startswith("#") or not TV_RE.match(tv) or not DATE_RE.match(ex) or not (0.01 <= fac <= 100) or fac == 1:
+                if tv.startswith("#") or not TV_RE.match(tv) or not DATE_RE.match(ex) or not (0.01 <= fac <= 100):
                     continue
                 out.setdefault(tv, []).append((ex, fac))
     return out
 
 
-def apply_adjustments(df, tv, adj):
-    """v7: multiply the prices before each ex-date by its factor (volume stays as it is). Works on the frame in place."""
+def adjustment_needed(df, ex, fac):
+    """v8: True while the prices still show the gap of a price_adjustments.csv line at its ex-date: the open or the close of the
+    first bar on or after the ex-date, against the previous close, moves at least ADJ_MIN of the way to the factor (log scale).
+    False when Yahoo has adjusted the history itself (the line would then adjust twice and leave a false jump up), when the
+    date is wrong, or when there is no bar before or after the date."""
+    k = int(df.index.searchsorted(pd.Timestamp(ex)))
+    if k == 0 or k >= len(df):
+        return False
+    pc, lf = float(df["c"].iat[k - 1]), math.log(fac)
+    return any(math.log(float(x) / pc) / lf >= ADJ_MIN for x in (df["o"].iat[k], df["c"].iat[k]))
+
+
+def apply_adjustments(df, tv, adj, log=None):
+    """v7: multiply the prices before each ex-date by its factor (volume stays as it is). Works on the frame in place.
+    v8: factor 1 (a fall checked as real) changes nothing. A line whose gap is gone is skipped (adjustment_needed).
+    log, if given, receives (ex-date, factor, applied) for every other line."""
     for ex, fac in adj.get(tv, ()):
-        m = df.index < pd.Timestamp(ex)
-        if m.any():
+        if fac == 1:
+            continue
+        ok = adjustment_needed(df, ex, fac)
+        if log is not None:
+            log.append((ex, fac, ok))
+        if ok:
+            m = df.index < pd.Timestamp(ex)
             df.loc[m, ["o", "h", "l", "c"]] = df.loc[m, ["o", "h", "l", "c"]] * fac
     return df
 
@@ -601,11 +729,13 @@ def find_cliffs(df, years=CLIFF_YEARS):
     return out
 
 
-def prepare_prices(df, tv, adj, auto):
+def prepare_prices(df, tv, adj, auto, log=None):
     """v7: the daily frame as every calculation should see it. Manual adjustments first, then the cliff check.
-    With auto on (config.json: "auto_adjust": true, India only) the cliffs are adjusted too. Returns (frame, cliffs found)."""
-    df = apply_adjustments(df, tv, adj)
-    found = find_cliffs(df)
+    With auto on (config.json: "auto_adjust": true, India only) the cliffs are adjusted too. Returns (frame, cliffs found).
+    v8: a cliff on a date marked as real (factor 1) is not reported and not auto adjusted. log: see apply_adjustments()."""
+    df = apply_adjustments(df, tv, adj, log)
+    real = {ex for ex, fac in adj.get(tv, ()) if fac == 1}
+    found = [x for x in find_cliffs(df) if str(x[0]) not in real]
     if auto:
         for d_, pct, fac in found:
             df = apply_adjustments(df, tv, {tv: [(str(d_), fac)]})
@@ -769,7 +899,7 @@ def watch_symbols():
 
 
 # ----------------------------------------------------------------------------
-# v6. Alerts: RSI spread crossing 0, and close above or below a price level
+# v6. Alerts: RSI spread crossing 0, close above or below a price level, and (v7) haDelta crossing its SMA 3 or 0
 #     Checked at every run on FINISHED daily bars only. Because the check replays the stored history,
 #     a cross that happened while Chartview was closed is still found, with its real date.
 # ----------------------------------------------------------------------------
@@ -780,7 +910,8 @@ LOG_LOCK = threading.Lock()
 
 def clean_alerts(d):
     """Validate alert definitions. Shape: {"alerts": [{id, tv, type, tf, dir, level, live, repeat, from, created}]}.
-    type: "rsi" (spread crosses 0) or "price" (close crosses a level). tf: D, W or M. dir: above or below.
+    type: "rsi" (spread crosses 0), "price" (close crosses a level) or "hd" (haDelta crosses its SMA 3 or 0: ref "sma" or "zero").
+    tf: D, W or M. dir: above or below.
     live: the running (forming) W or M candle counts, checked on every daily close.
     repeat: keep watching after the first trigger. from: last daily bar the page knew. Only later bars can trigger."""
     out, seen = [], set()
@@ -881,16 +1012,15 @@ def bar_final(d, now=None):
 
 
 def _period_info(df, tf):
-    """Group the daily rows into weekly (W-SUN) or monthly periods, like resample().
-    Returns (period code of each daily row, close of each period, last trading day of each period, is each period finished).
-    A week is finished when its last bar is a Friday or later. A month is finished when the next business day is in the next month."""
-    key = df.index.to_period("W-SUN" if tf == "W" else "M")
-    codes, _ = pd.factorize(key)
-    pclose = pd.Series(df["c"].values.astype(float)).groupby(codes).last().values
-    lastday = pd.Series(df.index).groupby(codes).last().values
-    complete = np.ones(len(pclose), dtype=bool)
-    ld = pd.Timestamp(lastday[-1])
-    complete[-1] = ld.weekday() >= 4 if tf == "W" else (ld + pd.offsets.BDay(1)).month != ld.month
+    """Group the daily rows into weekly (W-SUN) or monthly periods, like resample() (v8: the same period_rows() helper).
+    Returns (period number of each daily row, close of each period, last trading day of each period, is each period finished).
+    The last period is finished when its last bar is on or after its last business day (period_end). Earlier periods are finished."""
+    key, st, en = period_rows(df.index, tf)
+    codes = np.repeat(np.arange(len(st)), en - st + 1)
+    pclose = df["c"].values.astype(float)[en]
+    lastday = df.index.values[en]
+    complete = np.ones(len(st), dtype=bool)
+    complete[-1] = pd.Timestamp(lastday[-1]).date() >= period_end(key[-1], tf)
     return codes, pclose, lastday, complete
 
 
@@ -983,6 +1113,18 @@ def alert_text(e):
     return "%s %s%s on %s  [%s]" % (e["tf"], what, run, e["date"], tag)
 
 
+def alert_progress(fin, a):
+    """v8: the date up to which an alert is fully checked ("upto" in alert_log.json).
+    D alerts and running-candle alerts: the last finished daily bar. Finished-bar W and M alerts: the last day of the last FINISHED
+    period. Reason: a week that ends on a Thursday (Friday holiday) is known as finished only when the next week starts, and its
+    check point carries the Thursday date. With the Thursday as progress (v7), a run on that Thursday hid the cross for good."""
+    if a["tf"] == "D" or a["live"]:
+        return fin.index[-1].date().isoformat()
+    _, _, lastday, complete = _period_info(fin, a["tf"])
+    done = lastday[complete]
+    return pd.Timestamp(done[-1]).date().isoformat() if len(done) else a["from"]
+
+
 def check_alerts(con, today=None, now=None):
     """Evaluate every alert on finished daily bars and write alert_log.json. Returns (alert count, list of new events).
     Progress per alert is kept as a date ("upto"), so each run checks only the days since the last run.
@@ -1024,7 +1166,7 @@ def check_alerts(con, today=None, now=None):
                             "level": a["level"], "ref": a.get("ref"), "live": a["live"], "date": d.isoformat(),
                             "val": round(v, 2) if a["type"] != "hd" else float("%.4g" % v),
                             "det": today.isoformat(), "seen": False})
-            s["upto"] = fin.index[-1].date().isoformat()
+            s["upto"] = alert_progress(fin, a)             # v8: see alert_progress()
             if evs and not a["repeat"]:
                 s["done"] = evs[0][0].isoformat()
         ev = lg["events"] + new
@@ -1092,7 +1234,7 @@ def do_backup(bdir):
         dst.close()
         src.close()
         part = bdir / ("prices_%s.sqlite.gz.part" % stamp)
-        with open(snap, "rb") as f, gzip.open(part, "wb", compresslevel=6) as g:
+        with open(snap, "rb") as f, gzip.open(part, "wb", compresslevel=1) as g:   # v8: level 1 is 4.7 times faster, 2.5% larger
             shutil.copyfileobj(f, g, 1 << 20)
         part.replace(bdir / ("prices_%s.sqlite.gz" % stamp))
         snap.unlink()
@@ -1118,7 +1260,7 @@ def do_backup(bdir):
     if ADJUSTMENTS.exists():
         shutil.copy2(ADJUSTMENTS, bdir / "price_adjustments.csv")
     for ov in (OVERRIDES, OVERRIDES_OLD):
-        if ov.exists():
+        if ov and ov.exists():
             shutil.copy2(ov, bdir / "symbol_overrides.csv")
             break
 
@@ -1139,12 +1281,36 @@ def do_restore(bdir):
     print("Restored %s into %s" % (files[-1].name, DATA_DIR))
 
 
+SAVE_LOCK = threading.Lock()   # v8: one read or save of flags, watchlists or alerts at a time
+API_VER = {}                   # v8: version of flags, watchlists and alerts in this server run
+
+
+def api_version(name):
+    """v8: version of flags, watchlists or alerts. It starts from the server start time, so a page from an earlier server
+    (an old tab) never holds a valid version. Every save increments it."""
+    return API_VER.setdefault(name, "%x.0" % int(time.time() * 1000))
+
+
+def api_bump(name):
+    base, n = api_version(name).split(".")
+    API_VER[name] = "%s.%d" % (base, int(n) + 1)
+    return API_VER[name]
+
+
 class Handler(BaseHTTPRequestHandler):
-    def _send(self, code, body=b"", ctype="text/plain"):
+    """Local server. v8: GET /api/flags, /api/watchlists and /api/alerts send the header X-Chartview-Version. A save must send
+    the same version back, or the server refuses it with 409: the page then reloads the data instead of overwriting it with an
+    old copy (a tab from an earlier run, or another tab that saved in between)."""
+    READS = {"/api/flags": ("flags", read_flags), "/api/watchlists": ("watchlists", read_watchlists),
+             "/api/alerts": ("alerts", alerts_payload)}
+
+    def _send(self, code, body=b"", ctype="text/plain", ver=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if ver:
+            self.send_header("X-Chartview-Version", ver)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1152,12 +1318,11 @@ class Handler(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p in ("/", "/index.html") and OUT_HTML.exists():
             self._send(200, OUT_HTML.read_bytes(), "text/html; charset=utf-8")
-        elif p == "/api/flags":
-            self._send(200, json.dumps(read_flags()).encode(), "application/json")
-        elif p == "/api/watchlists":
-            self._send(200, json.dumps(read_watchlists()).encode(), "application/json")
-        elif p == "/api/alerts":
-            self._send(200, json.dumps(alerts_payload()).encode(), "application/json")
+        elif p in self.READS:
+            name, fn = self.READS[p]
+            with SAVE_LOCK:                      # the data and its version belong together
+                body, ver = json.dumps(fn()).encode(), api_version(name)
+            self._send(200, body, "application/json", ver)
         else:
             self._send(404)
 
@@ -1172,18 +1337,24 @@ class Handler(BaseHTTPRequestHandler):
             if n > 4_000_000:
                 return self._send(413)
             d = json.loads(self.rfile.read(n))
-            if self.path == "/api/flags":
-                write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
-                mirror_flags()
-            elif self.path == "/api/alerts":
-                write_alerts(clean_alerts(d))
-                mirror_alerts()
-            elif self.path == "/api/alertlog":
+            if self.path == "/api/alertlog":         # marks events as seen by id: safe from any tab
                 update_alertlog(d)
-            else:
-                write_watchlists(clean_watchlists(d))
-                mirror_watchlists()
-            self._send(200, b"{}", "application/json")
+                return self._send(200, b"{}", "application/json")
+            name = self.path[5:]                     # flags, watchlists or alerts
+            with SAVE_LOCK:                          # v8: the version check and the write are one step
+                if self.headers.get("X-Chartview-Version") != api_version(name):
+                    return self._send(409, b'{"error":"stale"}', "application/json")
+                if name == "flags":
+                    write_flags({k: v for k, v in d.items() if v in COLORS and TV_RE.match(k)})
+                    mirror_flags()
+                elif name == "alerts":
+                    write_alerts(clean_alerts(d))
+                    mirror_alerts()
+                else:
+                    write_watchlists(clean_watchlists(d))
+                    mirror_watchlists()
+                ver = api_bump(name)
+            self._send(200, b"{}", "application/json", ver)
         except Exception:
             self._send(400)
 
@@ -1204,7 +1375,7 @@ def serve(port, open_browser):
         print("!" * 70)
         return
     print("\nChartview is running at %s" % url)
-    print("Keep this window open while you work. Close it to stop. To open the page again later, double-click open.bat.")
+    print("Keep this window open while you work. Close it to stop. To open the page again later, double-click %s." % bat("open"))
     if open_browser:
         webbrowser.open(url)
     try:
@@ -1226,14 +1397,21 @@ def build(con, symbols, issues, source_name, today, listed):
                 issues.append({"tv": tv, "kind": "unmapped", "msg": "no data in cache"})
             continue
         df.index = pd.to_datetime(df.pop("d"))
-        df, cliffs = prepare_prices(df, tv, adj, auto)     # v7: manual adjustments first, then the one-day cliff check
-        for ex_, fac_ in adj.get(tv, ()):
-            issues.append({"tv": tv, "kind": "note", "msg": "prices before %s multiplied by %.3f (price_adjustments.csv)" % (ex_, fac_)})
+        alog = []
+        df, cliffs = prepare_prices(df, tv, adj, auto, alog)   # v7: manual adjustments first, then the one-day cliff check
+        for ex_, fac_, ok_ in alog:                            # v8: a line whose gap is gone is not applied. It is reported.
+            if ok_:
+                issues.append({"tv": tv, "kind": "note", "msg": "prices before %s multiplied by %.3f (price_adjustments.csv)" % (ex_, fac_)})
+            else:
+                issues.append({"tv": tv, "kind": "check", "stale": "%s,%s,%g" % (tv, ex_, fac_), "msg": "price_adjustments.csv line %s,%s,%g is NOT applied: the Yahoo prices show no such gap on that date (Yahoo has adjusted the history itself, or the date is wrong). Delete the line." % (tv, ex_, fac_)})
         for d_, pct_, fac_ in cliffs:
+            line_ = "%s,%s,%.3f" % (tv, d_, fac_)              # v8: the copy-ready line is a field. The console no longer parses msg.
             if auto:
                 issues.append({"tv": tv, "kind": "note", "msg": "one-day fall of %.0f%% on %s adjusted automatically, factor %.3f (auto_adjust)" % (-pct_, d_, fac_)})
+            elif MARKET:                                         # v8: US stocks often fall 30 percent on news: a note, not a check
+                issues.append({"tv": tv, "kind": "note", "cliff": line_, "pct": -pct_, "msg": "price fell %.0f%% in one day on %s. In the US this is usually real news. Only if TradingView shows NO fall there, add this line to price_adjustments.csv:  %s   To hide this note, add:  %s,%s,1" % (-pct_, d_, line_, tv, d_)})
             else:
-                issues.append({"tv": tv, "kind": "check", "msg": "price fell %.0f%% in one day on %s. Possible demerger or rights issue that Yahoo did not adjust, so older prices distort the RSI. If TradingView adjusts it, add this line to data\\price_adjustments.csv:  %s,%s,%.3f" % (-pct_, d_, tv, d_, fac_)})
+                issues.append({"tv": tv, "kind": "check", "cliff": line_, "pct": -pct_, "msg": "price fell %.0f%% in one day on %s. Possible demerger or rights issue that Yahoo did not adjust, so older prices distort the RSI. If TradingView adjusts it, add this line to data\\price_adjustments.csv:  %s   If TradingView shows the same crash, add %s,%s,1 instead: it marks the fall as real and hides this check." % (-pct_, d_, line_, tv, d_)})
         last_dates[tv] = df.index[-1].date()
         market_last = max(market_last or last_dates[tv], last_dates[tv])
         row = con.execute("SELECT yf FROM symbols WHERE tv=?", (tv,)).fetchone()
@@ -1304,15 +1482,10 @@ def main():
     ap.add_argument("--market", default="", help="separate data set, for example: us (uses data_us, input_us, output_us)")
     ap.add_argument("--audit", metavar="SYMBOL", help="v7: compare the RSI spread of one stock under different price treatments, for example --audit NSE:STLTECH")
     a = ap.parse_args()
-    global BACKUP_DIR, INPUT_DIR, DATA_DIR, OUT_DIR, OUT_HTML, DB, OVERRIDES, FLAGS, WATCH, MARKET, ALERTS, ALERTLOG, ADJUSTMENTS
+    global BACKUP_DIR
     m = re.sub(r"[^a-z0-9_-]", "", a.market.lower())
     if m:
-        MARKET = m
-        INPUT_DIR, DATA_DIR, OUT_DIR = REPO / ("input_" + m), REPO / ("data_" + m), ROOT / ("output_" + m)
-        OUT_HTML, DB = OUT_DIR / "chartview.html", DATA_DIR / "prices.sqlite"
-        OVERRIDES, FLAGS, WATCH = DATA_DIR / "symbol_overrides.csv", DATA_DIR / "flags.json", DATA_DIR / "watchlists.json"
-        ALERTS, ALERTLOG = DATA_DIR / "alerts.json", DATA_DIR / "alert_log.json"
-        ADJUSTMENTS = DATA_DIR / "price_adjustments.csv"
+        set_market(m)                        # v8: every market path is set in one place
         INPUT_DIR.mkdir(exist_ok=True)
         print("Market: %s  (data folder: %s)" % (m, DATA_DIR.name))
     BACKUP_DIR = get_backup_dir(a.backup_dir)
@@ -1398,21 +1571,31 @@ def main():
         print("Issues (%d). The page lists them under the Issues button:" % len(bad))
         for i in bad:
             print("  %-18s %-9s %s" % (i["tv"], i["kind"], i["msg"]))
-    chk = [i for i in issues if i["kind"] == "check"]
+    chk = [i for i in issues if i["kind"] == "check" and i.get("cliff")]
     if chk:                                  # v7: suspected corporate actions, printed ready to copy into the adjustments file
         print("\nPossible price jumps Yahoo did not adjust: %d (a one-day fall of %d%% or more)." % (len(chk), round(CLIFF_DROP * 100)))
         print("A demerger, split or bonus that Yahoo missed leaves a false cliff in the history, and it distorts the RSI spread.")
-        print("Check each date on the TradingView chart. If TradingView shows NO crash there, keep the line. If it shows the same crash, delete it.")
+        print("Check each date on the TradingView chart. If TradingView shows NO crash there, keep the line as it is.")
+        print("If TradingView shows the same crash, change the factor (third value) to 1: the fall is marked as real and not reported again.")
         print("Then copy the lines between the markers into this file (add them at the end if it exists):")
         print("  " + str(ADJUSTMENTS))
         print("----- copy from here -----")
         for i in chk:
-            m_ = re.search(r"csv:\s+(\S+,\d{4}-\d{2}-\d{2},[0-9.]+)", i["msg"])
-            f_ = re.search(r"fell (\d+)%", i["msg"])
-            if m_:
-                print("%s,fell %s%%" % (m_.group(1), f_.group(1) if f_ else "?"))
+            print("%s,fell %.0f%%" % (i["cliff"], i["pct"]))
         print("----- to here -----")
-        print("Run open.bat after you save the file. The lines then show as notes, not as checks.")
+        print("Run %s after you save the file. Applied lines then show as notes. Lines with factor 1 disappear." % bat("open"))
+    stale = [i for i in issues if i.get("stale")]
+    if stale:                                # v8: lines that would adjust twice, or that hit no gap
+        print("\nprice_adjustments.csv lines NOT applied: %d. The Yahoo prices show no such gap on that date any more" % len(stale))
+        print("(Yahoo has adjusted the history itself, or the date is wrong). Delete these lines from %s:" % ADJUSTMENTS)
+        for i in stale:
+            print("  " + i["stale"])
+    usc = [i for i in issues if i["kind"] == "note" and i.get("cliff")]
+    if usc:                                  # v8: US one-day falls are notes only
+        print("\n%s: %d one-day falls of %d%% or more are listed as notes under Issues (usually real news, so no copy block)."
+              % (MARKET.upper(), len(usc), round(CLIFF_DROP * 100)))
+        print("To hide one, add SYMBOL,yyyy-mm-dd,1 to %s. To check one stock: python chartview.py --market %s --audit SYMBOL"
+              % (ADJUSTMENTS, MARKET))
     if a.no_serve:
         print("Server not started: flags and watchlists cannot be saved from this page.")
     else:
