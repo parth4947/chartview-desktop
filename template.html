@@ -125,8 +125,9 @@
         <button data-tf="Q" title="Quarterly (key Q)">Q</button>
       </div>
       <div class="grp" id="g-type">
-        <button data-type="c" title="Candlestick (key C or Up arrow)">Cand</button>
-        <button data-type="ha" title="Heiken Ashi (key H or Down arrow)">HA</button>
+        <button data-type="c" title="Candlestick (key C). Up and Down arrows cycle Cand, HA, Line">Cand</button>
+        <button data-type="ha" title="Heiken Ashi (key H). Up and Down arrows cycle Cand, HA, Line">HA</button>
+        <button data-type="l" title="Line chart: real closes of each candle (key L). Up and Down arrows cycle Cand, HA, Line">Line</button>
       </div>
       <span class="lbl" style="margin:0">Grid</span>
       <select class="sel" id="s-layout" title="Charts per page: columns x rows (key G cycles)">
@@ -160,8 +161,8 @@
         <button data-view="list" title="Stocks of the current export (key V)">Export list</button>
         <button data-view="flag" title="Flagged stocks (key V)">Flagged</button>
         <button data-view="alert" id="b-alview" title="Stocks with new alert triggers (key V)">Alerts</button>
-        <button data-view="idx" title="Equal-weight indices from your IDX lists. Click an index name to see its members (key V)">Indices</button>
       </div>
+      <select class="sel" id="s-idx" title="Equal-weight indices (your IDX lists) or industries (data\industries.xlsx). Click a name on a chart to see its members (key V)"></select>
       <select class="sel" id="s-wl" title="Your custom watchlists. They stay when you change the input file."></select>
       <div class="grp" id="g-wl">
         <button id="b-wl-ren" title="Rename this watchlist">Rename</button>
@@ -219,6 +220,9 @@
   const IB = { up: { past: { fill: '#90caf9', edge: '#1e88e5' }, now: { fill: '#1e88e5', edge: '#0d47a1' } },
                dn: { past: { fill: '#ffe082', edge: '#f9a825' }, now: { fill: '#ff9100', edge: '#e65100' } } };
   const TFNAME = { D: '1D', W: '1W', M: '1M', Q: '3M' };
+  // v10: LINE CHART STYLE, change here. The line joins the REAL closes. Teal: no EMA, pivot or ATH line uses it. Width 1 to 4 pixels.
+  const LN_COL = '#0097a7', LN_WIDTH = 3, CLEAR = 'rgba(0,0,0,0)';
+  const TYPES = ['c', 'ha', 'l'];         // v10: chart types in arrow order. Down = next, Up = previous (wraps round)
   const EMAS = [10, 20, 50, 200];
   const ECOL = { 10: '#000000', 20: '#2962ff', 50: '#e53935', 200: '#2e7d32' };
   const EW = { 10: 1, 20: 1, 50: 1, 200: 1 };
@@ -229,13 +233,13 @@
   const ADRLEN = DATA.meta.adr_len || 20;
   // Filter rules: e* = price above EMAs, a* = ADR% minimum, i* = inside bar, t* = tightness, r* = RSI spread, hd* = haDelta,
   // v9.1: s* = EMAs stacked (slen, stf, sdir up or dn), at* = ATH (atr = range, attf = timeframe of the old ATH). Nothing is active by default.
-  const newFlt = () => ({ rson: false, rsd: 'pos', rstf: 'W', rsrun: true, hson: false, hsd: 'neg', hstf: 'W', son: false, slen: [10, 20], stf: 'D', sdir: 'up', aton: false, atr: 'b10', attf: 'W', ton: false, tmax: 0.6, eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D', ida: 0, isrc: 'ha', hds: false, hdz: false, htf: 'W', hda: 0, ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0 });
-  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new', athl: false };
+  const newFlt = () => ({ rson: false, rsd: 'pos', rstf: 'W', rsrun: true, hson: false, hsd: 'neg', hstf: 'W', son: false, slen: [10, 20], stf: 'D', sdir: 'up', aton: false, atr: 'b10', attf: 'W', won: false, wr: 'b10', ton: false, tmax: 0.6, eon: false, etf: 'D', esrc: 'c', elen: [50], aon: false, amin: 2.5, alen: ADRLEN, ion: false, itf: 'D', ida: 0, isrc: 'ha', hds: false, hdz: false, htf: 'W', hda: 0, ron: false, rdir: 'above', rtf: 'W', rrun: true, rda: 0 });
+  const state = { tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2', rsi: true, rh: 25, vals: true, dc: 'green', ema: { 10: false, 20: false, 50: true, 200: false }, hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, flt: newFlt(), alv: 'new', athl: false, mem: '' };
   try {
     const sv = JSON.parse(localStorage.getItem('chartview') || '{}');
-    Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); state.forming = true; if (!LAYOUTS[state.layout]) state.layout = '2x2';
+    Object.assign(state, sv, { page: 0, ema: Object.assign({}, state.ema, sv.ema || {}), flt: Object.assign(newFlt(), sv.flt || {}) }); state.forming = true; if (!LAYOUTS[state.layout]) state.layout = '2x2'; if (TYPES.indexOf(state.type) < 0) state.type = 'ha';
   } catch (e) {}
-  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv, athl: state.athl })); } catch (e) {} }
+  function save() { try { localStorage.setItem('chartview', JSON.stringify({ tf: state.tf, type: state.type, forming: state.forming, view: state.view, wl: state.wl, fc: state.fc, layout: state.layout, rsi: state.rsi, rh: state.rh, vals: state.vals, dc: state.dc, ema: state.ema, hd: state.hd, vc: state.vc, vl: state.vl, vln: state.vln, sort: state.sort, ib: state.ib, wh: state.wh, flt: state.flt, alv: state.alv, athl: state.athl, mem: state.mem })); } catch (e) {} }
 
   let flags = {}, flagsOK = false, wls = [], wlOK = false, cur = [], pages = 1, hov = null, fltInfo = '', alerts = [], aevents = [], astate = {}, alOK = false;
   const byTv = new Map(syms.map(s => [s.tv, s]));
@@ -284,6 +288,9 @@
       upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
       autoscaleInfoProvider: orig => pivotScale(orig(), cells[i]),     // v9: a pivot line near the candles stays in view
     });
+    const ln = chart.addSeries(LW.LineSeries, {       // v10: line chart. The candles stay (transparent) for the scale, pivots and ATH line
+      color: LN_COL, lineWidth: LN_WIDTH, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4,
+    });
     const vol = chart.addSeries(LW.HistogramSeries, {
       priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false,
     });
@@ -295,7 +302,7 @@
     const vsma = chart.addSeries(LW.LineSeries, {      // v5: volume SMA line, on the same scale as the volume bars
       color: '#455a64', lineWidth: 1, priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
     });
-    const c = { i, cell, el, h1, h2, chart, candle, vol, emaS, vsma, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null, tr: [], pls: [], pvl: [] };
+    const c = { i, cell, el, h1, h2, chart, candle, ln, vol, emaS, vsma, rs: null, sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hi: null, tr: [], pls: [], pvl: [] };
     cell.addEventListener('mouseenter', () => { hov = c; });                 // v5: key X flags the hovered chart
     cell.addEventListener('mouseleave', () => { if (hov === c) hov = null; });
     chart.subscribeCrosshairMove(p => {
@@ -452,7 +459,7 @@
 
   // v5: distance of the last daily close to the 52-week high. Green when within 5 percent. Hidden with the 52WH button (key Y).
   function wh52(s) {
-    if (!state.wh || s.pct_52wh == null) return '';
+    if (!(state.wh || state.flt.won) || s.pct_52wh == null) return '';   // also shown while the 52-week high filter rule is on
     const p = s.pct_52wh;
     return '<span class="bdg' + (p >= -5 ? ' up' : '') + '" title="Last close against the 52-week high (' + fmt(s.h52) + ')"><span class="k">52WH</span>' +
       (p > 0 ? '+' : '') + p.toFixed(1) + '%</span>';
@@ -472,8 +479,8 @@
       '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[state.tf];      // opens on the same timeframe as Chartview
     const fl = flags[s.tv], il = inLists(s.tv);
     const ix = s.k === 'idx';                    // v9: an equal-weight index. Its name opens the list of its members
-    c.h1.innerHTML = (ix ? '<span class="idxn" data-list="' + esc(s.list) + '" title="Open the ' + s.n + ' members of this index">' + esc(s.s) + '</span>'
-      : '<a href="' + url + '" data-tv="' + s.tv + '" target="_blank" title="Click: copy the symbol for TradingView. Ctrl+click: open it in TradingView in a new tab">' + s.s + '</a>') +
+    c.h1.innerHTML = (ix ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (s.g === 'ind' ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open the ' + s.n + ' members of this ' + (s.g === 'ind' ? 'industry' : 'index') + '">' + esc(s.s) + '</span>'
+      : '<a href="' + url + '" data-tv="' + s.tv + '" target="_blank" title="Click: switch your open TradingView chart (Tampermonkey script). Without the script: copy the symbol. Ctrl+click: open it in TradingView in a new tab">' + s.s + '</a>') +
       '<span class="meta">' + (ix ? s.n + ' stocks' : s.ex) + ' &middot; ' + TFNAME[state.tf] + '</span>' +
       '<span class="hv"></span>' + wh52(s) + (state.flt.aton ? athBadge(s) : '') + (ix ? brBadge(s) : '') +
       '<span class="flag' + (flagsOK ? '' : ' off') + '" data-cell="' + c.i + '" title="' +
@@ -527,12 +534,15 @@
 
   function refilter() {
     if (state.view === 'wl' && !wls.some(l => l.name === state.wl)) state.view = 'list';
+    if (state.view === 'mem' && !(byTv.get(state.mem) || {}).mem) state.view = 'ind';     // v10.2: that industry is gone
     if (state.view === 'list') cur = syms.filter(s => !s.x);
     else if (state.view === 'wl') {
       const l = wls.find(l => l.name === state.wl);
       cur = l ? l.symbols.map(t => byTv.get(t)).filter(Boolean) : [];
-    } else if (state.view === 'idx') {
-      cur = syms.filter(s => s.k === 'idx');                // v9: the equal-weight indices
+    } else if (state.view === 'idx' || state.view === 'ind') {     // v9: the IDX indices. v10.2: or the industries
+      cur = syms.filter(s => s.k === 'idx' && (s.g === 'ind') === (state.view === 'ind'));
+    } else if (state.view === 'mem') {                              // v10.2: the member stocks of one industry
+      cur = byTv.get(state.mem).mem.map(t => byTv.get(t)).filter(Boolean);
     } else if (state.view === 'alert') {
       // newest trigger first. "New triggers": stocks with an unseen trigger. "All": every stock with an alert or a trigger.
       const un = {}, any = {};
@@ -565,12 +575,16 @@
       if (!s) { c.bars = []; c.ema = {}; c.pc = []; c.ad = []; drawPivots(c, null); continue; }
       const d = series(s);
       c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
-      const last = d.b.length - 1;
+      const last = d.b.length - 1, isLn = state.type === 'l';     // v10: line chart
       c.candle.setData(d.b.map((r, k) => {
         const p = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] };
+        if (isLn) { p.color = CLEAR; p.borderColor = CLEAR; p.wickColor = CLEAR; return p; }      // v10: invisible, but keeps the same scale
         if (state.ib && d.ib[k] === '1') { const z = (r[4] >= r[1] ? IB.up : IB.dn)[k === last ? 'now' : 'past']; p.color = z.fill; p.borderColor = z.edge; p.wickColor = z.edge; }
         return p;
       }));
+      c.ln.setData(isLn ? d.b.map(r => ({ time: r[0], value: r[4] })) : []);      // v10: real closes (series() gives real candles in Line mode)
+      c.candle.applyOptions({ lastValueVisible: !isLn, priceLineVisible: !isLn });
+      c.ln.applyOptions({ lastValueVisible: isLn, priceLineVisible: isLn });
       c.vol.setData(d.b.map((r, k) => {
         const v = d.v[k], m = d.vs[k], up = r[4] >= r[1];
         let col = up ? UPV : DOWNV;
@@ -607,6 +621,7 @@
     emp.style.display = cur.length ? 'none' : 'flex';
     emp.textContent = filterOn() ? 'No stocks match the filter. Change or clear it with the Filter button.' : state.view === 'flag' ? 'No flagged stocks here yet. Click the flag icon on a chart to add one.'
       : state.view === 'wl' ? 'This watchlist has no stocks with data. Click the bookmark icon on a chart to add one.' : 'No symbols with data.'; if (state.view === 'alert' && !filterOn()) emp.textContent = 'No alert triggers here. Alerts are checked each time you run Chartview. Set one with the bell icon on a chart (key A).';
+    if (state.view === 'ind' && !filterOn()) emp.textContent = 'No industries yet. Put industries.xlsx (columns Industry and Symbol) and industry_groups.csv in the data folder and run ' + BAT + '_run.bat.';
     if (state.view === 'idx' && !filterOn()) emp.textContent = 'No indices yet. Put a list file named like "IDX Nifty IT.csv" in ' + (DATA.meta.lists || 'the lists folder') + ' and run ' + BAT + '_run.bat.';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', b.dataset.tf === state.tf));
     document.querySelectorAll('#g-type button').forEach(b => b.classList.toggle('on', b.dataset.type === state.type));
@@ -626,7 +641,7 @@
     document.getElementById('rhw').style.display = (state.rsi || state.hd) ? '' : 'none';
     syncRh();
     document.getElementById('g-wl').style.display = state.view === 'wl' ? '' : 'none';
-    paintWlSel();
+    paintWlSel(); paintIdxSel();
     document.getElementById('g-fc').style.display = state.view === 'flag' ? '' : 'none';
     document.getElementById('b-export').style.display = state.view === 'flag' ? '' : 'none';
     document.getElementById('page').textContent = cur.length ? 'Page ' + (state.page + 1) + ' / ' + pages : 'No charts';
@@ -642,10 +657,12 @@
   function go(p) { state.page = Math.min(pages - 1, Math.max(0, p)); render(); }
   function setTf(t) { state.tf = t; if (filterOn()) refilter(); render(); }
   function setType(t) { state.type = t; if (filterOn()) refilter(); render(); }
-  function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; state.page = 0; refilter(); render(); }
+  function cycleType(step) { setType(TYPES[(TYPES.indexOf(state.type) + step + TYPES.length) % TYPES.length]); }   // v10: Down +1, Up -1
+  function setView(v, name) { state.view = v; if (v === 'wl') state.wl = name; if (v === 'mem') state.mem = name; state.page = 0; refilter(); render(); }
   function viewCycle() {
-    const seq = [['list'], ['flag'], ['alert'], ['idx']].concat(wls.map(l => ['wl', l.name]));
-    let k = seq.findIndex(q => q[0] === state.view && (q[0] !== 'wl' || q[1] === state.wl));
+    const seq = [['list'], ['flag'], ['alert'], ['idx'], ['ind']].concat(wls.map(l => ['wl', l.name]));      // v10.2: industries
+    const vw = state.view === 'mem' ? 'ind' : state.view;
+    let k = seq.findIndex(q => q[0] === vw && (q[0] !== 'wl' || q[1] === state.wl));
     const nx = seq[(k + 1) % seq.length]; setView(nx[0], nx[1]);
   }
   function toggleVals() { state.vals = !state.vals; render(); }
@@ -745,7 +762,7 @@
   }
 
   // Scan filter. Rules use the LAST shown candle of the chosen timeframe. ADR% uses the daily real candles.
-  const filterOn = () => { const f = state.flt; return (f.eon && f.elen.length > 0) || f.aon || f.ion || f.hds || f.hdz || f.ron || f.ton || (f.son && f.slen.length > 1) || f.aton || f.rson || f.hson; };
+  const filterOn = () => { const f = state.flt; return (f.eon && f.elen.length > 0) || f.aon || f.ion || f.hds || f.hdz || f.ron || f.ton || (f.son && f.slen.length > 1) || f.aton || f.won || f.rson || f.hson; };
   const lastIx = x => x.c.length - 1 - (!state.forming && x.f ? 1 : 0);
   function adrOf(s, len) {                      // 100 * (average of high/low over len days - 1), same formula as chartview.py
     const c = s.D.c, n = c.length; if (n < len) return null;
@@ -769,6 +786,7 @@
       }
     }
     if (f.aton && !athPass(s, f)) return false;  // v9.1: all-time high
+    if (f.won && !(s.pct_52wh != null && s.pct_52wh >= -(+f.wr.slice(1)))) return false;  // 52-week high: last close at most x% below it
     if (f.rson) {                  // state: RSI spread above 0 (pos) or at or below 0 (neg) on the latest candle of f.rstf
       const x = s[f.rstf], v = x.r[x.c.length - 1 - (!f.rsrun && x.f ? 1 : 0)];
       if (v == null || (f.rsd === 'pos' ? !(v > 0) : !(v <= 0))) return false;
@@ -835,6 +853,7 @@
       fRow(f.son, 'son', 'EMAs stacked', fEmas('fs', f.slen) + fTf('stf') + fSel('sdir', f.sdir, [['up', 'short above long'], ['dn', 'short below long']]),
         'The ticked EMAs in order. 10, 20 and 200 ticked: EMA 10 > EMA 20 > EMA 200. Tick 2 or more.') +
       fRow(f.aton, 'aton', 'All-time high', fSel('atr', f.atr, ATHOPT) + (f.atr[0] === 'b' ? '' : '<span>candle</span>' + fTf('attf')), athNote) +
+      fRow(f.won, 'won', '52-week high', fSel('wr', f.wr, ATHOPT.filter(o => o[0][0] === 'b')), 'Last close against the highest daily high of the last 252 days. The value shows in every chart header.') +
       '<div class="fs">Range</div>' +
       fRow(f.aon, 'aon', 'ADR% at least', fNum('amin', 'step="0.1" min="0"') + '<span>% over</span>' + fNum('alen', 'min="2" max="' + (NTF.D + 1) + '"') + '<span>days</span>', 'Daily real prices.') +
       fRow(f.ton, 'ton', 'Tight ADR5/ADR20', '<span>at most</span>' + fNum('tmax', 'step="0.05" min="0"'), 'Daily. Below 1: the last 5 days are calmer than the last 20.') +
@@ -1068,6 +1087,7 @@
   function onIdx(e) {               // v9: a click on an index name opens its members (the IDX watchlist), sorted as you choose
     const n = e.target.closest('.idxn'); if (!n) return false;
     e.stopPropagation();
+    if (n.dataset.mem) { setView('mem', n.dataset.mem); return true; }      // v10.2: an industry: its member stocks
     const name = n.dataset.list;
     if (!wls.some(l => l.name === name)) { toast('The list "' + name + '" is not loaded. Start the page with ' + RUNBAT + '.'); return true; }
     setView('wl', name); return true;
@@ -1103,6 +1123,18 @@
     sel.value = k >= 0 ? String(k) : '';
     sel.classList.toggle('on', k >= 0);
   }
+  function paintIdxSel() {            // v10.2: row 2 select: Indices (IDX lists) or Industries, and the open industry
+    const sel = document.getElementById('s-idx'), m = state.view === 'mem' ? byTv.get(state.mem) : null;
+    let ni = 0, nd = 0; syms.forEach(s => { if (s.k === 'idx') { if (s.g === 'ind') nd++; else ni++; } });
+    sel.innerHTML = '<option value="">Indices / Industries</option><option value="idx">Indices (' + ni + ')</option><option value="ind">Industries (' + nd + ')</option>' +
+      (m ? '<option value="mem">' + esc(m.s) + ' (' + m.mem.length + ')</option>' : '');
+    sel.value = m ? 'mem' : (state.view === 'idx' || state.view === 'ind' ? state.view : '');
+    sel.classList.toggle('on', !!sel.value);
+  }
+  document.getElementById('s-idx').onchange = e => {
+    const v = e.target.value; e.target.blur();
+    if (v === 'idx' || v === 'ind') setView(v); else paintIdxSel();
+  };
   document.getElementById('s-wl').onchange = e => {
     const v = e.target.value; e.target.blur();
     if (v === '+') {
@@ -1195,14 +1227,49 @@
   function saveFlags() { post('flags', () => flags, reloadFlags, 'Flags'); }
 
   // ---- v9: pivot lines ----------------------------------------------------------------------------
-  // A pivot is a horizontal line at the REAL high of one bar, on any timeframe. Key P on the bar under the mouse, or Alt+click.
+  // A pivot is a horizontal line at the REAL close of one bar, on any timeframe. Key P on the bar under the mouse, or Alt+click.
+  // v10.1: the line starts at that bar and runs to the right edge (PvSeg below). W, M, Q: the last daily close of the period.
   // The server stores stock + timeframe + bar date (pivots.json). chartview.py recomputes the level at every run.
-  // Dark grey long dashes while the last daily close is at or below it, green when above. No label: the small charts stay clean.
+  // Orange long dashes while the last daily close is at or below it, green when above. No label: the small charts stay clean.
   // v9.1: LINE STYLE, change here. Colors: any CSS color. Width: 1 to 4 pixels.
   // Style: LW.LineStyle.Solid, Dotted, Dashed, LargeDashed or SparseDotted.
   const PV_WAIT = '#ff6d00', PV_UP = '#089981', PV_WIDTH = 2, PV_STYLE = LW.LineStyle.LargeDashed;   // pivot: waiting, after a close above
   const ATH_COL = '#8e24aa', ATH_WIDTH = 1, ATH_STYLE = LW.LineStyle.Solid;                          // ATH line (button "ATH line")
   let pivots = [], pvOK = false, pvOpened = 0;
+  // v10.1: a price line always spans the whole chart, so the pivot is drawn by this primitive: from the pivot bar to the right edge.
+  const PV_DASH = { [LW.LineStyle.Solid]: [], [LW.LineStyle.Dotted]: [1, 1], [LW.LineStyle.Dashed]: [2, 2], [LW.LineStyle.LargeDashed]: [6, 6], [LW.LineStyle.SparseDotted]: [1, 4] };
+  function pvEnd(tf, d) {          // last calendar day of the period of the pivot bar (D: that day). Weeks end on Sunday (W-SUN)
+    if (tf === 'D') return d;
+    const t = new Date(d + 'T00:00:00Z');
+    if (tf === 'W') t.setUTCDate(t.getUTCDate() + (7 - t.getUTCDay()) % 7);
+    else t.setUTCFullYear(t.getUTCFullYear(), tf === 'M' ? t.getUTCMonth() + 1 : (Math.floor(t.getUTCMonth() / 3) + 1) * 3, 0);
+    return t.toISOString().slice(0, 10);
+  }
+  class PvSeg {
+    constructor() {
+      this._rows = []; this._chart = null; this._series = null; this._req = null;
+      this._view = { zOrder: () => 'top', renderer: () => ({ draw: target => this._draw(target) }) };
+    }
+    attached(p) { this._chart = p.chart; this._series = p.series; this._req = p.requestUpdate; }
+    detached() { this._chart = null; this._series = null; this._req = null; }
+    updateAllViews() {}
+    paneViews() { return [this._view]; }
+    setRows(r) { this._rows = r; if (this._req) this._req(); }
+    _draw(target) {
+      if (!this._chart || !this._series || !this._rows.length) return;
+      const ts = this._chart.timeScale(), se = this._series;
+      target.useBitmapCoordinateSpace(sc => {
+        const ctx = sc.context, hr = sc.horizontalPixelRatio, vr = sc.verticalPixelRatio, W = sc.bitmapSize.width;
+        this._rows.forEach(r => {
+          const y = se.priceToCoordinate(r.lv), x = r.k < 0 ? 0 : ts.logicalToCoordinate(r.k);
+          if (y == null || x == null) return;
+          const lw = Math.max(1, Math.round(PV_WIDTH * vr)), yy = Math.round(y * vr) + (lw % 2 ? 0.5 : 0);
+          ctx.save(); ctx.strokeStyle = r.color; ctx.lineWidth = lw; ctx.setLineDash((PV_DASH[PV_STYLE] || []).map(v => v * lw));
+          ctx.beginPath(); ctx.moveTo(Math.round(x * hr), yy); ctx.lineTo(W, yy); ctx.stroke(); ctx.restore();
+        });
+      });
+    }
+  }
   const pvOf = tv => pivots.filter(p => p.tv === tv);
   const reloadPivots = () => load('pivots').then(p => { pivots = p.pivots || []; render(); });
   function savePivots() { if (pvOK) post('pivots', () => ({ pivots: pivots }), reloadPivots, 'Pivots'); }
@@ -1215,12 +1282,16 @@
   function drawPivots(c, s) {
     (c.pls || []).forEach(pl => c.candle.removePriceLine(pl));
     c.pls = []; c.pvl = [];
-    if (!s) return;
-    const lc = s.D.c[s.D.c.length - 1][4];
-    pvOf(s.tv).forEach(p => {
+    if (!c.pvs) { c.pvs = new PvSeg(); try { c.candle.attachPrimitive(c.pvs); } catch (e) {} }
+    if (!s) { c.pvs.setRows([]); return; }
+    const lc = s.D.c[s.D.c.length - 1][4], rows = [];
+    pvOf(s.tv).forEach(p => {          // v10.1: start at the shown bar that holds the pivot's close (older than the window: left edge)
       c.pvl.push(p.lv);
-      c.pls.push(c.candle.createPriceLine({ price: p.lv, color: lc > p.lv ? PV_UP : PV_WAIT, lineWidth: PV_WIDTH, lineStyle: PV_STYLE, axisLabelVisible: false, title: '' }));
+      const e = pvEnd(p.tf, p.d); let k = -1;
+      for (let j = c.bars.length - 1; j >= 0; j--) if (c.bars[j][0] <= e) { k = j; break; }
+      rows.push({ lv: p.lv, k: k, color: lc > p.lv ? PV_UP : PV_WAIT });
     });
+    c.pvs.setRows(rows);
     if (state.athl && s.ath) {                 // v9.1: the all-time high, no label
       c.pvl.push(s.ath);
       c.pls.push(c.candle.createPriceLine({ price: s.ath, color: ATH_COL, lineWidth: ATH_WIDTH, lineStyle: ATH_STYLE, axisLabelVisible: false, title: '' }));
@@ -1231,7 +1302,7 @@
     if (!pvOK) { toast('Pivots need the local server. Start the page with ' + RUNBAT + '.'); return; }
     const s = c.sym, b = c.bars[k]; if (!b) return;
     const raw = s[state.tf].c.find(r => r[0] === b[0]); if (!raw) return;      // the REAL candle of that bar (also in HA mode)
-    Object.assign(pvp.dataset, { tv: s.tv, tf: state.tf, d: b[0], lv: raw[2] });
+    Object.assign(pvp.dataset, { tv: s.tv, tf: state.tf, d: b[0], lv: raw[4] });     // v10.1: the REAL close of that bar
     paintPvp(); openPop(c.h1.querySelector('.bell') || c.h1, pvp); pvOpened = performance.now();
   }
   function paintPvp() {
@@ -1239,10 +1310,11 @@
     const tf = pvp.dataset.tf, d = pvp.dataset.d, lv = +pvp.dataset.lv, mine = pvOf(s.tv);
     const here = mine.find(p => p.tf === tf && p.d === d), lc = s.D.c[s.D.c.length - 1][4], hasAl = p => alerts.some(a => a.pid === p.id);
     let h = '<div class="h">Pivot line for ' + esc(s.s) + '</div>';
-    if (here) h += '<div class="ln">Pivot at ' + fmt(here.lv) + ': high of the ' + TFNAME[here.tf] + ' bar of ' + here.d + '</div>' +
+    if (here) h += '<div class="ln">Pivot at ' + fmt(here.lv) + ': close of the ' + TFNAME[here.tf] + ' bar of ' + here.d + '</div>' +
       '<div class="foot"><span></span><button class="btn" data-pv="del" data-id="' + here.id + '">Remove pivot' + (hasAl(here) ? ' and its alert' : '') + '</button></div>';
     else if (mine.length >= 3) h += '<div class="ln">This stock has 3 pivot lines. Remove one first.</div>';
-    else h += '<div class="ln">Level ' + fmt(lv) + ': the real high of the ' + TFNAME[tf] + ' bar of ' + d + '</div>' +
+    else h += '<div class="ln">Level ' + fmt(lv) + ': the real close of the ' + TFNAME[tf] + ' bar of ' + d + '</div>' +
+      (s[tf].f && s[tf].c[s[tf].c.length - 1][0] === d ? '<div class="ln" style="color:var(--muted);max-width:320px">This candle is still forming: the level follows its close until the candle ends.</div>' : '') +
       (lc > lv ? '<div class="ln" style="color:var(--muted);max-width:320px">The last daily close (' + fmt(lc) + ') is already above it. An alert fires only after a new cross.</div>' : '') +
       '<div class="foot"><button class="btn" data-pv="line">Pivot only</button><button class="btn" data-pv="alert">Pivot + alert: daily close above</button></div>';
     if (mine.length) h += '<hr><div class="h">Pivot lines of this stock</div>' + mine.map(p => '<div class="alr"><span>' + TFNAME[p.tf] + ' ' + p.d + '</span><span>' + fmt(p.lv) +
@@ -1316,8 +1388,10 @@
     else if (k === 'w' || k === 'W') setTf('W');
     else if (k === 'm' || k === 'M') setTf('M');
     else if (k === 'q' || k === 'Q') setTf('Q');
-    else if (k === 'h' || k === 'H' || k === 'ArrowDown') { e.preventDefault(); setType('ha'); }
-    else if (k === 'c' || k === 'C' || k === 'ArrowUp') { e.preventDefault(); setType('c'); }
+    else if (k === 'h' || k === 'H') setType('ha');
+    else if (k === 'c' || k === 'C') setType('c');
+    else if (k === 'l' || k === 'L') setType('l');                                     // v10: line chart
+    else if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); cycleType(k === 'ArrowDown' ? 1 : -1); }   // v10: Cand, HA, Line in a circle
     else if (k === 'v' || k === 'V') viewCycle();
     else if (k === 's' || k === 'S') toggleVals();
     else if (k === 'i' || k === 'I') toggleIb();

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-chartview.py  -  local Chartview for TradingView screener exports (v9: India and US).
+chartview.py  -  local Chartview for TradingView screener exports (v10.2: India and US).
 
 What a normal run does (in this order):
   1. Reads the newest file in the input folder (xlsx, csv or txt). It holds symbols like NSE:ADANIENT.
@@ -104,6 +104,9 @@ CLIFF_YEARS = 6        # v7: how far back the check looks
 WATCH = DATA_DIR / "watchlists.json"       # v3: custom watchlists (permanent, independent of the input file)
 PIVOTS = DATA_DIR / "pivots.json"          # v9: pivot lines (saved by the page through the server)
 LISTS_DIR = DATA_DIR / "lists"             # v9: list files (csv, txt, xlsx). Each one becomes a watchlist named after the file
+IND_FILES = ("industries.xlsx", "industries.csv")   # v10.2: industry master file in the data folder (columns Industry, Symbol)
+IND_GROUPS = "industry_groups.csv"                  # v10.2: TradingView industry -> short name, in the data folder
+IND_PREFIX = "IDX:IND_"                             # v10.2: symbol of an industry index (built like an IDX index, never downloaded)
 MARKET = ""                                # v4: "" = India (data, input, output). "us" = data_us, input_us, output_us
 
 
@@ -992,7 +995,7 @@ def alert_symbols():
 
 def clean_pivots(d):
     """v9: validate pivot lines. Shape: {"pivots": [{id, tv, tf, d, lv, created}]}. tf: D, W, M or Q. d: the bar date (first trading
-    day of the bar). lv: its real high, recomputed from the data at every run (refresh_pivots). At most PIVOTS_PER per stock."""
+    day of the bar). lv: its real close (v10.1), recomputed from the data at every run (refresh_pivots). At most PIVOTS_PER per stock."""
     out, seen, per = [], set(), {}
     items = d.get("pivots", []) if isinstance(d, dict) else []
     for it in (items if isinstance(items, list) else [])[:MAX_PIVOTS]:
@@ -1332,6 +1335,9 @@ def do_backup(bdir):
         shutil.copy2(ALERTLOG, bdir / "alert_log_latest.json")
     if ADJUSTMENTS.exists():
         shutil.copy2(ADJUSTMENTS, bdir / "price_adjustments.csv")
+    for f_ in industry_files():                            # v10.2: the industry master file and the short names
+        if f_ is not None:
+            shutil.copy2(f_, bdir / f_.name)
     for ov in (OVERRIDES, OVERRIDES_OLD):
         if ov and ov.exists():
             shutil.copy2(ov, bdir / "symbol_overrides.csv")
@@ -1510,6 +1516,54 @@ def import_lists():
     return done
 
 
+def industry_files():
+    """v10.2: the industry master file (first of IND_FILES that exists) and the short name file. Either can be None."""
+    src = next((DATA_DIR / n for n in IND_FILES if (DATA_DIR / n).exists()), None)
+    gp = DATA_DIR / IND_GROUPS
+    return src, (gp if gp.exists() else None)
+
+
+def read_industries():
+    """v10.2: industry groups from data\\industries.xlsx (or .csv): the TradingView list of industries and their stocks, columns
+    Industry and Symbol (other columns, for example market cap, are ignored). data\\industry_groups.csv (columns: TradingView
+    industry, short name) gives each industry a short name. Industries with the same short name form one group. An industry
+    without a short name keeps its TradingView name. Returns ([{"name", "symbols"}] in the order of industry_groups.csv, then
+    the industries without a short name, [names of the industries without a short name])."""
+    src, gp = industry_files()
+    if src is None:
+        return [], []
+    raw = pd.read_excel(src, dtype=str) if src.suffix.lower() == ".xlsx" else pd.read_csv(src, dtype=str, encoding="utf-8-sig")
+    cols = {str(c).strip().lower(): c for c in raw.columns}
+    if "industry" not in cols or "symbol" not in cols:
+        print("%s needs the columns Industry and Symbol. Industries are skipped." % src.name)
+        return [], []
+    short, order = {}, []
+    if gp is not None:
+        with open(gp, newline="", encoding="utf-8-sig") as f:
+            for r in list(csv.reader(f))[1:]:
+                if len(r) >= 2 and r[0].strip() and r[1].strip():
+                    g = re.sub(r"[\x00-\x1f]", "", r[1]).strip()[:NAME_MAX].strip()
+                    short[r[0].strip().lower()] = g
+                    if g not in order:
+                        order.append(g)
+    groups, miss = {}, []
+    for ind, sym in zip(raw[cols["industry"]].fillna(""), raw[cols["symbol"]].fillna("")):
+        ind, m = str(ind).strip(), SYM_RE.match(str(sym).strip().upper())
+        if not ind or not m:
+            continue
+        tv = tv_style("%s:%s" % (m.group(1) or "NSE", m.group(2)))
+        g = short.get(ind.lower())
+        if g is None:
+            g = ind[:NAME_MAX].strip()
+            if ind not in miss:
+                miss.append(ind)
+        lst = groups.setdefault(g, [])
+        if tv not in lst:
+            lst.append(tv)
+    keys = [g for g in order if g in groups] + [g for g in groups if g not in order]
+    return [{"name": g, "symbols": groups[g]} for g in keys], miss
+
+
 def load_prices(con, tv, adj, auto):
     """v9: the prepared daily frame of one stock (price adjustments, cliff check), as the charts see it. None without data."""
     df = pd.read_sql_query("SELECT d,o,h,l,c,v FROM daily WHERE sym=? ORDER BY d", con, params=(tv,))
@@ -1519,7 +1573,7 @@ def load_prices(con, tv, adj, auto):
     return prepare_prices(df, tv, adj, auto)[0]
 
 
-def build_indices(con, adj, auto, today=None):
+def build_indices(con, adj, auto, today=None, inds=None):
     """v9: one equal-weight index per watchlist named "IDX <name>", chain-linked from the members' prepared daily prices:
         index close today = index close yesterday x (1 + average of the members' daily returns)
     Open, high and low use the average of each member's open, high and low against its own previous close. The closes are exact,
@@ -1527,15 +1581,20 @@ def build_indices(con, adj, auto, today=None):
     A one-day move beyond the cliff limits (a fall of CLIFF_DROP or more, or the same size up) is left out, so an unadjusted
     corporate action cannot scar the index. The index starts on the first day that half of its members (at least IDX_MIN) trade.
     Volume = the members' traded value (close x volume). Breadth = members whose last close is above their 10-week EMA.
-    Returns ({index symbol: {"df", "name", "list", "n", "br"}}, notes)."""
+    v10.2: inds (from read_industries) are built the same way, with symbols IND_PREFIX + name and group "ind".
+    Returns ({index symbol: {"df", "name", "list", "n", "br", "g", "mem"}}, notes)."""
     today = today or date.today()
-    out, notes, cache = {}, [], {}
+    out, notes, cache, b10 = {}, [], {}, {}
     up = 1 / (1 - CLIFF_DROP) - 1
-    for l in read_watchlists()["lists"]:
-        if not l["name"].upper().startswith(IDX_PREFIX.upper()):
-            continue
-        name = l["name"][len(IDX_PREFIX):].strip() or l["name"]
-        tv = "IDX:" + (re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_") or "X")
+    todo = [(l, l["name"][len(IDX_PREFIX):].strip() or l["name"], "IDX:", "idx") for l in read_watchlists()["lists"]
+            if l["name"].upper().startswith(IDX_PREFIX.upper())]
+    todo += [(l, l["name"], IND_PREFIX, "ind") for l in (inds or [])]       # v10.2: industry groups
+    need = {}                                          # v10.2: how many indices still need each stock (frees memory)
+    for l, *_ in todo:
+        for s in l["symbols"]:
+            need[s] = need.get(s, 0) + 1
+    for l, name, pre, grp in todo:
+        tv = pre + (re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_") or "X")
         while tv in out:
             tv += "_2"
         mem = {}
@@ -1544,6 +1603,9 @@ def build_indices(con, adj, auto, today=None):
                 cache[s] = load_prices(con, s, adj, auto)
             if cache[s] is not None and len(cache[s]) > 1:
                 mem[s] = cache[s]
+            need[s] -= 1                               # v10.2: no later index needs this stock: drop it from the cache
+            if need[s] <= 0:
+                del cache[s]
         if len(mem) < IDX_MIN:
             notes.append({"tv": tv, "kind": "note", "msg": "index %s not built: %d of %d members have data, %d needed. Run the run bat to download them."
                           % (name, len(mem), len(l["symbols"]), IDX_MIN)})
@@ -1566,21 +1628,23 @@ def build_indices(con, adj, auto, today=None):
         df = pd.DataFrame({"o": o, "h": np.maximum.reduce([o, h, c]), "l": np.minimum.reduce([o, lo, c]), "c": c, "v": v},
                           index=C.index[use])
         above = 0
-        for d in mem.values():
-            w = resample(d, "W", today)[0]["c"]
-            above += int(w.iat[-1] > w.ewm(span=10, adjust=False).mean().iat[-1])
-        out[tv] = {"df": df, "name": name, "list": l["name"], "n": len(mem), "br": [above, len(mem)]}
+        for s, d in mem.items():                       # v10.2: once per stock (a stock can sit in an index and an industry)
+            if s not in b10:
+                w = resample(d, "W", today)[0]["c"]
+                b10[s] = int(w.iat[-1] > w.ewm(span=10, adjust=False).mean().iat[-1])
+            above += b10[s]
+        out[tv] = {"df": df, "name": name, "list": l["name"], "n": len(mem), "br": [above, len(mem)], "g": grp, "mem": list(mem)}
     return out, notes
 
 
 def pivot_level(df, tf, d):
-    """v9: the REAL high of the bar of date d on timeframe tf, from the prepared daily prices. D: that day. W, M, Q: the highest
-    daily high of the period that holds d. None when the data has no such bar."""
+    """v10.1: the REAL close of the bar of date d on timeframe tf, from the prepared daily prices. D: that day. W, M, Q: the last
+    daily close of the period that holds d (a forming period: its latest close). None when the data has no such bar."""
     t = pd.Timestamp(d)
     if tf == "D":
-        return round(float(df["h"].loc[t]), 4) if t in df.index else None
+        return round(float(df["c"].loc[t]), 4) if t in df.index else None
     m = df.index.to_period(PERIOD_FREQ[tf]) == t.to_period(PERIOD_FREQ[tf])
-    return round(float(df["h"].values[m].max()), 4) if m.any() else None
+    return round(float(df["c"].values[m][-1]), 4) if m.any() else None
 
 
 def refresh_pivots(con, adj, auto, idx):
@@ -1652,6 +1716,8 @@ def build(con, symbols, issues, source_name, today, listed, idx=None):
         item["ath"], item["dath"] = round(ath, 4), round((float(df["c"].iloc[-1]) / ath - 1) * 100, 2)
         if tv in idx:                                  # v9: index fields. s = display name, list = the watchlist with its members
             item.update({"k": "idx", "s": idx[tv]["name"], "list": idx[tv]["list"], "n": idx[tv]["n"], "br": idx[tv]["br"]})
+            if idx[tv].get("g") == "ind":              # v10.2: an industry. mem = its member stocks (the member view)
+                item.update({"g": "ind", "mem": idx[tv]["mem"]})
         timeframes = ("D", "W", "M", "Q")
         ad_d, tr_d = adr_by_bar(df, "D"), tight_by_bar(df, "D")    # v9: daily values once. W, M, Q take the last day of each bar
         frames = {tf: resample(df, tf, today) for tf in timeframes}
@@ -1761,16 +1827,27 @@ def main():
             print("Lists from %s: %s" % (LISTS_DIR, ", ".join("%s (%d)" % x for x in imported)))
     except Exception as ex:
         print("List import FAILED: %s" % ex)
+    inds = []
+    try:
+        inds, imiss = read_industries()      # v10.2: industry groups from data\industries.xlsx and data\industry_groups.csv
+        if inds:
+            print("Industries: %d groups, %d stocks (%s)" % (len(inds), sum(len(l["symbols"]) for l in inds), industry_files()[0].name))
+        if imiss:
+            print("Industries without a short name in %s (they keep their TradingView name): %s" % (IND_GROUPS, ", ".join(imiss)))
+    except Exception as ex:
+        print("Industry import FAILED: %s" % ex)
+    isyms = [s for l in inds for s in l["symbols"]]
     flagged = read_flags()
-    allsyms = list(symbols)    # export symbols first, then flagged, watchlist, alert and pivot stocks (kept up to date too)
+    allsyms = list(symbols)    # export symbols first, then flagged, watchlist, alert, pivot and industry stocks (kept up to date too)
     wsyms, asyms, psyms = watch_symbols(), alert_symbols(), pivot_symbols()
-    for t in list(flagged) + wsyms + asyms + psyms:
+    for t in list(flagged) + wsyms + asyms + psyms + isyms:
         if t not in allsyms and not t.startswith("IDX:"):      # v9: an index is built from its members, never downloaded
             allsyms.append(t)
     if len(allsyms) > len(symbols):          # v7: say it clearly. Tracked stocks are part of every normal update.
         out = set(symbols)
-        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d, pivots %d). %s" % (
+        print("Tracked stocks outside the input file: %d (flags %d, watchlists %d, alerts %d, pivots %d, industries %d). %s" % (
             len(allsyms) - len(symbols), len(set(flagged) - out), len(set(wsyms) - out), len(set(asyms) - out), len(set(psyms) - out),
+            len(set(isyms) - out),
             "NOT updated now: this is a --no-fetch run." if a.no_fetch else "They are updated in every normal run, like the input file."))
     if not a.no_fetch:
         have = con.execute("SELECT v FROM meta WHERE k='history_years'").fetchone()
@@ -1789,10 +1866,13 @@ def main():
         print("Holiday clean-up FAILED: %s" % ex)
     adj_, auto_, idx = read_adjustments(), auto_adjust_on(), {}
     try:
-        idx, inotes = build_indices(con, adj_, auto_)      # v9: equal-weight indices from the IDX lists
+        idx, inotes = build_indices(con, adj_, auto_, inds=inds)    # v9: IDX lists. v10.2: and the industry groups
         issues += inotes
-        if idx:
-            print("Indices: %d (%s)" % (len(idx), ", ".join(v["name"] for v in idx.values())))
+        ni = [v["name"] for v in idx.values() if v["g"] == "idx"]
+        if ni:
+            print("Indices: %d (%s)" % (len(ni), ", ".join(ni)))
+        if len(idx) > len(ni):
+            print("Industry indices built: %d of %d" % (len(idx) - len(ni), len(inds)))
     except Exception as ex:
         print("Index build FAILED: %s" % ex)
     try:

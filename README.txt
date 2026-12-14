@@ -1,4 +1,4 @@
-CHARTVIEW v9.1  (local viewer for TradingView screener exports)
+CHARTVIEW v10.2  (local viewer for TradingView screener exports)
 
 RUN (one set of bat files per market)
   India:  india_run.bat      update data, build the page, back up, start the local server, open the browser
@@ -30,7 +30,8 @@ WHAT A NORMAL RUN DOES
 
 KEYS
   Left / Right, PageUp / PageDown  page     Home / End  first or last page
-  D W M Q  timeframe       C or Up arrow  candles       H or Down arrow  Heiken Ashi
+  D W M Q  timeframe       C  candles       H  Heiken Ashi       L  line chart (real closes)
+  Down arrow: Cand -> HA -> Line -> Cand     Up arrow: Line -> HA -> Cand -> Line   (a circle, both ways)
   1 2 3 4  EMA 10, 20, 50, 200       R  RSI spread pane     T  haDelta pane
   [ and ]  indicator pane height (all charts)               G  next grid (2x2, 3x2, 2x1, 1x1)
   V  next view: Export list, Flagged, Alerts, Indices, each watchlist     S  legend values on or off
@@ -40,7 +41,7 @@ KEYS
   The forming candle (W, M, Q) is always shown. There is no toggle.
 
 TOOLBAR
-  Row 1: D W M Q, Cand / HA, Grid, EMA menu, RSI spread, haDelta, Indicator height,
+  Row 1: D W M Q, Cand / HA / Line, Grid, EMA menu, RSI spread, haDelta, Indicator height,
          Sort, Filter, Inside Bar, status (data date, charts, flagged, filter result, alerts).
   Row 2: Export list / Flagged / Alerts / Indices, Watchlists, 52WH, ATH line, Volume menu, Values, Prev / Next, search, Issues.
 
@@ -49,11 +50,12 @@ INDICATORS
     Rail: D chart shows the weekly state, W chart the monthly state. M and Q have no rail.
   haDelta (Dan Valcu) = HA close - HA open, with SMA 3. ALWAYS on Heiken Ashi values (also on Cand charts).
     Shown with 2 decimals. Blue fill: haDelta at or above its SMA. Red fill: below.
+    Zero line: green while haDelta is above 0, red at or below 0. Width: HD_ZERO_W in template.html.
     Line colors: HD_LINE and HD_SMA in template.html (the last number of rgba() is the opacity).
   Volume menu: dry-up (grey, volume below 0.5 x SMA), climax (purple, bullish bar at 2 x SMA or more),
     SMA length 10, 20 or 50, and an optional SMA line.
   Inside Bar: high at or below the previous high and low at or above the previous low. Candles and HA each
-    use their own bars. Up inside bars blue, down inside bars amber. The current one is darker.
+    use their own bars. Up inside bars blue, down inside bars amber. The current one is darker. A Line chart shows no inside bar colors.
   Chart header: Chg (real close against the previous real close) and ADR% (daily, 20 days) follow the mouse.
     52WH badge: last close against the 52-week high, green within 5 percent.
     Hold the mouse on ADR to see the tightness ratio of that candle.
@@ -68,12 +70,13 @@ TIGHTNESS: ADR(5) / ADR(20)
 
 PIVOT LINES
   Point at a bar (any timeframe) and press P, or Alt+click the bar. A menu opens:
-    "Pivot only"                          a dashed line at the REAL high of that bar (also in HA mode)
+    "Pivot only"                          a dashed line at the REAL close of that bar (also in HA mode)
     "Pivot + alert: daily close above"    the line plus a price alert, daily close above the level
-  The line is orange (long dashes, 2 px) while the last daily close is at or below it, green when above. No label.
+  The line starts at that bar and runs to the right edge. It is orange (long dashes, 2 px) while the last daily close is
+  at or below it, green when above. No label.
   Colors, width and style: PV_WAIT, PV_UP, PV_WIDTH, PV_STYLE in template.html (search for "LINE STYLE").
-  For breakout levels, use real candles (Cand), as in your rules. On W, M and Q the level is the highest daily high
-  of that period. Up to 3 pivots per stock. P (or Alt+click) on the same bar again: remove (its alert goes too).
+  On W, M and Q the level is the last daily close of that period. A pivot on a forming W, M or Q candle follows
+  its close until the candle ends: set it on a finished candle for a fixed level. Up to 3 pivots per stock. P (or Alt+click) on the same bar again: remove (its alert goes too).
   The menu lists the pivots of the stock, each with an x to remove it.
   The level is recomputed from the data at every run, so a later price adjustment moves the line and its alert.
 
@@ -86,7 +89,7 @@ INDICES (equal weight, standard or custom)
   2. Rename the file to "IDX <name>.csv" (or .txt, .xlsx) and put it in data\lists (US: data_us\lists).
   3. Run india_run.bat. The console prints "Lists from ..." and "Indices: ...". The first run downloads the full
      history of new members once. An index needs at least 3 members with data.
-  4. Click "Indices" (row 2) or press V. One chart per index: HA or Cand, D W M Q, EMAs, RSI spread, haDelta,
+  4. Click "Indices" (row 2) or press V. One chart per index: HA, Cand or Line, D W M Q, EMAs, RSI spread, haDelta,
      pivots and alerts all work. The badge "8/12 >10W" = members whose last close is above their 10-week EMA.
   5. Sort the indices: 1 week, 1 month or 3 month % (sort menu).
   6. Click an index name to open its members. Sort them (1M %, tightness, 52WH ...), flag the best, set pivots.
@@ -111,8 +114,13 @@ FILTER (all checked rules must pass, on the last candle. One line per rule, acti
                                     the stock broke out above it and is not more than 5 or 10 percent extended
     New ATH on the latest candle    the latest candle (chosen timeframe) made a new all-time high
     While the ATH rule is on, every chart header shows the value ("ATH -3.2%" or "old ATH +2.1%").
+  52-week high: last close at most x percent below the 52-week high (-35% to 0 ... -5% to 0). While the rule is on,
+    the 52WH badge shows in every chart header, also with the 52WH button off.
   Tight: ADR(5)/ADR(20) at most x (daily, default 0.6)
   Inside bar (Heiken Ashi or Candles, timeframe), exactly x candles ago (0 = latest candle). The chart type does not change it.
+  RSI spread is above 0 or at or below 0 (timeframe, running candle on or off): the state on the latest candle
+  haDelta is above 0, at or below 0, above its SMA 3 or at or below it (timeframe): the state on the latest candle
+  No rule depends on the chart type: Cand, HA and Line show the same stocks.
   RSI spread crossed above 0 (buy) or below 0 (sell): timeframe, running candle on or off, x candles ago
   haDelta crossed above its SMA 3, crossed above 0, or both: timeframe, x candles ago (0 = latest candle).
     With both boxes ticked, both crosses must happen on the same candle.
@@ -181,6 +189,27 @@ NEW IN v9
   List files in data\lists become watchlists. "IDX ..." lists become equal-weight indices: Indices view,
     breadth badge, click an index name to open its members.
   Search finds index names in any letter case.
+
+NEW IN v10.2
+  INDUSTRIES: equal-weight industry indices, built like the IDX indices.
+    data\industries.xlsx (or .csv)   the TradingView list of industries: columns Industry and Symbol (more columns are ignored)
+    data\industry_groups.csv         TradingView industry, short name. Industries with the same short name form one group.
+                                     An industry without a short name keeps its TradingView name (the run says which).
+  Row 2: the select "Indices / Industries" (it replaces the Indices button). Click an industry name on a chart: its member
+  stocks. Choose "Industries" in the select to go back. Key V: ... Alerts, Indices, Industries, watchlists.
+  The members are tracked at every run like watchlist stocks. Both files are backed up with the data.
+  To refresh the members: download the TradingView list again, save it as data\industries.xlsx, run india_run.bat.
+  Industry symbols start with IDX:IND_ (for alerts and pivots, as on the IDX indices).
+
+NEW IN v10.1
+  Pivot lines: the level is the real CLOSE of the bar (was the high), and the line starts at that bar.
+  Pivots set earlier (and their alerts) move to the close at the next run.
+
+NEW IN v10
+  Line chart (button Line, key L): a bold teal line through the REAL closes of each candle. Color and width:
+    LN_COL, LN_WIDTH in template.html (search for "LINE CHART STYLE"). The price scale stays as on Cand, so a switch
+    does not jump. EMAs, volume, RSI spread, haDelta, pivots, ATH line, filters and sort work as on the other types.
+  Up and Down arrows cycle Cand, HA and Line. C, H and L choose a type directly.
 
 NEW IN v9.1
   ATH filter (distance from ATH, breakout above the old ATH, new ATH) with the value in the chart header, sort "ATH: closest
