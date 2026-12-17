@@ -101,6 +101,8 @@
   // Helpers (strictly plain ASCII)
   const $ = id => document.getElementById(id);
   const esc = t => String(t ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  // Keep the actual denominator (priced members for breadth, full roster for coverage).
+  const fraction = (count,total) => count + '/' + total + (total > 0 ? ' (' + Math.round(100*count/total) + '%)' : '');
   const fmt = x => (x == null ? '-' : Number(x).toFixed(2));
   const priceText = x => (x != null && x > 0 && x < 1 ? x.toFixed(4) : fmt(x));
   const fmtD = v => Number(v).toFixed(2);
@@ -788,7 +790,7 @@
     }
     let brHtml = '';
     if (ix && s.br) {
-      brHtml = '<span class="bdg' + (s.br[0] * 2 > s.br[1] ? ' up' : '') + '" title="Members above 10-week EMA">' + s.br[0] + '/' + s.br[1] + ' &gt;10W</span>';
+      brHtml = '<span class="bdg' + (s.br[0] * 2 > s.br[1] ? ' up' : '') + '" title="Members above 10-week EMA">' + fraction(...s.br) + ' &gt;10W</span>';
     }
     let alRow = '';
     if (state.view === 'alert' && (!state.focus || c.i===0)) {
@@ -813,7 +815,7 @@
         ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (['ind','ref'].includes(s.g) ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
         : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
       (s.link ? '<a class="ref-link" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(s.link)+'" target="_blank" rel="noopener" title="TradingView / '+esc(s.link)+'">'+esc(s.link.split(':')[1])+' &#8599;</a>' : '') +
-      (ix ? '<span class="meta">' + (s.g==='ref' ? s.available+'/'+s.n+' local' : s.n + ' stocks') + '</span>' :
+      (ix ? '<span class="meta">' + (s.g==='ref' ? fraction(s.available,s.n)+' local' : s.n + ' stocks') + '</span>' :
        '<button class="stock-info" data-company="'+esc(s.tv)+'" aria-label="Memberships for '+esc(s.s)+'" title="Sector, industry and memberships (Shift+I)">'+esc(s.ex)+'<span> &#8964;</span></button>') +
       '<span class="tf-tag">' + TFNAME[tf] + '</span>' +
       '<span class="hv"></span>' + whHtml + athBadge(s) + brHtml + rsHtml + '<span class="actions">' +
@@ -1303,17 +1305,17 @@
       kpiCard('52-Week Highs / Lows', '<span class="up">' + b.hi52 + '</span> / <span class="down">' + b.lo52 + '</span>', '252 trading days', splitBar(b.hi52,b.lo52));
 
     // Top rotating sectors
-    if (d.rrg_bench_label) $('ov-sec-title').textContent = 'Leading & improving (vs ' + d.rrg_bench_label + ')';
+    if (d.rrg_bench_label) $('ov-sec-title').textContent = 'Leading & improving · Weekly vs ' + d.rrg_bench_label;
     const secs = d.top_sectors || [];
     $('ov-sectors').innerHTML = secs.length
       ? '<table class="data-table"><thead><tr><th>Group</th><th>Quadrant</th><th>1W %</th><th>1M %</th><th>&gt;10W</th><th>Charts</th></tr></thead><tbody>' +
         secs.map(s =>
-          '<tr><td><b>' + esc(s.name) + '</b> <span class="muted">(' + s.n + ')</span></td>' +
+          '<tr><td><button class="stock-link" data-spotlight="'+esc(s.tv)+'" title="Spotlight this group in weekly Rotation">' + esc(s.name) + '</button> <span class="muted">(' + s.n + ') · '+groupSource(s.g)+'</span></td>' +
           '<td><span class="q-badge q-' + s.quad + '">' + s.quad + '</span></td>' +
           '<td class="' + ((s.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(s.p1w) + '</td>' +
           '<td class="' + ((s.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(s.p1m) + '</td>' +
-          '<td>' + s.br[0] + '/' + s.br[1] + '</td>' +
-          '<td><button class="btn btn-sm" data-open-rrg="' + esc(s.tv) + '">RRG</button> <button class="btn btn-sm btn-primary" data-open-group="' + esc(s.tv) + '" data-gtype="' + esc(s.g) + '" data-glist="' + esc(s.list) + '">Charts</button></td></tr>'
+          '<td>' + fraction(...s.br) + '</td>' +
+          '<td><button class="btn btn-sm" title="View members in weekly Rotation" data-open-rrg="' + esc(s.tv) + '">RRG</button> <button class="btn btn-sm btn-primary" data-open-group="' + esc(s.tv) + '" data-gtype="' + esc(s.g) + '" data-glist="' + esc(s.list) + '">Charts</button></td></tr>'
         ).join('') + '</tbody></table>'
       : '<div class="muted">Add IDX lists in data/lists or industries.xlsx in data/ to track sector rotation.</div>';
 
@@ -1337,11 +1339,26 @@
 
 
   $('b-ov-open-charts').onclick = () => { state.focus = null; state.view = 'list'; switchTab('chartview'); runQuery(false); };
-  $('b-ov-to-rrg').onclick = () => switchTab('rrg');
+  // Overview ranks the weekly custom universe, independent of the last Rotation tab.
+  const groupSource=g=>g==='idx'?'My IDX':g==='ind'?'Industry':'Market';
+  function overviewRotation(tv='') {
+    state.rrgGroup='all';
+    state.rrgTf='W';
+    state.rrgParent='';
+    state.rrgQuad='all';
+    state.rrgBench='auto';
+    $('rrg-search').value='';
+    rrgFocus.clear();
+    if(tv)rrgFocus.add(tv);
+    switchTab('rrg');
+  }
+  $('b-ov-to-rrg').onclick = () => overviewRotation();
   $('b-ov-to-setups').onclick = () => switchTab('setups');
   $('ov-sectors').addEventListener('click', e => {
+    const group=e.target.closest('[data-spotlight]');
+    if(group){overviewRotation(group.dataset.spotlight);return;}
     const rb = e.target.closest('[data-open-rrg]');
-    if (rb) { openParentInRrg(rb.dataset.openRrg); return; }
+    if (rb) { state.rrgTf='W';state.rrgGroup='all';openParentInRrg(rb.dataset.openRrg);return; }
     const b = e.target.closest('[data-open-group]'); if (!b) return;
     openGroupInChartView(b.dataset.openGroup, b.dataset.gtype, b.dataset.glist);
   });
@@ -1355,7 +1372,10 @@
     switchTab('setups');
   });
 
+  let groupReturn=null;
+  const groupTitles={major:'Major markets',Broad:'Broad market',Sector:'Sectors',Theme:'Themes',ref:'All markets',idx:'My IDX',ind:'Industries'};
   function openGroupInChartView(tv, gtype, listName) {
+    groupReturn=null;
     state.focus = null;
     if (gtype === 'ind' || gtype === 'ref') { state.view = 'mem'; state.mem = tv; }
     else { state.view = 'wl'; state.wl = listName; }
@@ -1450,9 +1470,10 @@
     if (rrgFocus.size > 0) {
       const names = [...rrgFocus].map(tv => {
         const nd = (rrgData.nodes || []).find(x => x.tv === tv);
-        return nd ? nd.name : tv.split(':')[1];
+        return nd ? nd.name + (state.rrgGroup==='all' && !inMembers?' · '+groupSource(nd.g):'') : tv.split(':')[1];
       });
       $('rrg-focus-label').textContent = 'Focused: ' + names.slice(0, 2).join(', ') + (names.length > 2 ? ' +' + (names.length - 2) : '');
+      $('rrg-focus-label').title=names.join(', ');
       const singleNode = rrgFocus.size === 1 ? (rrgData.nodes || []).find(x => x.tv === [...rrgFocus][0]) : null;
       $('b-rrg-focus-mem').style.display = (!inMembers && singleNode) ? '' : 'none';
       $('b-rrg-focus-setups').style.display = (!inMembers && singleNode) ? '' : 'none';
@@ -1497,7 +1518,7 @@
     [...rrgFocus].forEach(k => { if (!validSet.has(k)) rrgFocus.delete(k); });
     applyRrgSize();
     syncRrgToolbar();
-    renderRrgFrame();
+    renderRrgFrame(true);
   }
 
   const QUAD_RANK = { Leading: 4, Improving: 3, Weakening: 2, Lagging: 1 };
@@ -1616,9 +1637,11 @@
     const isLatest = rrgCurIdx >= rrgDates.length - 1;
     $('rrg-date-pill').textContent = activeDate ? (activeDate + (isLatest ? ' (Latest)' : '')) : 'No data';
     $('rrg-slider').value = String(rrgCurIdx);
-    syncRrgToolbar();
-
     const list = activeRrgSnapshots();
+    if($('rrg-search').value.trim()){
+      for(const tv of rrgFocus)if(!list.some(n=>n.tv===tv))rrgFocus.delete(tv);
+    }
+    syncRrgToolbar();
     $('rrg-match-count').textContent = list.length + ' shown';
     rrgLastList = list;
     drawBenchmarkStrip();
@@ -1634,15 +1657,15 @@
         : '<button class="btn btn-sm" data-rrg-drill="' + esc(n.tv) + '" title="View constituent stocks in RRG">RRG</button> ' +
           '<button class="btn btn-sm" data-rrg-setups="' + esc(n.tv) + '" data-gtype="' + esc(n.g) + '" title="Scan constituents in Setups &amp; Screens">Setups</button> ' +
           '<button class="btn btn-sm btn-primary" data-rrg-mem="' + esc(n.tv) + '" data-gtype="' + esc(n.g) + '" data-glist="' + esc(n.list) + '" title="Open constituents in ChartView">Charts</button>';
-      return '<tr class="' + rowCls + '" data-rrg-tv="' + esc(n.tv) + '">' +
-        '<td><b>' + esc(n.name) + '</b>' + (inMembers ? '' : ' <span class="muted">(' + n.n + ')</span>') + '</td>' +
+      return '<tr tabindex="-1" class="' + rowCls + '" data-rrg-tv="' + esc(n.tv) + '">' +
+        '<td><b>' + esc(n.name) + '</b>' + (inMembers ? '' : ' <span class="muted">(' + n.n + ')' + (state.rrgGroup==='all'?' · '+groupSource(n.g):'') + '</span>') + '</td>' +
         '<td><span class="q-badge q-' + n.quad + '">' + n.quad + '</span></td>' +
         '<td><b>' + n.cx.toFixed(2) + '</b></td>' +
         '<td>' + n.cy.toFixed(2) + '</td>' +
         '<td class="' + ((n.tchg || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.tchg) + '</td>' +
         '<td class="' + ((n.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1w) + '</td>' +
         '<td class="' + ((n.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1m) + '</td>' +
-        '<td>' + (inMembers ? (n.br[0] ? '<span class="up">Yes</span>' : '<span class="muted">No</span>') : (n.br[0] + '/' + n.br[1])) + '</td>' +
+        '<td>' + (inMembers ? (n.br[0] ? '<span class="up">Yes</span>' : '<span class="muted">No</span>') : fraction(...n.br)) + '</td>' +
         '<td>' + (n.med_rs != null ? n.med_rs : '-') + '</td>' +
         '<td class="rotation-cell"><span class="rotation-inline">' + actions + '</span>' +
         '<button class="btn btn-sm rotation-more" aria-label="Actions for ' + esc(n.name) + '" title="Actions for ' +
@@ -1652,12 +1675,15 @@
     // Scroll ONLY inside the table box itself (never scrolls the outer page away from the RRG chart!)
     if (scrollFocusedRow && rrgFocus.size === 1) {
       const focRow = $('rrg-tbody').querySelector('tr.focused');
-      const tw = $('rrg-table-wrap');
-      if (focRow && tw && tw.scrollHeight > tw.clientHeight + 2) {
-        const rowTop = focRow.offsetTop - 32;
-        const rowBot = focRow.offsetTop + focRow.offsetHeight;
-        if (rowTop < tw.scrollTop) tw.scrollTop = Math.max(0, rowTop);
-        else if (rowBot > tw.scrollTop + tw.clientHeight) tw.scrollTop = rowBot - tw.clientHeight;
+      // Large scrolls horizontally and Full stacks the table below the chart.
+      // scrollIntoView would also move those ancestors, taking the plot off screen.
+      if(focRow){
+        const wrap=$('rrg-table-wrap'), box=wrap.getBoundingClientRect();
+        const row=focRow.getBoundingClientRect();
+        const top=box.top+wrap.clientTop+$('rrg-thead').getBoundingClientRect().height;
+        const bottom=box.top+wrap.clientTop+wrap.clientHeight;
+        if(row.top<top)wrap.scrollTop-=Math.ceil(top-row.top);
+        else if(row.bottom>bottom)wrap.scrollTop+=Math.ceil(row.bottom-bottom);
       }
     }
   }
@@ -1675,6 +1701,7 @@
     rrgFocus.clear();
     rrgFocus.add(rrgLastList[nextIdx].tv);
     renderRrgFrame(true);
+    $('rrg-tbody').querySelector('tr.focused')?.focus({preventScroll:true});
   }
 
   // Catmull-Rom to Cubic Bezier smooth curve helper
@@ -2076,7 +2103,8 @@
       if (rrgFocus.size === 1 && rrgFocus.has(tv)) rrgFocus.clear();
       else { rrgFocus.clear(); rrgFocus.add(tv); }
     }
-    renderRrgFrame();
+    renderRrgFrame(true);
+    $('rrg-tbody').querySelector('tr.focused')?.focus({preventScroll:true});
   }
 
   // Auto-redraw RRG smoothly ONLY when wrapper size genuinely changes (>= 2px)
@@ -2302,7 +2330,18 @@
     const text=v=>'<td class="member-col"><span title="'+esc(v)+'">'+esc(v||'—')+'</span></td>';
     return text(sector)+text(industry)+'<td class="member-col"><button class="group-cell" data-company="'+esc(tv)+'" title="'+esc(title||'Stock details')+'">'+group+'</button></td>';
   }
+  let setupCursor='';
+  function markSetup(row,focus=false){
+    const body=$('setup-tbody');
+    body.querySelector('.selected')?.classList.remove('selected');
+    setupCursor=row?.dataset.setupTv||'';
+    if(!row)return;
+    row.classList.add('selected');
+    if(focus)row.focus({preventScroll:true});
+    row.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
   function renderSetupTable() {
+    const restore=$('setup-tbody').contains(document.activeElement);
     document.querySelectorAll('#setup-thead th.sortable').forEach(th => {
       const k = th.dataset.ssort;
       const on = k === state.setupSortKey;
@@ -2321,7 +2360,7 @@
 
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
-      return '<tr class="' + (r.dismissed ? 'dismissed' : '') + '">' +
+      return '<tr tabindex="-1" data-setup-tv="'+esc(r.tv)+'" class="' + (r.dismissed ? 'dismissed' : '') + '">' +
         '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" title="Open chart &middot; '+esc(r.tv)+'">'+esc(r.s)+'</button></td>' +
         membershipCells(r.tv) +
         '<td title="'+esc(r.note||'')+'"><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
@@ -2344,6 +2383,7 @@
         '</td></tr>';
     }).join('') || '<tr><td colspan="16" class="muted">No stocks found for this setup and stage.</td></tr>';
     applyColumns();
+    if(setupCursor)markSetup([...$('setup-tbody').rows].find(row=>row.dataset.setupTv===setupCursor),restore);
   }
 
   $('setup-thead').addEventListener('click', e => {
@@ -2403,6 +2443,8 @@
   $('b-setup-open-cv').onclick = () => openResults();
 
   $('setup-tbody').addEventListener('click', async e => {
+    const row=e.target.closest('[data-setup-tv]');
+    if(row&&!e.target.closest('button,a,input'))markSetup(row,true);
     const ch = e.target.closest('[data-sc-chart]');
     if (ch) {
       if (!activeResults.includes(ch.dataset.scChart)) openSingleStockInChartView(ch.dataset.scChart);
@@ -3109,6 +3151,12 @@
     const ix = e.target.closest('.idxn');
     if (ix) {
       e.stopPropagation();
+      const title=state.view==='queue'?queue.title:groupTitles[state.view];
+      if(title && (ix.dataset.mem||ix.dataset.list)){
+        const {view,sort,page,focus,layout,tf,type,mem,wl}=state;
+        groupReturn={title,child:ix.dataset.mem||ix.dataset.list,
+          parent:{view,sort,page,focus,layout,tf,type,mem,wl,flt:structuredClone(state.flt)}};
+      }
       if (ix.dataset.mem) { state.view = 'mem'; state.mem = ix.dataset.mem; state.focus = null; runQuery(false); return; }
       if (ix.dataset.list) { state.view = 'wl'; state.wl = ix.dataset.list; state.focus = null; runQuery(false); return; }
     }
@@ -3135,11 +3183,15 @@
     const market = META.market ? META.market.toUpperCase() : 'India';
     document.title = 'Chartview v16_2 | ' + market;
     $('grid-pockets').hidden=!curSyms.some(t=>!t.startsWith('IDX:'));
-    $('context').hidden = !['wl','alert','flag','setup','queue'].includes(state.view);
+    const child=state.view==='mem'?state.mem:state.view==='wl'?state.wl:null;
+    if(groupReturn && child!==groupReturn.child)groupReturn=null;
+    $('group-back').hidden=!groupReturn;
+    if(groupReturn)$('group-back').textContent='Back to '+groupReturn.title;
+    $('context').hidden = !groupReturn && !['wl','alert','flag','setup','queue'].includes(state.view);
     $('queue-back').hidden = $('queue-info').hidden = state.view !== 'queue';
     if (state.view === 'queue') {
       $('queue-back').textContent = 'Back to ' + cap(queue.from);
-      $('queue-info').textContent = queue.title + ' / ' + curSyms.length + ' stocks' + (activeFilterCount() ? ' / Chart filters active' : '');
+      $('queue-info').textContent = queue.title + ' / ' + curSyms.length + (queue.symbols[0]?.startsWith('IDX:')?' groups':' stocks') + (activeFilterCount() ? ' / Chart filters active' : '');
     }
     $('s-sort').options[0].textContent = state.view === 'setup' ? 'Setup order' : state.view === 'queue' ? cap(queue.from) + ' order' : 'Export order';
     document.querySelectorAll('#g-tf button').forEach(b => b.classList.toggle('on', !state.focus && b.dataset.tf === state.tf));
@@ -3346,10 +3398,24 @@
     if ($('company').open || $('alert-history').open || $('pockets').open || $('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
-    if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'checkbox')) return;
+    if (e.defaultPrevented || e.target.isContentEditable || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT') return;
     const k = e.key;
     if(e.shiftKey&&k.toLowerCase()==='a'){e.preventDefault();refine.log();return;}
     if (k === '?') { e.preventDefault(); $('keys').click(); return; }
+    if(state.tab==='setups'&&!$('setup-tbody').inert){
+      const body=$('setup-tbody');
+      if(k==='ArrowUp'||k==='ArrowDown'){
+        const rows=[...body.querySelectorAll('[data-setup-tv]')];
+        if(!rows.length)return;
+        e.preventDefault();
+        const i=rows.findIndex(r=>r.dataset.setupTv===setupCursor),d=k==='ArrowDown'?1:-1;
+        markSetup(rows[i<0?(d>0?0:rows.length-1):Math.max(0,Math.min(rows.length-1,i+d))],true);
+        return;
+      }
+      if(k==='Enter' && e.target.matches('tr[data-setup-tv]')){
+        e.preventDefault();e.target.querySelector('[data-sc-chart]').click();return;
+      }
+    }
     if (state.tab === 'radar' && lab.key(e)) return;
     if (state.tab === 'markets' && markets.key(e)) return;
     if (k === 'Escape') {
@@ -3555,9 +3621,9 @@
     if (e.detail && e.target.closest('button') === document.activeElement) document.activeElement.blur();
   }, true);
   const shortcuts = {
-    'Markets': [['Hover','Isolate a bar'],['Click','Lock or release'],['Left / Right','Step one session'],['Esc','Release selection']],
+    'Markets': [['Up / Down','Move through groups or members'],['Enter','Go to members / open chart'],['Esc','Return to groups or unlock'],['Hover','Isolate a bar'],['Click','Lock or release'],['Left / Right','Step one session'],['Esc','Release selection']],
     'Rotation': [['Up / Down','Spotlight a group'],['Left / Right','Step through history'],['Space','Play / pause']],
-    'Research': [['K','Record a chart in Journal'],['B','Replay a stock'],['Up / Down','Select in Radar'],['Enter','Focus Radar selection'],['Space','Compare Radar selection'],['Left / Right','Step through replay']],
+    'Research': [['Up / Down','Move through Setups'],['Enter','Chart selected setup'],['K','Record a chart in Journal'],['B','Replay a stock'],['Up / Down','Select in Radar'],['Enter','Focus Radar selection'],['Space','Compare Radar selection'],['Left / Right','Step through replay']],
     'Review': [['Space','Mark visible and advance'],['N','First unchecked symbol'],['U','Undo last review'],['J','Jump to page or stock'],['/','Find symbol'],['Left / Right','Previous / next'],['Home / End','First / last']],
     'Charts': [['D W M Q','Timeframe'],['C H L','Candles, HA, line'],['Up / Down','Cycle chart type'],['G','Cycle grid'],['F','Focus on hovered stock'],['V','Cycle views'],['Z','Maximize charts']],
     'Indicators': [['1 2 3 4','EMA 10, 20, 50, 200'],['R','RSI spread'],['T','haDelta'],['[ ]','Pane height'],['S','Values'],['I / O','Inside bars / patterns'],['Y','52-week high distance']],
@@ -3598,7 +3664,7 @@
 
   let gridBase=[], queue = {symbols:[], patterns:{}};
   const markets=window.createMarkets({
-    $,esc,fmt,fpct,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
+    $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
     context:()=>({meta:META,tab:state.tab}),
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
     charts:(rows,focus,title)=>lab.charts(rows,focus,title)
@@ -3611,6 +3677,12 @@
   };
   const patternId = s => state.view === 'queue' ? queue.patterns[s.tv] : state.view === 'setup' ? state.setupId : null;
   $('queue-back').onclick = () => switchTab(queue.from);
+  $('group-back').onclick=()=>{
+    if(!groupReturn)return;
+    Object.assign(state,groupReturn.parent);
+    groupReturn=null;
+    runQuery(true);
+  };
   const lab = window.createResearch({
     $, esc, priceText, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, switchTab,
     strength:markets.strength,

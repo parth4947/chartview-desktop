@@ -2,7 +2,7 @@
 
 Imported from preserved folders in release order. Dates reflect migration. See the original private repository for intermediate edits.
 
-- [v16_2](https://github.com/parth4947/chartview-desktop/tree/v16_2) — Log alerts, surface memberships and adjust historical prices
+- [v16_2](https://github.com/parth4947/chartview-desktop/tree/v16_2) — Compare group and constituent returns over matching sessions, navigate rankings by keyboard and return to the sector grid. Includes 65 India and US starter groups, alert history, membership details and historical price adjustments. The original migration snapshot is [a885b93](https://github.com/parth4947/chartview-desktop/commit/a885b93c2bdbaf7953ede6670e52e12aa549de94).
 - [v16](https://github.com/parth4947/chartview-desktop/tree/v16) — Add market groups, performance replay and strength analysis
 - [v15](https://github.com/parth4947/chartview-desktop/tree/v15) — Introduce Radar, historical replay and journaling
 - [v14](https://github.com/parth4947/chartview-desktop/tree/v14) — Refresh navigation and cache charts for daily review

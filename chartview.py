@@ -2774,6 +2774,14 @@ class Handler(BaseHTTPRequestHandler):
             tv=qs.get("tv","")
             if tv not in eng.idx_data:
                 return self._send_json(404,{"error":"Unknown group"})
+            if "start" in qs or "end" in qs:
+                try:
+                    start, end = (date.fromisoformat(qs[k]) for k in ("start", "end"))
+                    if start >= end:
+                        raise ValueError
+                except (KeyError, ValueError):
+                    return self._send_json(400, {"error": "Invalid window"})
+                return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat()))
             return self._send_json(200,eng.library.members(tv))
 
         if path == "/api/overview":

@@ -1,7 +1,7 @@
 /* All calculations below use exact common trading dates and stored real closes. */
 window.createMarkets = function createMarkets(host) {
   'use strict';
-  const {$,esc,fmt,fpct,toast,downloadTxt,context,charts}=host;
+  const {$,esc,fmt,fpct,fraction,toast,downloadTxt,context,charts}=host;
   const root=$('tab-markets'), modal=$('pockets');
   const types={major:'Major',Broad:'Broad market',Sector:'Sectors',Theme:'Themes',ref:'All markets',idx:'My IDX',ind:'Industries'};
   // Keys are stable across dates, rank changes, subsets, and saved views.
@@ -109,7 +109,7 @@ window.createMarkets = function createMarkets(host) {
   };
   function stop(){clearInterval(timer);timer=null;if($('perf-play'))$('perf-play').innerHTML=paused;}
   function show(tab){
-    stop();token++;hover=pointer=lastDay="";
+    clearTimeout(memberTimer);windows.clear();stop();token++;hover=pointer=lastDay="";
     if(tab!=='markets')return;
     components.clear();
     load();
@@ -137,9 +137,9 @@ window.createMarkets = function createMarkets(host) {
         '<label><input type="number" id="perf-span" min="1" max="'+(data.dates.length-1)+'" value="'+cfg.span+'"> sessions</label>'+
         '<span class="lab-spacer"></span>'+tabs('measure',{return:'Price return',relative:'vs '+data.reference.name},cfg.rank)+
         '<label>From <input type="date" id="perf-start"></label><label>To <input type="date" id="perf-end"></label></div>'+
-        '<div class="market-main"><div class="market-left"><div class="market-summary" id="perf-stats"></div><div id="bar-tools"><div id="focus-line" hidden></div><label>Color by <select id="perf-colors"><option value="series">Series</option><option value="sign">Gain / loss</option></select></label></div><div id="market-viz"></div>'+
+        '<div class="market-main"><div class="market-left"><div class="market-summary" id="perf-stats"></div><div id="bar-tools"><div id="focus-line" hidden></div><label>Color by <select id="perf-colors"><option value="series">Series</option><option value="sign">Gain / loss</option></select></label></div><div id="market-viz" tabindex="0" aria-label="Market groups"></div>'+
         '<div class="m-time">'+button('perf-play',paused)+button('perf-left','&larr;','','One session earlier')+
-        '<input aria-label="End session" id="perf-slider" type="range">'+button('perf-right','&rarr;','','One session later')+button('perf-last','Latest')+'</div></div><aside id="market-detail"></aside></div>';
+        '<input aria-label="End session" id="perf-slider" type="range">'+button('perf-right','&rarr;','','One session later')+button('perf-last','Latest')+'</div></div><aside id="market-detail" tabindex="0" aria-label="Constituents"></aside></div>';
       $('perf-colors').value=cfg.colors;
       $('perf-colors').onchange=e=>{cfg.colors=e.target.value;draw();e.target.blur();};
       $('perf-find').oninput=e=>{cfg.q=e.target.value;active='';draw();};
@@ -222,6 +222,7 @@ window.createMarkets = function createMarkets(host) {
       }
     }
     highlight();
+    if(cfg.mode==='table' && document.activeElement!==$('perf-find'))viz.querySelector('tr.selected')?.scrollIntoView({block:'nearest',inline:'nearest'});
     if(focused())follow(viz,oldBox);
     save();
   }
@@ -261,25 +262,85 @@ window.createMarkets = function createMarkets(host) {
     return '<svg viewBox="0 0 300 116" class="spark '+hue(g.ret)+'" aria-label="Closing prices for the selected interval"><path d="'+path+'L300 115H0Z" fill="currentColor" opacity=".07"/>'+
       '<path d="M0 '+y(vals[0])+'h300" stroke="#889cb1" stroke-dasharray="3 4"/><path d="'+path+'" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
   }
+  let memberTv='', ownerTv='', memberTimer, order='value', direction=-1;
+  const windows=new Map();
+  function selectRow(row, focus=true){
+    if(!row)return;
+    const box=$('market-detail');
+    box.querySelector('.member-selected')?.classList.remove('member-selected');
+    memberTv=row.dataset.member;
+    row.classList.add('member-selected');
+    if(focus)box.focus({preventScroll:true});
+    row.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
   function detail(g,j){
     const side=$('market-detail');
+    clearTimeout(memberTimer);
+
     if(!g){side.innerHTML='';return;}
-    const i=j-cfg.span;
+    if(ownerTv!==g.tv){ownerTv=g.tv;memberTv='';side.scrollTop=0;}
+    const i=j-cfg.span, start=data.dates[i], end=data.dates[j], relative=cfg.rank==='relative';
+    const unit=relative?' pp':'%', bench=spanPct(data.reference,i,j);
     side.innerHTML='<div class="m-sheet"><div class="m-kicker">'+esc(g.kind || (g.g==='idx'?'My IDX':'Industry'))+' &nbsp; / &nbsp; '+tvLink(g)+
       '<button id="pin-series" title="Toggle pinned" aria-label="Pin series">'+(cfg.favorites.includes(g.tv)?'&#9733;':'&#9734;')+'</button></div>'+
-      '<h2>'+dot(g)+esc(g.name)+'</h2><div class="m-price">'+fmt(g.values[j])+' <strong class="'+hue(g.ret)+'">'+signed(g.ret)+'</strong></div>'+
-      spark(g,j)+'<div class="m-dates"><span>'+data.dates[i]+'</span><span>'+data.dates[j]+'</span></div>'+
-      '<div class="m-spread">vs '+esc(data.reference.name)+' <b class="'+hue(g.diff)+'">'+signed(g.diff,' pp')+'</b></div>'+
-      '<div class="m-actions">'+button('series-chart','Chart','btn-primary')+button('series-rrg','Member RRG')+button('series-scan','Setups')+'</div>'+
-      '<div class="m-roster"><b>Current components</b><span>'+g.covered+' / '+g.n+' local</span></div>'+
-      '<p class="m-caption">'+esc(g.source||'User list')+(g.checked?' / checked '+esc(g.checked):'')+'</p>'+
+      '<h2>'+dot(g)+esc(g.name)+'</h2><div class="m-price">'+fmt(g.values[j])+' <strong class="'+hue(g.period)+'">'+signed(g.period,unit)+'</strong></div>'+
+      '<div class="m-dates">'+start+' &rarr; '+end+'<span>'+cfg.span+' sessions</span></div>'+
+      '<div class="m-roster"><b>Members ('+g.n+')</b><span id="member-count">'+fraction(g.covered,g.n)+' local</span></div>'+
+      '<div id="member-grid" aria-label="Current members"><div class="m-caption" role="status">Loading returns…</div></div>'+
       '<div class="m-actions">'+button('local-members','Local charts')+button('all-members','View all')+'</div>'+
-      '<div class="m-preview" id="member-preview"></div><p class="m-caption">Price history ends '+esc(g.last)+'. Membership and chart links use the latest snapshot.</p></div>';
+      '<div class="m-actions">'+button('series-chart','Chart','btn-primary')+button('series-rrg','Member RRG')+button('series-scan','Setups')+'</div>'+
+      spark(g,j)+'<div class="m-spread">vs '+esc(data.reference.name)+' <b class="'+hue(g.diff)+'">'+signed(g.diff,' pp')+'</b></div>'+
+      '<p class="m-caption">'+esc(g.source||'User list')+(g.checked?' / checked '+esc(g.checked):'')+'. Current membership and RS. Price history ends '+esc(g.last)+'.</p></div>';
     $('local-members').disabled=$('series-rrg').disabled=$('series-scan').disabled=!g.covered;
-    members(g).then(m=>{
-      if((focused()||active)!==g.tv || !$('member-preview'))return;
-      $('member-preview').innerHTML=m.covered.slice(0,15).map(t=>'<button data-stock="'+esc(t)+'">'+esc(t.split(':')[1])+'</button>').join('');
-    }).catch(()=>{});
+    const grid=$('member-grid'),ticket=token;
+    if(!g.n){grid.textContent='No constituents in this group.';return;}
+    const key=[g.tv,start,end].join('|');
+    function paint(m){
+      if(!root.contains(grid) || token!==ticket)return;
+      if(!m.symbols.length){grid.textContent='No constituents in this group.';return;}
+      const rows=m.symbols.map(tv=>{
+        const [a,b,rs]=m.prices[tv]||[];
+        const ret=a>0&&b>0?(b/a-1)*100:null;
+        const value=relative?(ret==null||bench==null?null:ret-bench):ret;
+        return {tv,name:tv.split(':').pop(),rs,value,ret,local:!!m.prices[tv]};
+      });
+      rows.sort((a,b)=>{
+        const x=a[order],y=b[order];
+        if(x==null||y==null)return (x==null)-(y==null);
+        return direction*(typeof x==='string'?x.localeCompare(y):x-y);
+      });
+      const up=rows.filter(r=>r.ret>0).length, down=rows.filter(r=>r.ret<0).length;
+      $('member-count').innerHTML='<b class="up">↑ '+up+'</b> &nbsp; <b class="dn">↓ '+down+'</b> &nbsp; '+fraction(g.covered,g.n)+' local';
+      const cols=[['name','Stock'],['rs','RS now'],['value',relative?'vs bench':(shortDates[spans.indexOf(cfg.span)]||cfg.span+'D')]];
+      grid.innerHTML='<table class="member-table"><thead><tr>'+cols.map(([k,t])=>'<th><button data-member-sort="'+k+'">'+t+(order===k?(direction===1?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr></thead><tbody>'+
+        rows.map(r=>'<tr data-member="'+esc(r.tv)+'" title="'+esc(r.tv)+(r.local?r.value==null?' · Missing window endpoint':'':' · No local chart')+'"><td>'+
+        (r.local?'<button data-stock="'+esc(r.tv)+'">'+esc(r.name)+'</button>':esc(r.name))+'</td><td>'+(r.rs??'—')+'</td><td class="'+hue(r.value)+'">'+(r.value==null?'—':signed(r.value,unit))+'</td></tr>').join('')+'</tbody></table>';
+      grid.scrollTop=0;
+      if(rows.some(r=>r.value==null))grid.insertAdjacentHTML('afterbegin','<div class="m-caption">— '+(g.covered?'Missing start or end price':'No local prices')+'</div>');
+      grid.querySelector('thead').onclick=e=>{
+        const k=e.target.closest('button')?.dataset.memberSort;
+        if(!k)return;
+        direction=k===order?-direction:k==='name'?1:-1;order=k;
+        side.focus({preventScroll:true});paint(m);
+      };
+      if(memberTv)selectRow([...grid.querySelectorAll('[data-member]')].find(r=>r.dataset.member===memberTv),false);
+      else if(document.activeElement===side)selectRow(grid.querySelector('[data-member]'),false);
+    }
+    function request(){
+      let job=windows.get(key);
+      if(!job){
+        job=fetch('/api/components?'+new URLSearchParams({tv:g.tv,start,end}))
+          .then(res=>{if(!res.ok)throw Error();return res.json();});
+        if(windows.size>=40)windows.delete(windows.keys().next().value);
+        windows.set(key,job);
+      }
+      job.then(paint).catch(()=>{
+        if(windows.get(key)===job)windows.delete(key);
+        if(grid.isConnected)grid.innerHTML='Could not load returns. '+button('member-retry','Retry');
+      });
+    }
+    if(windows.has(key))request();
+    else memberTimer=setTimeout(request,hover?125:35);
   }
   async function members(g){
     if(!components.has(g.tv))components.set(g.tv,(async()=>{
@@ -292,7 +353,7 @@ window.createMarkets = function createMarkets(host) {
   const chartRows=(syms,focus,title)=>charts(syms.map(tv=>({tv})),focus,title);
   function roster(g,m){
     const have=new Set(m.covered);
-    modal.innerHTML='<div class="study-head"><div><h2>'+esc(g.name)+'</h2><span>'+m.covered.length+' local of '+m.symbols.length+' / '+esc(m.source)+'</span></div><div class="lab-spacer"></div>'+button('p-close','Close <kbd>Esc</kbd>')+'</div>'+
+    modal.innerHTML='<div class="study-head"><div><h2>'+esc(g.name)+'</h2><span>'+fraction(m.covered.length,m.symbols.length)+' local'+' / '+esc(m.source)+'</span></div><div class="lab-spacer"></div>'+button('p-close','Close <kbd>Esc</kbd>')+'</div>'+
       '<div class="lab-tools"><input type="search" placeholder="Find component" id="m-find"><span class="lab-spacer"></span>'+button('m-export','Export tickers')+button('m-view','Local charts','btn-primary')+'</div><div id="m-members"></div>';
     modal.classList.add('roster');
     modal.showModal();
@@ -305,6 +366,8 @@ window.createMarkets = function createMarkets(host) {
     $('p-close').onclick=()=>modal.close();
   }
   root.onclick=async e=>{
+    const row=e.target.closest('[data-member]');
+    if(row && !e.target.closest('button')){selectRow(row);return;}
     const el=e.target.closest('button,[data-series],[data-order]');
     if(!el)return;
     const d=el.dataset;
@@ -315,6 +378,7 @@ window.createMarkets = function createMarkets(host) {
       el.textContent='Pause';return;
     }
     stop();
+    if(el.id==='member-retry'){detail(sorted.find(s=>s.tv===active),endIndex());return;}
     if(el.id==='clear-focus'){clearFocus();return;}
     if(d.family){locked=hover='';cfg.group=d.family;cfg.only=false;cfg.q='';cfg.day=null;active='';fetchSeries();return;}
     if(d.window){setSpan(+d.window);return;}
@@ -323,6 +387,7 @@ window.createMarkets = function createMarkets(host) {
     if(d.order){cfg.dir=cfg.sort===d.order?-cfg.dir:d.order==='name'?1:-1;cfg.sort=d.order;draw();return;}
     if(d.series){
       active=d.series;hover='';
+      $('market-viz').focus({preventScroll:true});
       if(cfg.mode==='table'){locked='';draw();}
       else{locked=locked===active?'':active;highlight();}
       return;
@@ -346,7 +411,38 @@ window.createMarkets = function createMarkets(host) {
   };
   function key(e){
     if(!data || !$('perf-slider') || e.target.tagName==='INPUT')return false;
-    if(e.key==='Escape'&&focused()){stop();clearFocus();}
+    const side=$('market-detail'),viz=$('market-viz');
+    const inSide=side.contains(e.target);
+    if(e.key==='ArrowUp'||e.key==='ArrowDown'){
+      stop();
+      const step=e.key==='ArrowDown'?1:-1;
+      if(inSide){
+        const all=[...side.querySelectorAll('[data-member]')];
+        const at=all.findIndex(r=>r.dataset.member===memberTv);
+        selectRow(all[at<0?(step>0?0:all.length-1):Math.max(0,Math.min(all.length-1,at+step))]);
+      }else{
+        const all=[...viz.querySelectorAll('[data-series]')];
+        const at=all.findIndex(r=>r.dataset.series===(focused()||active));
+        const row=all[Math.max(0,Math.min(all.length-1,at+step))];
+        if(row){
+          hover='';active=row.dataset.series;locked=cfg.mode==='bars'?active:'';
+          viz.focus({preventScroll:true});
+          if(locked){highlight();follow(viz,null);}
+          else{
+            viz.querySelector('tr.selected')?.classList.remove('selected');
+            row.classList.add('selected');row.scrollIntoView({block:'nearest',inline:'nearest'});highlight();
+          }
+        }
+      }
+    }
+    else if(e.key==='Enter' && e.target===viz){side.focus({preventScroll:true});selectRow(side.querySelector('.member-selected')||side.querySelector('[data-member]'));}
+    else if(e.key==='Escape' && inSide)viz.focus();
+    else if(e.key==='Enter' && e.target===side){
+      const row=side.querySelector('.member-selected');
+      if(row?.querySelector('button'))row.querySelector('button').click();
+      else if(row)toast('No local chart for this member.');
+    }
+    else if(e.key==='Escape'&&focused()){stop();clearFocus();}
     else if(e.key==='ArrowLeft'||e.key==='ArrowRight'){stop();move(endIndex()+(e.key==='ArrowLeft'?-1:1));}
     else if(e.key===' ' && e.target.tagName!=='BUTTON')$('perf-play').click();
     else return false;
@@ -422,6 +518,18 @@ window.createMarkets = function createMarkets(host) {
       paint();
     }catch(e){modal.innerHTML='<div class="lab-empty">'+esc(e.message)+' / Esc to close</div>';}
   }
+  modal.addEventListener('keydown',e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest('input,textarea,select,[contenteditable]')||!['ArrowUp','ArrowDown'].includes(e.key))return;
+    const selector=modal.classList.contains('roster')?'#m-members button:enabled':e.target.closest('#p-side')?'[data-match]':'[data-pickgroup]';
+    const rows=[...modal.querySelectorAll(selector)];
+    if(!rows.length)return;
+    e.preventDefault();
+    const i=rows.findIndex(r=>r.matches(':focus,.selected')),d=e.key==='ArrowUp'?-1:1;
+    const row=rows[i<0?(d>0?0:rows.length-1):Math.max(0,Math.min(rows.length-1,i+d))];
+    if(row.dataset.pickgroup)row.click();
+    else row.focus();
+    row.scrollIntoView({block:'nearest'});
+  });
   modal.addEventListener('close',()=>{modal.onclick=null;});
   return {show,key,strength};
 };

@@ -199,7 +199,7 @@ window.createResearch = function createResearch(host) {
     $('rad-head').innerHTML='<tr><th></th>'+columns.map(([k,t],i)=>'<th title="'+tips[i]+'" '+(k?'data-sort="'+k+'"':'')+' class="'+(k===filters.sort?'sorted':'')+'">'+t+(k===filters.sort?(filters.direction===1?' &#8593;':' &#8595;'):'')+'</th>').join('')+extra+'</tr>';
     $('rad-body').innerHTML=rows.slice(offset,offset+limit).map((r,i)=>{
       const h=r.main, stale=r.last_day!==context().meta.asof;
-      return '<tr data-i="'+(i+offset)+'" class="'+(r.tv===current?'chosen':'')+'"><td><input aria-label="Compare '+esc(r.s)+'" type="checkbox" data-check="'+esc(r.tv)+'" '+(selected.includes(r.tv)?'checked':'')+'></td>'+
+      return '<tr tabindex="-1" data-i="'+(i+offset)+'" class="'+(r.tv===current?'chosen':'')+'"><td><input aria-label="Compare '+esc(r.s)+'" type="checkbox" data-check="'+esc(r.tv)+'" '+(selected.includes(r.tv)?'checked':'')+'></td>'+
         '<td><b>'+esc(r.s)+'</b><small title="'+esc(r.group)+'">'+esc(stale?'As of '+r.last_day:expanded?r.tv.split(':')[0]:r.group || r.tv.split(':')[0])+'</small></td>'+
         '<td>'+money(r.last)+'</td><td class="'+color(r.chg)+'">'+fpct(r.chg)+'</td><td><b class="'+(r.rs>=80?'strong-rs':'')+'">'+(r.rs??'-')+'</b></td><td>'+(r.rs3m??'-')+'</td><td class="'+color(r.rs_chg)+'">'+sign(r.rs_chg)+'</td><td>'+lights(r)+'</td><td>'+fmt(r.tight)+'</td>'+
         '<td>'+(h?'<span class="hit-label">'+esc(label(h.id))+'</span>'+(r.count>1?' <b class="more-hits">+'+(r.count-1)+'</b>':'')+'<small class="stage-'+esc(h.stage)+'">'+(changed(h)?esc(cap(h.previous))+' &rarr; ':'')+esc(cap(h.stage))+'</small>':'-')+
@@ -236,7 +236,9 @@ window.createResearch = function createResearch(host) {
       radar.querySelector('[data-i="'+i+'"]')?.classList.add('chosen');
       inspect();
     }
-    radar.querySelector('.chosen')?.scrollIntoView({block:'nearest'});
+    const chosen=radar.querySelector('.chosen');
+    chosen?.focus({preventScroll:true});
+    chosen?.scrollIntoView({block:'nearest',inline:'nearest'});
   }
 
   function newPlot(el) {

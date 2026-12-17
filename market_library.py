@@ -1,5 +1,6 @@
 """Keep exchange price series independent of the user's equal-weight groups."""
 from collections import defaultdict
+from contextlib import closing
 from datetime import date
 from statistics import median
 import pandas as pd
@@ -173,6 +174,38 @@ class MarketLibrary:
         syms=g["mem"]
         return {"name":g["name"],"symbols":syms,"covered":[t for t in syms if t in self.engine.summaries],
                 "source":g.get("source","Local equal-weight basket"),"checked":g.get("checked","")}
+
+    def member_window(self, tv, start, end):
+        """Exact session closes on the chart price basis. Never substitute nearby dates."""
+        eng = self.engine
+        result = self.members(tv)
+        records = {}
+        adj = eng.read_adjustments()
+        for supplemental in (False, True):
+            symbols = [s for s in result["covered"] if (s in eng.extra_symbols) == supplemental]
+            if not symbols:
+                continue
+            owner = eng.supplement if supplemental else eng
+            auto = owner.auto_adjust_on()
+            with closing(owner.open_db()) as db:
+                for symbol in symbols:
+                    if auto or symbol in adj or symbol in owner.verified_prices:
+                        # Corporate actions may depend on dates outside the requested window.
+                        frame, _ = owner.load_prices_df(db, symbol, adj, auto)
+                        prices = {} if frame is None else {
+                            day: frame.at[pd.Timestamp(day), "c"] for day in (start, end)
+                            if pd.Timestamp(day) in frame.index
+                        }
+                    else:
+                        prices = dict(db.execute(
+                            "SELECT d,c FROM daily WHERE sym=? AND d IN (?,?)",
+                            (symbol, start, end)))
+                    def close(day):
+                        value = prices.get(day)
+                        return round(float(value), 5) if pd.notna(value) and value > 0 else None
+                    records[symbol] = [close(start), close(end), eng.summaries.get(symbol, {}).get("rs")]
+        result["prices"] = records
+        return result
 
     def pockets(self,body):
         eng=self.engine

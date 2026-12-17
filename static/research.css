@@ -3,7 +3,7 @@
 .cv-note{background:none;border:0;cursor:pointer;color:#63809b;display:inline-flex;align-items:center}
 .cv-note .ico{width:14px;height:14px}
 .cv-note:hover{color:var(--accent)}
-#queue-back{color:var(--accent)}
+#queue-back,#group-back{color:var(--accent)}
 .lab{background:#fff; color:var(--fg);font-variant-numeric:tabular-nums}
 .lab :is(h2,h3){font-size:19px;line-height:1.25;font-weight:660;letter-spacing:-.45px}
 .lab h3{font-size:17px}

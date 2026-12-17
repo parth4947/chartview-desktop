@@ -109,3 +109,22 @@
   #market-detail .spark{max-height:88px}
   #market-detail .m-actions,#market-detail .m-spread{margin-block:7px}
 }
+
+/* The stock list scrolls separately from the ranked groups and the time controls. */
+#market-detail .m-sheet{padding:10px 12px}
+#market-detail .m-price{margin:4px 0}
+#market-detail .m-roster{margin-top:8px;padding-top:8px}
+#market-detail .m-actions{margin:7px 0}
+#member-grid{max-height:clamp(165px,32vh,450px);overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.member-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
+.member-table :is(th,td){text-align:right;padding:6px 5px;border-bottom:1px solid var(--border);white-space:nowrap}
+.member-table :is(th,td):first-child{text-align:left;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+.member-table th{position:sticky;top:0;background:#f1f5fa;color:#52677d;z-index:1}
+.member-table button{padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
+.member-table td button{color:var(--accent);font-weight:600}
+.member-table td button:hover{text-decoration:underline}
+.member-table tr:hover,#setup-tbody tr[data-setup-tv]:hover{background:#f1f6ff;cursor:pointer}
+.member-table tr.member-selected,#setup-tbody tr.selected{background:#e5f1ff;box-shadow:inset 3px 0 var(--accent)}
+.member-table tr,.perf-table tr,.p-table tr,#rrg-tbody tr,#rad-body tr,#setup-tbody tr{scroll-margin-top:38px}
+:is(#market-viz,#market-detail,#setup-tbody tr,#rrg-tbody tr,#rad-body tr):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:850px){#member-grid{max-height:45vh}}
