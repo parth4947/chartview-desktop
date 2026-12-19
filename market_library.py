@@ -1,14 +1,16 @@
 """Keep exchange price series independent of the user's equal-weight groups."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import date
 from statistics import median
+import numpy as np
 import pandas as pd
 import hashlib
 import sqlite3
 import json
 
-from indicators import compute_symbol
+from indicators import (avwap_anchor, avwap_daily, compute_symbol, ema_array,
+                        period_rows, resample_ohlcv, weekly_swing_high)
 from market_sources import read_book, refresh_prices
 
 
@@ -89,7 +91,6 @@ class MarketLibrary:
             if industry:self.industries[tv]=industry
         # Optional local estimates for stocks outside provider classifications.
         # Only use industries with at least three labels and a clear majority.
-        from collections import Counter
         votes=defaultdict(Counter)
         for tv,sector in self.sectors.items():
             if tv in self.industries:votes[self.industries[tv]][sector]+=1
@@ -177,19 +178,34 @@ class MarketLibrary:
 
     def member_window(self, tv, start, end):
         """Exact session closes on the chart price basis. Never substitute nearby dates."""
-        eng = self.engine
         result = self.members(tv)
+        result["prices"] = self._window_prices(result["covered"], start, end)
+        return result
+
+    def matrix(self, group, start, end):
+        """Read overlapping constituents just once for the entire category."""
+        eng = self.engine
+        groups = {tv: g["mem"] for tv, g in eng.idx_data.items() if in_set(g, group)}
+        covered = dict.fromkeys(s for members in groups.values() for s in members if s in eng.summaries)
+        return {"members": groups, "prices": self._window_prices(covered, start, end)}
+
+    def _window_prices(self, covered, start, end):
+        eng = self.engine
         records = {}
         adj = eng.read_adjustments()
         for supplemental in (False, True):
-            symbols = [s for s in result["covered"] if (s in eng.extra_symbols) == supplemental]
+            symbols = [s for s in covered if (s in eng.extra_symbols) == supplemental]
             if not symbols:
                 continue
             owner = eng.supplement if supplemental else eng
             auto = owner.auto_adjust_on()
             with closing(owner.open_db()) as db:
                 for symbol in symbols:
-                    if auto or symbol in adj or symbol in owner.verified_prices:
+                    # Verified corrections affect only closes strictly before the boundary.
+                    # Recent cross-sections can often skip loading years of corrected history.
+                    rules = owner.verified_prices.get(symbol, [])
+                    needs_history = not isinstance(rules, list) or any(start < r[0] for r in rules)
+                    if auto or symbol in adj or needs_history:
                         # Corporate actions may depend on dates outside the requested window.
                         frame, _ = owner.load_prices_df(db, symbol, adj, auto)
                         prices = {} if frame is None else {
@@ -204,8 +220,98 @@ class MarketLibrary:
                         value = prices.get(day)
                         return round(float(value), 5) if pd.notna(value) and value > 0 else None
                     records[symbol] = [close(start), close(end), eng.summaries.get(symbol, {}).get("rs")]
-        result["prices"] = records
-        return result
+        return records
+
+    @staticmethod
+    def _swing_reference(frame, ends=None):
+        """Daily OHLC4 weighted from the peak week. Independent of scanner qualification."""
+        _, starts, _ = period_rows(frame.index, "W")
+        highs = np.maximum.reduceat(frame["h"].to_numpy(), starts)
+        peak = weekly_swing_high(highs)
+        if peak is None:
+            return None, None
+        i0 = avwap_anchor(frame, "W", frame.index[starts[peak]], "hi")
+        if i0 is None or not (frame["v"].iloc[i0:] > 0).any():
+            return None, None
+        av = avwap_daily(frame, i0)
+        return frame.index[i0].date().isoformat(), av if ends is None else av[ends]
+
+    def matrix_lines(self, symbols, end, tf, avwap=False):
+        """Return at most 60 real closes per visible tile, including a partial week/month."""
+        eng = self.engine
+        adj = eng.read_adjustments()
+        day = end.isoformat()
+        lines = {}
+        # Daily is unique by (symbol, date). These bounds also cover thinly traded stocks.
+        limit = 60 * {"D": 1, "W": 7, "M": 31}[tf]
+        # Even the daily view needs the complete 24-week anchor window.
+        if avwap:
+            limit = max(limit, 24 * 7)
+        for supplemental in (False, True):
+            batch = [s for s in dict.fromkeys(symbols) if s in eng.summaries
+                     and (s in eng.extra_symbols) == supplemental and s not in eng.idx_data]
+            if not batch:
+                continue
+            owner = eng.supplement if supplemental else eng
+            auto = owner.auto_adjust_on()
+            with closing(owner.open_db()) as db:
+                for tv in batch:
+                    if auto or tv in adj or tv in owner.verified_prices:
+                        frame, _ = owner.load_prices_df(db, tv, adj, auto)
+                        if frame is None:
+                            continue
+                        frame = frame.loc[:day]
+                    else:
+                        columns = "d,o,h,l,c,v" if avwap else "d,c"
+                        rows = db.execute(f"SELECT {columns} FROM daily WHERE sym=? AND d<=? "
+                                          "ORDER BY d DESC LIMIT ?", (tv, day, limit)).fetchall()
+                        if not rows or rows[0][0] != day:
+                            continue
+                        frame = pd.DataFrame(rows[::-1], columns=columns.split(","))
+                        frame.index = pd.DatetimeIndex(frame.pop("d"))
+                    if frame.empty or frame.index[-1].date() != end:
+                        continue
+                    ends = None if tf == "D" else period_rows(frame.index, tf)[2]
+                    series = frame["c"] if ends is None else frame["c"].iloc[ends]
+                    closes = [round(float(v), 5) if pd.notna(v) and v > 0 else None
+                              for v in series.tail(60)]
+                    if avwap:
+                        _, av = self._swing_reference(frame, ends)
+                        lines[tv] = {"closes": closes, "avwap": None if av is None else
+                                     [round(float(v), 6) if pd.notna(v) else None for v in av[-60:]]}
+                    else:
+                        lines[tv] = closes
+        return lines
+
+    def preview(self, tv, end, tf):
+        """Apply chart corrections first, then cut off replay before building period candles."""
+        eng = self.engine
+        owner = eng.supplement if tv in eng.extra_symbols else eng
+        with closing(owner.open_db()) as db:
+            frame, _ = owner.load_prices_df(db, tv, eng.read_adjustments())
+        if frame is None:
+            return None
+        frame = frame.loc[:end.isoformat()]
+        if frame.empty:
+            return None
+        bars, _, _, ends, _ = resample_ohlcv(frame, tf, end)
+        closes = bars["c"].to_numpy(dtype=float)
+        overlays = {"ema10": ema_array(closes, 10), "ema20": ema_array(closes, 20)}
+        last = frame.index[-1].date().isoformat()
+        anchor = None
+        # Group volume is not comparable across providers and synthetic baskets.
+        if tv not in eng.idx_data:
+            anchor, av = self._swing_reference(frame, ends)
+            if av is not None:
+                overlays["avwap"] = av
+        # Slice all series together after full-history calculations.
+        bars = bars[["o", "h", "l", "c", "v"]].fillna({"v": 0}).tail(96)
+        keep = bars.notna().all(axis=1).to_numpy()
+        return {"last": last, "anchor": anchor,
+                "lines": {name: [round(float(v), 6) if pd.notna(v) else None
+                                 for v in values[-96:][keep]] for name, values in overlays.items()},
+                "bars": [[day.date().isoformat(), *map(float, row)]
+                         for day, *row in bars[keep].itertuples(name=None)]}
 
     def pockets(self,body):
         eng=self.engine
@@ -216,19 +322,66 @@ class MarketLibrary:
             base={t for t in body.get("base",[]) if t in eng.summaries and not t.startswith(("IDX:","BENCH:"))}
         matched=list(dict.fromkeys(t for t in body.get("symbols",[]) if t in base))
         matchset=set(matched)
-        def segment(name,members,tv=None):
-            pool=base.intersection(members)
+        # Snapshots keep setup stages, not arbitrary search terms or Radar filters.
+        # Only compare a reproducible screen, using today's scope and dismissals.
+        previous = None
+        before = {}
+        prior_hits = set()
+        dates = []
+        common = set()
+        baseline_change = None
+        setup, stage = body.get("setup"), body.get("stage", "all")
+        if setup and eng.market_asof:
+            muted = set(eng.read_dismissed().get(setup, []))
+            def passes(value):
+                return value is not None and (stage == "all" or value == stage)
+            expected = {tv for tv in base - muted
+                        if passes(eng.summaries[tv].get("setups", {}).get(setup, {}).get("stage"))}
+            if expected == matchset:
+                with eng.research.store() as db:
+                    dates = [r[0] for r in db.execute("SELECT day FROM snapshots WHERE day < ? ORDER BY day DESC",
+                                                      (eng.market_asof,))]
+                    day = body.get("compare")
+                    if day not in dates:
+                        day = dates[0] if dates else None
+                    row = db.execute("SELECT day,data FROM snapshots WHERE day=?", (day,)).fetchone()
+                if row:
+                    previous, snapshot = row
+                    before = json.loads(snapshot)
+                    common = {tv for tv in base if tv in before and eng.summaries[tv].get("last_day")==eng.market_asof}
+                    prior_hits = {tv for tv in common - muted if passes(before[tv].get(setup))}
+                    if common:
+                        baseline_change = (len(common & matchset) - len(prior_hits)) / len(common)
+
+        def segment(name,members,tv=None,category=None):
+            roster=set(members)
+            pool=base.intersection(roster)
             hits=[t for t in matched if t in pool]
-            return dict(name=name,tv=tv,hits=hits,n=len(pool))
+            paired = pool & common
+            return dict(name=name,tv=tv,hits=hits,n=len(pool),total=len(roster),category=category,
+                        common=len(paired),current=len(paired & matchset),
+                        prior=len(paired & prior_hits) if paired else None)
         result={}
         for kind,lookup in (("sector",self.sectors),("expanded",{**self.sectors,**self.estimated}),("industry",self.industries)):
             grouped=defaultdict(list)
-            for tv in base:
-                if tv in lookup:grouped[lookup[tv]].append(tv)
-            result[kind]=[segment(k,v) for k,v in grouped.items()]
+            for tv,label in lookup.items():
+                grouped[label].append(tv)
+            # Count the entire known roster, including unpriced symbols. US provider
+            # classifications use bare tickers, so normalize exchange prefixes first.
+            key = code if self.us else lambda tv: tv
+            if kind == "industry":
+                known = dict(self.book["industry"])
+                known.update({key(tv):label for tv,label in self.raw_industry.items()})
+            else:
+                known = {tv:label.replace("Oil Gas &","Oil, Gas &").replace("Media Entertainment","Media, Entertainment")
+                         for tv,label in self.book["sector"].items()}
+            known.update({key(tv):label for tv,label in lookup.items()})
+            totals = Counter(known.values())
+            result[kind]=[dict(segment(k,v),total=max(len(v),totals[k])) for k,v in grouped.items()]
         for kind in ("ref","idx"):
-            result[kind]=[segment(g["name"],g["mem"],tv) for tv,g in eng.idx_data.items() if g["g"]==kind]
-        return dict(groups=result,n=len(base),hits=len(matchset),estimates=len(matchset.intersection(self.estimated)))
+            result[kind]=[segment(g["name"],g["mem"],tv,g.get("category")) for tv,g in eng.idx_data.items() if g["g"]==kind]
+        return dict(groups=result,n=len(base),hits=len(matchset),previous=previous,dates=dates,
+                    asof=eng.market_asof,baseline_change=baseline_change,estimates=len(matchset.intersection(self.estimated)))
 
 
     def coverage_symbols(self):

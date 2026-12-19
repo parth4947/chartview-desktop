@@ -65,17 +65,12 @@
 #p-side>strong{display:block;color:#007963;font-size:32px;padding:9px 0 0;letter-spacing:-.9px}
 #p-side>p{color:#4e637f}
 #p-side>.eyebrow{border-top:1px solid var(--border);padding-top:15px}
-.p-rate{position:relative;display:inline-block;vertical-align:middle;width:clamp(85px,11vw,175px);height:11px;border-radius:3px;background:#e8eef5;margin-right:9px}
-.p-rate i{position:absolute;inset:0 auto 0 0;background:linear-gradient(90deg,#37bba1,#128c82);border-radius:3px}
-.p-rate em{width:1px;background:#293f57;position:absolute;top:-3px;bottom:-3px}
-.p-table td:nth-child(2) b{display:inline-block;width:48px}
 #m-members{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:7px;padding:16px;align-content:start}
 #m-members button{text-align:left;font-size:13px;overflow-wrap:anywhere}
 #m-members small{display:block}
 #m-members button:disabled{opacity:.75;cursor:default;color:#566477;background:#f8f9fa}
 @media(max-width:1350px){.nav-tabs .ico,#status span{display:none}.nav-tabs button{padding:0 9px}.m-families{gap:4px}.m-families>button[data-family]{padding-inline:7px}.market-summary{gap:12px;padding:10px 15px}.m-sheet{padding:10px 12px}.m-sheet .btn{font-size:11.5px}}
 @media(max-width:1100px){.p-layout{grid-template-columns:minmax(0,1fr) 210px}.m-period{gap:5px}.m-period .seg button{padding-inline:6px}.market-summary{gap:7px}.m-period input[type=date]{max-width:120px}.m-sheet{padding-inline:10px}}
-@media(max-width:850px){.market-main{grid-template-columns:1fr;overflow:auto;display:block}.market-left{height:64vh}#market-detail{overflow:visible}.p-layout{display:block;overflow:auto}.p-layout .table-scroll{max-height:46vh}#p-side{padding:10px}.p-rate{display:none}}
 
 
 #focus-line:not([hidden]){display:flex;align-items:center;gap:14px;flex:1;min-width:0;color:#60768e;font-size:12px;white-space:nowrap}
@@ -127,4 +122,76 @@
 .member-table tr.member-selected,#setup-tbody tr.selected{background:#e5f1ff;box-shadow:inset 3px 0 var(--accent)}
 .member-table tr,.perf-table tr,.p-table tr,#rrg-tbody tr,#rad-body tr,#setup-tbody tr{scroll-margin-top:38px}
 :is(#market-viz,#market-detail,#setup-tbody tr,#rrg-tbody tr,#rad-body tr):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:850px){.market-main{grid-template-columns:1fr;overflow:auto;display:block}.market-left{height:64vh}#market-detail{overflow:visible}.p-layout{display:block;overflow:auto}.p-layout .table-scroll{max-height:46vh}#p-side{padding:10px}}
 @media(max-width:850px){#member-grid{max-height:45vh}}
+
+/* Leadership signals leave price, direction and series colors independent. */
+.lead-tag{display:inline-block;padding:2px 6px;border-radius:4px;font:650 10.5px/1.3 "Segoe UI",sans-serif;white-space:nowrap;vertical-align:middle}
+.lead-tag.leader{background:#d7f6e9;color:#006649}
+.lead-help{color:#1656ad;background:transparent;border:0;padding:3px 5px;cursor:pointer;font-weight:600;white-space:nowrap}
+.lead-help:hover{text-decoration:underline}
+.rank-guide{background:#f4f8ff;color:#384e6b;padding:9px 16px;font-size:12px;line-height:1.65;border-bottom:1px solid var(--border);max-height:25vh;overflow:auto;flex-shrink:0}
+#bar-tools label[hidden]{display:none}
+#market-viz.isolating .perf-table tbody tr:not(.selected){opacity:.26}
+#market-viz.isolating .perf-table tbody tr:not(.selected):hover{opacity:.75}
+#market-viz.isolating .perf-table tbody tr.selected{background:#dfedff}
+.bar-space{padding-bottom:80px}
+.p-col .lead-tag{display:block;width:max-content;margin:4px auto 0;font-size:10px;padding:2px 4px}
+.p-table td:first-child{white-space:normal;min-width:162px;line-height:1.55}
+.p-table .p-rank{color:#516785;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.p-cover{background:#f1f6fc;border-radius:6px;color:#415775;font-size:12px;line-height:1.55;padding:8px 10px;margin:10px 0}
+#p-side h3{margin-bottom:5px}
+#pockets .lab-tools{gap:8px}
+#pockets .matrix :is(td,th){padding-inline:7px}
+@media(max-width:1100px){#pockets .matrix :is(td,th){padding-inline:4px}}
+.rank-trail{height:26px;width:112px;flex:none;color:#145fbc;background:linear-gradient(#e6f0ff,#f9fbff);border-radius:4px}
+@media(max-width:1150px){#focus-line .rank-trail{display:none}}
+.p-table .thin-coverage,.p-cover .thin-coverage{color:#a3470c;font-weight:650}
+.p-signals,#p-chips{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.p-signals{padding:8px 16px;border-bottom:1px solid var(--border);font-size:12px;color:#52677d}
+.p-signals select{padding:4px 6px;color:var(--fg);background:white;border:1px solid var(--border);border-radius:5px}
+#p-chips button{cursor:pointer;font-size:12px;border:1px solid transparent;padding:5px 9px}
+#p-chips .all{color:#25518c;background:#e9f1ff}
+#p-chips [aria-pressed=true]{border-color:currentColor}
+.lead-tag.entry{background:#eee6ff;color:#6730c4}
+.lead-tag.rising{background:#ffedc5;color:#954300}
+#pockets .p-table .p-rank b{width:auto;color:#163553}
+#pockets .p-table .p-rank{font-size:12px}
+.p-table td:first-child:has(.leader){color:#006649;font-weight:650}
+#pockets .p-table tr:has(.leader):not(.selected):not(:hover){background:#f2fcf8}
+#pockets .p-table tr:has(.rising):not(.selected):not(:hover){box-shadow:inset 3px 0 #e6a62a}
+@media(max-width:1200px){#pockets .lab-tools{gap:5px}#pockets .lab-tools button{padding-inline:5px}}
+
+/* Keep the sortable group measures alongside the selected group's stock charts. */
+#pockets.p-charts{width:min(1580px,97vw);max-width:97vw;height:min(895px,94vh);max-height:94vh}
+.p-charts .p-layout{grid-template-columns:minmax(0,56fr) minmax(0,44fr)}
+#pockets.p-charts .matrix :is(td,th){padding-inline:5px}
+.p-charts .p-table td:first-child{min-width:137px}
+#pockets.p-charts #p-side{padding:0;scrollbar-width:thin;scroll-padding-top:90px;background:#f5f8fc;min-width:0}
+.p-chart-head{position:sticky;top:0;z-index:1;padding:10px 13px 7px;background:#fff;border-bottom:1px solid #dae3ef;color:#506782;font-size:12px}
+.p-chart-head>div{display:flex;align-items:center;gap:6px;justify-content:space-between}
+#p-side .p-chart-head h3{margin:0;font-size:16px;color:#122d4c}
+.p-chart-head strong{color:#007661;font-size:18px}
+.p-chart-head details{margin:3px 0 7px}
+.p-chart-head details[open]{max-height:140px;overflow:auto}
+.p-chart-head summary{cursor:pointer;color:#34597f}
+.p-chart-head summary:hover{color:var(--accent)}
+.p-chart-head>div:last-child{font-size:11.5px;font-weight:600}
+.p-chart-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:6px;padding:9px}
+.p-chart-grid button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;text-align:left;background:#fff;border:1px solid #d9e3ef;border-radius:6px;padding:5px 6px;font:600 11.5px "Segoe UI",sans-serif;color:#193658;cursor:pointer;min-width:0}
+.p-chart-grid button:hover,.p-chart-grid button:focus-visible{outline:1px solid var(--accent);background:#f5faff}
+.p-chart-grid button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-chart-grid button b{font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.p-chart-grid .cv-trace{grid-column:1/-1;height:44px}
+.p-chart-grid p{grid-column:1/-1;color:var(--muted)}
+.trace-key::before{content:"";display:inline-block;vertical-align:middle;width:16px;border-top:2px dashed #cf2841;margin-right:5px}
+@media(max-width:1320px){
+  #pockets.p-charts .matrix :is(td,th){font-size:11.5px;padding-inline:4px}
+  .p-charts .p-layout{grid-template-columns:minmax(0,59fr) minmax(0,41fr)}
+}
+@media(max-width:950px){
+  #pockets.p-charts .p-layout{display:block;overflow:auto}
+  .p-charts .p-layout .table-scroll{max-height:32vh}
+  #pockets.p-charts #p-side{max-height:52vh;border-top:1px solid var(--border)}
+}
+#market-viz .perf-table td small{max-width:none;font-variant-numeric:tabular-nums}

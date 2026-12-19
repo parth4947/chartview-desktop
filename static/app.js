@@ -59,7 +59,7 @@
     ema: { 10: false, 20: false, 50: true, 200: false },
     hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, rsb: true,
     flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, pat: true, presets: {},
-    setupId: 'rising_cup', setupStage: 'all', setupScope: 'all', setupSortKey: 'stage', setupSortDir: 1, showDismissed: false,
+    setupId: 'rising_cup', setupStage: 'all', setupScope: 'all', setupSortKey: 'stage', setupSortDir: 1, showDismissed: false, setupMiniTf:'W',
     rrgGroup: 'major', rrgTf: 'W', rrgTail: 6, rrgQuad: 'all', rrgParent: '', rrgBench: 'auto', rrgSize: 'std', rrgSortKey: 'x', rrgSortDir: -1, issKind: 'all'
   };
 
@@ -124,6 +124,7 @@
 
   // Master Tab Navigation (Instant zero-reload switching)
   function switchTab(tabName) {
+    if(tabName!=='setups')setupCharts.clear();
     if (tabName !== 'rrg') stopRrgPlay();
     const changedScreen = state.view === 'setup' && tabName === 'chartview' && lastScreen && lastScreen !== screenKey();
     state.tab = tabName;
@@ -1082,6 +1083,7 @@
   // Only the Rising Cup response adds an anchored VWAP preview.
   const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'rising_cup' || setup?.[tv] === 'rising_cup' ? 'rising_cup' : '');
   function clearCharts() {
+    MarketMatrix.clearPreviews();
     epoch++; ++renderSeq; ++prefetchSeq; foreground = null; pending.clear(); chartCache.clear();
     Object.keys(avc).forEach(key => delete avc[key]);
   }
@@ -2189,8 +2191,17 @@
   }
 
   let setupSeq = 0, activeResults = [], lastScreen = null, openingResults = false;
+  const setupCharts=MarketMatrix.chartStrip();
+  $('setup-minis').onclick=e=>{
+    const btn=e.target.closest('[data-mini-tf]');
+    if(!btn)return;
+    state.setupMiniTf=btn.dataset.miniTf;
+    saveState();
+    renderSetupTable();
+  };
   const screenKey = () => JSON.stringify([state.setupId,state.setupStage,state.setupScope]);
   async function loadSetups(autoPickIfEmpty = false) {
+    setupCharts.clear();
     const seq = ++setupSeq;
     $('setup-tbody').setAttribute('inert', '');
     $('setup-search').disabled = true;
@@ -2342,6 +2353,13 @@
   }
   function renderSetupTable() {
     const restore=$('setup-tbody').contains(document.activeElement);
+    const tf=state.setupMiniTf;
+    $('setup-minis').querySelectorAll('[data-mini-tf]').forEach(btn=>{
+      btn.classList.toggle('on',tf===btn.dataset.miniTf);
+      btn.setAttribute('aria-pressed',String(tf===btn.dataset.miniTf));
+    });
+    $('setup-minis').querySelector('.trace-key').hidden=!tf;
+    $('setup-tbody').closest('table').classList.toggle('with-traces',!!tf);
     document.querySelectorAll('#setup-thead th.sortable').forEach(th => {
       const k = th.dataset.ssort;
       const on = k === state.setupSortKey;
@@ -2361,7 +2379,8 @@
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
       return '<tr tabindex="-1" data-setup-tv="'+esc(r.tv)+'" class="' + (r.dismissed ? 'dismissed' : '') + '">' +
-        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" title="Open chart &middot; '+esc(r.tv)+'">'+esc(r.s)+'</button></td>' +
+        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" aria-label="Open chart for '+esc(r.tv)+'">'+esc(r.s)+
+          (tf?'<i class="cv-trace" aria-hidden="true" data-trace="'+esc(r.tv)+'"></i>':'')+'</button></td>' +
         membershipCells(r.tv) +
         '<td title="'+esc(r.note||'')+'"><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
         '<td title="12M RS: ' + (r.rs ?? '-') + ' | 1M Delta: ' + (r.rs_chg != null ? (r.rs_chg >= 0 ? '+' : '') + r.rs_chg : '-') + '"><span class="rs-pill' + ((r.rs || 0) >= 80 ? ' hi' : '') + '">' + (r.rs ?? '-') + '</span>' +
@@ -2384,6 +2403,7 @@
     }).join('') || '<tr><td colspan="16" class="muted">No stocks found for this setup and stage.</td></tr>';
     applyColumns();
     if(setupCursor)markSetup([...$('setup-tbody').rows].find(row=>row.dataset.setupTv===setupCursor),restore);
+    if(state.tab==='setups')setupCharts.show($('setup-tbody').closest('.table-wrap'),tf,META.asof);
   }
 
   $('setup-thead').addEventListener('click', e => {
@@ -3665,11 +3685,11 @@
   let gridBase=[], queue = {symbols:[], patterns:{}};
   const markets=window.createMarkets({
     $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
-    context:()=>({meta:META,tab:state.tab}),
+    context:()=>({meta:META,tab:state.tab,setupMiniTf:state.setupMiniTf}),
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
     charts:(rows,focus,title)=>lab.charts(rows,focus,title)
   });
-  $('setup-pockets').onclick=()=>markets.strength(activeResults.map(tv=>({tv,main:{id:state.setupId}})),{scope:state.setupScope},'Setups / '+(SETUP_CATALOG.find(m=>m.id===state.setupId)?.name||''));
+  $('setup-pockets').onclick=()=>markets.strength(activeResults.map(tv=>({tv,main:{id:state.setupId}})),{scope:state.setupScope,stage:state.setupStage,setup:$('setup-search').value.trim()?null:state.setupId},'Setups / '+(SETUP_CATALOG.find(m=>m.id===state.setupId)?.name||'')+' / '+setupScopeLabel);
   $('grid-pockets').onclick=()=>{
     if(gridBusy())return;
     const fromSetup=state.view==='setup';

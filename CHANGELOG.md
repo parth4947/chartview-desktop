@@ -1,5 +1,11 @@
 # Release history
 
+## Unreleased
+
+- Explore market leadership across India and the US in **Markets → Matrix** and **Setups → Strength**. Compare group ranks, spot emerging sectors and inspect matching stocks with mini charts and candlestick previews. Stock previews include EMA 10, EMA 20 and swing-high AVWAP when available. Replay limits prices to the selected date and keeps setup qualification unchanged.
+
+## Tagged releases
+
 Imported from preserved folders in release order. Dates reflect migration. See the original private repository for intermediate edits.
 
 - [v16_2](https://github.com/parth4947/chartview-desktop/tree/v16_2) — Compare group and constituent returns over matching sessions, navigate rankings by keyboard and return to the sector grid. Includes 65 India and US starter groups, alert history, membership details and historical price adjustments. The original migration snapshot is [a885b93](https://github.com/parth4947/chartview-desktop/commit/a885b93c2bdbaf7953ede6670e52e12aa549de94).

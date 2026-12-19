@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/static/research.css">
 <script src="/lib/lw.js" onerror="this.onerror=null;this.src='https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js'"></script>
 <link rel="stylesheet" href="/static/markets.css">
+<link rel="stylesheet" href="/static/matrix.css">
 <link rel="stylesheet" href="/static/refine.css">
 </head>
 <body>
@@ -22,7 +23,7 @@
       <div class="nav-tabs" id="g-tabs">
         <button data-tab="chartview" class="on" title="Multi-timeframe ChartView grid">Charts</button>
         <button data-tab="radar" title="Cross-screen discovery and comparisons">Radar</button>
-        <button data-tab="markets" title="Index and ETF performance">Markets</button>
+        <button data-tab="markets" title="Performance, stock matrix and leadership">Markets</button>
         <button data-tab="overview" title="Market Pulse, Breadth, Leading Sectors & Setup Counts">Overview</button>
         <button data-tab="rrg" title="Julius de Kempenaer Relative Rotation Graph (RRG) for Sectors & Industries">Rotation</button>
         <button data-tab="setups" title="Swing Setup Screens: Rising Cup + AVWAP, Weekly/Monthly/Quarterly HA Coils, Darvas, VCP, Cup & Handle, Flags, Blue Sky, Bonde 4%">
@@ -381,7 +382,16 @@
               <button data-st="breakout">Fresh Breakout</button>
               <button data-st="climbing">Climbing</button>
             </div>
-
+            <div id="setup-minis" aria-label="Setup mini charts">
+              <span>Mini charts</span>
+              <div class="seg">
+                <button data-mini-tf="" title="Compact rows">Off</button>
+                <button data-mini-tf="D" title="Daily closes">D</button>
+                <button data-mini-tf="W" title="Weekly closes">W</button>
+                <button data-mini-tf="M" title="Monthly closes">M</button>
+              </div>
+              <button class="trace-key" data-mini-avwap aria-pressed="true" title="Toggle the swing-high AVWAP on stock mini charts">AVWAP</button>
+            </div>
           </div>
           <div class="bar-right">
             <label class="chk-inline">
@@ -543,6 +553,8 @@
 <dialog class="lab study-dialog" id="write-note"></dialog>
 <script src="/static/research.js"></script>
 <dialog id="pockets" class="lab study-dialog"></dialog>
+<script src="/static/leadership.js"></script>
+<script src="/static/matrix.js"></script>
 <script src="/static/markets.js"></script>
 <dialog id="alert-history" class="cv-sheet" aria-labelledby="log-heading"></dialog>
 <dialog id="company" class="cv-sheet" aria-labelledby="co-heading"></dialog>

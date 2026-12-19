@@ -45,14 +45,41 @@ window.createMarkets = function createMarkets(host) {
   // Only physical pointer movement can change the preview. Re-ranking under
   // a stationary pointer must keep tracking the same ticker.
   let hover='', locked='', pointer='', lastDay='';
-  const focused=()=>cfg.mode==='bars' && (locked||hover);
+  const focused=()=>locked||(cfg.mode==='bars' && hover);
+  const signalNames={leader:'Leader',rising:'Emerging',entry:'New top 5'};
+  const tag=k=>'<em class="lead-tag '+k+'">'+signalNames[k]+'</em>';
+  const badge=(g,compact=false)=>compact?(g.entry?tag('entry'):g.rising?tag('rising'):g.leader?tag('leader'):''):
+    Object.keys(signalNames).filter(k=>g[k]).map(tag).join(' ');
+  const moveText=g=>g.gain==null?'':g.gain===0?' →':g.gain>0?' ↑'+g.gain:' ↓'+(-g.gain);
+  const rankLabel=g=>g.rank==null?'—':'#'+g.rank+moveText(g);
+  const marketRules='Ranks use the selected rolling return across the whole category, even when filtered. Arrows compare 5 sessions ago. Leader = top 5, positive and beating the benchmark. New top 5 = up from below fifth, even in a falling market. Emerging = positive, beating the benchmark, up 3+ ranks with improving excess return.';
   function clearFocus(){
     locked=hover='';
     highlight();
   }
+  // Trace the same rolling window through the selected date. Missing days break the line.
+  function rankTrail(g,end){
+    const start=Math.max(cfg.span,end-20),n=data.groups.length;
+    if(end<=start||n<2)return '';
+    let path='',pen='M',last='',points=0;
+    for(let j=start;j<=end;j++){
+      const v=spanPct(g,j-cfg.span,j);
+      if(v==null){pen='M';continue;}
+      let rank=1,count=0;
+      for(const other of data.groups){
+        const r=spanPct(other,j-cfg.span,j);
+        if(r!=null){count++;if(r>v)rank++;}
+      }
+      if(count<n*.8){pen='M';continue;}
+      const x=3+106*(j-start)/(end-start), y=3+20*(rank-1)/(n-1);
+      path+=pen+x.toFixed(1)+' '+y.toFixed(1);pen='L';points++;
+      if(j===end)last='<circle cx="109" cy="'+y+'" r="2.5" fill="currentColor"/>';
+    }
+    return points>1?'<svg class="rank-trail" viewBox="0 0 112 26" role="img" aria-label="Rolling rank, first place at top"><title>Rank from '+data.dates[start]+' to '+data.dates[end]+'. Higher is better. Gaps indicate missing data or low coverage.</title><path d="'+path+'" fill="none" stroke="currentColor" stroke-width="1.7"/>'+last+'</svg>':'';
+  }
   function highlight(){
     const viz=$('market-viz'), id=focused();
-    if(!viz)return;
+    if(!viz||cfg.mode==='matrix')return;
     const g=sorted.find(s=>s.tv===(id||active));
     viz.classList.toggle('isolating',!!id);
     for(const b of viz.querySelectorAll('.p-col')){
@@ -60,19 +87,20 @@ window.createMarkets = function createMarkets(host) {
       b.setAttribute('aria-pressed',String(b.dataset.series===locked));
     }
     const line=$('focus-line');
-    $('bar-tools').hidden=cfg.mode!=='bars'||!sorted.length;
+    $('bar-tools').hidden=!sorted.length;
+    $('perf-colors').closest('label').hidden=cfg.mode!=='bars';
     line.hidden=false;
-    if(!id)line.innerHTML='<span>Hover to isolate &nbsp; &middot; &nbsp; Click to lock &nbsp; &middot; &nbsp; &larr; &rarr; to step through sessions</span>';
+    if(!id)line.innerHTML='<span>'+(cfg.mode==='bars'?'Hover to preview · Click to lock':'Click a row to isolate · Click again to release')+' · ← → step through sessions</span>';
     else if(g){
       const j=endIndex(), prev=spanPct(g,j-cfg.span-1,j-1);
-      const ranked=sorted.filter(x=>x.period!=null);
-      const before=prev==null?null:1+sorted.filter(s=>(spanPct(s,j-cfg.span-1,j-1)??-Infinity)>prev).length;
-      const rank=g.period==null?null:1+ranked.filter(s=>s.period>g.period).length;
+      const ranked=data.groups.filter(x=>x.now!=null);
+      const before=prev==null?null:1+data.groups.filter(s=>(spanPct(s,j-cfg.span-1,j-1)??-Infinity)>prev).length;
+      const rank=g.period==null?null:g.rank;
       const change=rank!=null&&before!=null?before-rank:0;
-      line.innerHTML='<strong>'+dot(g)+esc(g.name)+'</strong>'+
+      line.innerHTML='<strong>'+dot(g)+esc(g.name)+'</strong>'+badge(g)+
         (rank==null?'No data for this window':'<b>Rank '+rank+' / '+ranked.length+'</b> <span class="'+hue(change)+'">'+
-         (before==null?'':change===0?'Unchanged':(change>0?'&#9650; ':'&#9660; ')+Math.abs(change)+' vs prior session')+'</span>')+
-        '<span class="lab-spacer"></span>'+(locked?button('clear-focus','Unlock &nbsp; Esc'):'Click to lock');
+         (cfg.mode==='table'?(g.was==null?'No comparable rank 5 sessions ago':'#'+g.was+' → #'+g.rank+' over 5 sessions'):before==null?'':change===0?'Unchanged':(change>0?'&#9650; ':'&#9660; ')+Math.abs(change)+' vs prior session')+'</span>')+
+        (locked?rankTrail(g,j):'')+'<span class="lab-spacer"></span>'+(locked?button('clear-focus','Unlock &nbsp; Esc'):'Click to lock');
     }
     detail(g,endIndex());
   }
@@ -102,13 +130,16 @@ window.createMarkets = function createMarkets(host) {
   }
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
+  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,
+    period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
-    cfg={colors:'series',group:'major',mode:'bars',rank:'return',span:10,day:null,q:'',sort:'period',dir:-1,favorites:[],only:false};
+    cfg={colors:'series',group:'major',mode:'bars',rank:'return',span:10,day:null,q:'',sort:'period',dir:-1,favorites:[],only:false,matrixSort:'strong',preview:'D'};
     try{Object.assign(cfg,JSON.parse(localStorage.getItem(storeKey())||localStorage.getItem(storeKey().replace("v16_2","v16")))||{});}catch{}
   };
   function stop(){clearInterval(timer);timer=null;if($('perf-play'))$('perf-play').innerHTML=paused;}
   function show(tab){
+    matrix.reset();
     clearTimeout(memberTimer);windows.clear();stop();token++;hover=pointer=lastDay="";
     if(tab!=='markets')return;
     components.clear();
@@ -116,6 +147,8 @@ window.createMarkets = function createMarkets(host) {
     fetchSeries();
   }
   async function fetchSeries(){
+    matrix.hide();
+    root.classList.remove('matrix-mode');
     const ticket=++token;
     stop();
     root.innerHTML='<div class="lab-empty">Reading local price history...</div>';
@@ -129,7 +162,7 @@ window.createMarkets = function createMarkets(host) {
       const last=result.groups.map(g=>g.last).sort().at(-1);
       if(last && !cfg.day && last<result.dates.at(-1)) cfg.day=last;
       root.innerHTML='<div class="lab-title"><div><h2>Market performance</h2><span id="perf-source"></span></div><div class="lab-spacer"></div>'+
-        tabs('mode',{bars:'Bars',table:'Table'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
+        tabs('mode',{bars:'Bars',table:'Table',matrix:'Matrix'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
         '<div class="m-families">'+Object.entries(types).map(([k,name])=>'<button data-family="'+k+'" class="'+(cfg.group===k?'active':'')+'">'+name+'</button>').join('')+
         '<span class="lab-spacer"></span>'+button('perf-favs','&#9733; Pinned',cfg.only?'on':'','Pinned series in this group')+
         '<input type="search" placeholder="Find name or ticker" value="'+esc(cfg.q)+'" id="perf-find"></div>'+
@@ -137,12 +170,12 @@ window.createMarkets = function createMarkets(host) {
         '<label><input type="number" id="perf-span" min="1" max="'+(data.dates.length-1)+'" value="'+cfg.span+'"> sessions</label>'+
         '<span class="lab-spacer"></span>'+tabs('measure',{return:'Price return',relative:'vs '+data.reference.name},cfg.rank)+
         '<label>From <input type="date" id="perf-start"></label><label>To <input type="date" id="perf-end"></label></div>'+
-        '<div class="market-main"><div class="market-left"><div class="market-summary" id="perf-stats"></div><div id="bar-tools"><div id="focus-line" hidden></div><label>Color by <select id="perf-colors"><option value="series">Series</option><option value="sign">Gain / loss</option></select></label></div><div id="market-viz" tabindex="0" aria-label="Market groups"></div>'+
+        '<div class="market-main"><div class="market-left"><div class="market-summary" id="perf-stats"></div><div class="rank-guide" id="market-guide" hidden>'+esc(marketRules)+'</div><div id="bar-tools"><div id="focus-line" hidden></div><label>Color by <select id="perf-colors"><option value="series">Series</option><option value="sign">Gain / loss</option></select></label></div><div id="market-viz" tabindex="0" aria-label="Market groups"></div>'+
         '<div class="m-time">'+button('perf-play',paused)+button('perf-left','&larr;','','One session earlier')+
         '<input aria-label="End session" id="perf-slider" type="range">'+button('perf-right','&rarr;','','One session later')+button('perf-last','Latest')+'</div></div><aside id="market-detail" tabindex="0" aria-label="Constituents"></aside></div>';
       $('perf-colors').value=cfg.colors;
       $('perf-colors').onchange=e=>{cfg.colors=e.target.value;draw();e.target.blur();};
-      $('perf-find').oninput=e=>{cfg.q=e.target.value;active='';draw();};
+      $('perf-find').oninput=e=>{cfg.q=e.target.value;active='';if(cfg.mode==='matrix')$('market-viz').scrollTop=0;draw();};
       $('perf-slider').onkeydown=e=>{if(e.key==='Escape'&&locked){e.preventDefault();clearFocus();}};
       $('perf-slider').oninput=e=>{stop();move(+e.target.value);};
       $('perf-span').onchange=e=>setSpan(+e.target.value);
@@ -179,7 +212,13 @@ window.createMarkets = function createMarkets(host) {
     root.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===cfg.mode));
     root.querySelectorAll('[data-measure]').forEach(b=>b.classList.toggle('on',b.dataset.measure===cfg.rank));
     $('perf-favs').classList.toggle('on',cfg.only);
-    const list=data.groups.filter(g=>(!cfg.only || cfg.favorites.includes(g.tv)) && (g.name+' '+(g.link||'')).toLowerCase().includes(cfg.q.toLowerCase().trim()));
+    const isMatrix=cfg.mode==='matrix';
+    $('market-guide').textContent=marketRules+(isMatrix?
+      ' Matrix uses current members, even in replay. Up / priced counts positive price returns among stocks with both closes. Gray dashes mean missing data. The color scale stretches with each column’s window. The legend applies to the selected window. Click +N for hidden stocks. Full charts open through the latest available date.':'');
+    root.classList.toggle('matrix-mode',isMatrix);
+    $('perf-find').placeholder=isMatrix?'Find group or stock':'Find name or ticker';
+    const list=data.groups.filter(g=>(!cfg.only || cfg.favorites.includes(g.tv)) && (isMatrix || (g.name+' '+(g.link||'')).toLowerCase().includes(cfg.q.toLowerCase().trim())));
+    Leadership.markets(data.groups,data.reference,j,cfg.span,spanPct);
     for(const g of list){
       g.ret=spanPct(g,i,j);
       g.diff=g.ret==null||bench==null?null:g.ret-bench;
@@ -191,16 +230,26 @@ window.createMarkets = function createMarkets(host) {
       });
     }
     const k=cfg.mode==='bars'?'period':cfg.sort,dir=cfg.mode==='bars'?-1:cfg.dir;
-    sorted=list.sort((a,b)=>a[k]==null||b[k]==null?(a[k]==null)-(b[k]==null):dir*(typeof a[k]==='string'?a[k].localeCompare(b[k]):a[k]-b[k]));
+    sorted=isMatrix?list.sort(MarketMatrix.compare(cfg.matrixSort)):list.sort((a,b)=>a[k]==null||b[k]==null?(a[k]==null)-(b[k]==null):dir*(typeof a[k]==='string'?a[k].localeCompare(b[k]):a[k]-b[k]));
     const valid=sorted.filter(g=>g.period!=null);
     if(!sorted.some(g=>g.tv===active))active=sorted[0]?.tv||'';
     $('perf-source').textContent=types[cfg.group]+' / '+days[i]+' to '+days[j]+' / '+cfg.span+' trading sessions';
+    if(isMatrix){
+      clearTimeout(memberTimer);
+      $('market-detail').replaceChildren();
+      matrix.render(cfg,sorted,data.reference.name,bench,days[i],days[j]);
+      save();
+      return;
+    }
+    matrix.hide();
     $('perf-stats').innerHTML='<span>'+esc(data.reference.name)+' <b class="'+hue(bench)+'">'+signed(bench)+'</b></span>'+
       '<span><b class="up">'+valid.filter(g=>g.ret>0).length+'</b> rising</span><span><b class="dn">'+valid.filter(g=>g.ret<0).length+'</b> falling</span>'+
       '<span><b>'+valid.filter(g=>g.diff>0.000001).length+'</b> outperforming</span><span class="lab-spacer"></span><span>'+valid.length+' / '+sorted.length+' with data</span>';
+    $('perf-stats').insertAdjacentHTML('beforeend','<button class="lead-help" id="market-rules" title="'+esc(marketRules)+'">Rank guide</button>');
     $('perf-charts').disabled=!sorted.length;
     const viz=$('market-viz');
     if(!sorted.some(g=>g.tv===locked))locked='';
+    if(locked)active=locked;
     if(!sorted.some(g=>g.tv===hover))hover='';
     const oldBox=focused()&&lastDay!==days[j]?viz.querySelector('.p-col.selected i')?.getBoundingClientRect():null;
     const animateRanks=lastDay && lastDay!==days[j];
@@ -243,13 +292,13 @@ window.createMarkets = function createMarkets(host) {
         const color=cfg.colors==='series'?' style="--bar:'+ink(g)+';color:color-mix(in srgb,'+ink(g)+' 78%,#0e2138)"':'';
         return '<button data-series="'+esc(g.tv)+'"'+color+' class="p-col '+(active===g.tv?'selected ':'')+(v>=0?'gain':'loss')+'" title="'+esc(g.name)+' / '+signed(v,unit)+'">'+
           '<i style="top:'+base+'%;height:'+h+'%"></i><b style="top:'+y(v)+'%">'+signed(v,unit)+'</b>'+
-          '<span>'+esc(shortName(g))+'</span></button>';
+          '<span>'+esc(shortName(g))+badge(g,true)+'</span></button>';
       }).join('')+'</div></div>';
   }
   function table(relative){
     const cols=[['name','Series'],['close','Close'],['period',cfg.span+' sessions'],...spans.map((n,i)=>['s'+n,shortDates[i]])];
     return '<table class="matrix perf-table"><thead><tr>'+cols.map(([k,name])=>'<th data-order="'+k+'" class="'+(k===cfg.sort?'sorted':'')+'">'+name+(k===cfg.sort?(cfg.dir===1?' &uarr;':' &darr;'):'')+'</th>').join('')+'</tr></thead><tbody>'+
-      sorted.map(g=>'<tr data-series="'+esc(g.tv)+'" class="'+(active===g.tv?'selected':'')+'"><td><b>'+dot(g)+esc(g.name)+'</b><small>'+esc(g.link||'Equal weight')+'</small></td><td>'+fmt(g.close)+'</td>'+
+      sorted.map(g=>'<tr data-series="'+esc(g.tv)+'" class="'+(active===g.tv?'selected':'')+'"><td><b>'+dot(g)+esc(g.name)+'</b><small title="'+esc(marketRules)+'">'+rankLabel(g)+' '+badge(g)+' '+esc(g.link||'Equal weight')+'</small></td><td>'+fmt(g.close)+'</td>'+
       cols.slice(2).map(([k])=>'<td class="'+hue(g[k])+'" style="background-color:'+(g[k]==null?'transparent':g[k]>0?'rgba(6,161,126,'+Math.min(.2,g[k]/90)+')':'rgba(213,41,78,'+Math.min(.18,-g[k]/90)+')')+'">'+signed(g[k],relative?' pp':'%')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
   }
   function spark(g,end){
@@ -374,22 +423,31 @@ window.createMarkets = function createMarkets(host) {
     if(el.id==='perf-play'){
       if(timer){stop();return;}
       if(endIndex()===data.dates.length-1)move(Math.max(cfg.span,endIndex()-60));
-      timer=setInterval(()=>{move(endIndex()+1);if(endIndex()===data.dates.length-1)stop();},520);
+      timer=setInterval(()=>{
+        if(cfg.mode==='matrix' && matrix.loading())return;
+        move(endIndex()+1);
+        if(endIndex()===data.dates.length-1)stop();
+      },520);
       el.textContent='Pause';return;
     }
     stop();
     if(el.id==='member-retry'){detail(sorted.find(s=>s.tv===active),endIndex());return;}
+    if(el.id==='market-rules'){$('market-guide').hidden=!$('market-guide').hidden;return;}
     if(el.id==='clear-focus'){clearFocus();return;}
     if(d.family){locked=hover='';cfg.group=d.family;cfg.only=false;cfg.q='';cfg.day=null;active='';fetchSeries();return;}
     if(d.window){setSpan(+d.window);return;}
-    if(d.mode){hover='';cfg.mode=d.mode;draw();return;}
+    if(d.mode){hover='';if(d.mode==='matrix')locked='';cfg.mode=d.mode;draw();return;}
     if(d.measure){cfg.rank=d.measure;draw();return;}
     if(d.order){cfg.dir=cfg.sort===d.order?-cfg.dir:d.order==='name'?1:-1;cfg.sort=d.order;draw();return;}
     if(d.series){
       active=d.series;hover='';
       $('market-viz').focus({preventScroll:true});
-      if(cfg.mode==='table'){locked='';draw();}
-      else{locked=locked===active?'':active;highlight();}
+      locked=locked===active?'':active;
+      if(cfg.mode==='table'){
+        $('market-viz').querySelector('tr.selected')?.classList.remove('selected');
+        el.classList.add('selected');
+      }
+      highlight();
       return;
     }
     const g=sorted.find(s=>s.tv===active);
@@ -397,7 +455,7 @@ window.createMarkets = function createMarkets(host) {
       case 'perf-left': move(endIndex()-1);break;
       case 'perf-right': move(endIndex()+1);break;
       case 'perf-last':move(data.dates.length-1);break;
-      case 'perf-charts':chartRows(sorted.map(s=>s.tv),null,types[cfg.group]);break;
+      case 'perf-charts':chartRows((cfg.mode==='matrix'?matrix.visible():sorted).map(s=>s.tv),null,types[cfg.group]);break;
       case 'perf-rotate':host.rotation(cfg.group);break;
       case 'perf-favs':cfg.only=!cfg.only;draw();break;
       case 'pin-series':cfg.favorites=cfg.favorites.includes(active)?cfg.favorites.filter(t=>t!==active):[...cfg.favorites,active];draw();break;
@@ -411,6 +469,7 @@ window.createMarkets = function createMarkets(host) {
   };
   function key(e){
     if(!data || !$('perf-slider') || e.target.tagName==='INPUT')return false;
+    if(cfg.mode==='matrix' && matrix.key(e))return true;
     const side=$('market-detail'),viz=$('market-viz');
     const inSide=side.contains(e.target);
     if(e.key==='ArrowUp'||e.key==='ArrowDown'){
@@ -425,9 +484,9 @@ window.createMarkets = function createMarkets(host) {
         const at=all.findIndex(r=>r.dataset.series===(focused()||active));
         const row=all[Math.max(0,Math.min(all.length-1,at+step))];
         if(row){
-          hover='';active=row.dataset.series;locked=cfg.mode==='bars'?active:'';
+          hover='';active=row.dataset.series;locked=cfg.mode==='bars'||locked?active:'';
           viz.focus({preventScroll:true});
-          if(locked){highlight();follow(viz,null);}
+          if(cfg.mode==='bars'){highlight();follow(viz,null);}
           else{
             viz.querySelector('tr.selected')?.classList.remove('selected');
             row.classList.add('selected');row.scrollIntoView({block:'nearest',inline:'nearest'});highlight();
@@ -449,28 +508,56 @@ window.createMarkets = function createMarkets(host) {
     e.preventDefault();return true;
   }
 
-  async function strength(rows,scope,label){
+  const matchCharts=MarketMatrix.chartStrip();
+  let pocketView='charts';
+  async function strength(rows,scope,label,options={}){
     const id=++pocketSeq;
+    matchCharts.clear();
     modal.classList.remove('roster');
     modal.innerHTML='<div class="lab-empty">Calculating pass rates...</div>';
-    modal.showModal();
+    if(!modal.open)modal.showModal();
     const symbols=rows.map(r=>r.tv);
     try{
-      const resp=await fetch('/api/pockets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...scope,symbols})});
+      const resp=await fetch('/api/pockets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...scope,symbols,compare:options.compare})});
       if(!resp.ok)throw Error('Unable to load groups');
       const result=await resp.json();
       if(!modal.open||id!==pocketSeq)return;
+      if(!Array.isArray(result.dates) || Object.values(result.groups).some(list=>list.some(g=>!Number.isInteger(g.total)))){
+        const launcher=context().meta.market==='us'?'us_open.bat':'india_open.bat';
+        modal.innerHTML='<div class="study-head"><h2>Restart Chartview to update Strength</h2><span class="lab-spacer"></span>'+button('p-close','Close')+'</div>'+
+          '<div class="lab-empty">The running server has an older version of the scanner. Close its terminal, reopen '+launcher+' and refresh this tab with Ctrl + F5. Coverage and history need the updated server.</div>';
+        $('p-close').onclick=()=>modal.close();
+        return;
+      }
       const groups=result.groups,base=result.n?result.hits/result.n:0;
-      pane=groups.sector.length?'sector':'industry';
-      pick='';
-      let order='rate',dir=-1;
-      modal.innerHTML='<div class="study-head"><div><h2>Pockets of strength</h2><span>'+esc(label)+' / '+result.hits+' passed of '+result.n+' screened &nbsp; / &nbsp; '+pc(result.hits,result.n)+' overall</span></div><div class="lab-spacer"></div>'+
-        button('p-close','Close <kbd>Esc</kbd>')+'</div><div class="lab-tools">'+
-        tabs('pocket',{sector:'Sectors',industry:'Industries',ref:'Indices & ETFs',idx:'My IDX'},pane)+
-        '<label>Min screened <input type="number" id="p-min" min="1" value="'+(result.n>150?5:1)+'"></label><label id="p-est-label" title="For unclassified stocks, estimate using their industry if at least 3 labeled peers have a 60% majority."><input id="p-est" type="checkbox"> Infer gaps</label><label><input id="p-zero" type="checkbox"> Show zero</label><span class="lab-spacer"></span>'+button('p-txt','Export matches')+button('p-grid','Open matches','btn-primary')+'</div>'+
+      groups.theme=groups.ref.filter(g=>g.category==='Theme');
+      pane=options.pane||(groups.sector.length?'sector':'industry');
+      pick=options.pick||'';
+      let order=options.order||'rate',dir=options.dir||-1,list=[],visible=[],filter=options.filter||'all';
+      let tf=options.tf||context().setupMiniTf||'W';
+      const comparison=result.previous?'Compared with '+result.previous+' using today’s groups and scope.':scope.setup?'No comparable earlier scan yet.':'For movement use Setups without a text search.';
+      modal.innerHTML='<div class="study-head"><div><h2>Pockets of strength</h2><span>'+esc(label)+' / '+esc(result.asof||'')+(scope.stage && scope.stage!=='all'?' · '+esc(scope.stage):'')+' / '+result.hits+' passed of '+result.n+' screened &nbsp; / &nbsp; '+pc(result.hits,result.n)+' overall</span></div><div class="lab-spacer"></div>'+
+        '<button class="lead-help" id="p-help">How to read</button>'+button('p-close','Close <kbd>Esc</kbd>')+'</div><div class="lab-tools">'+
+        tabs('pocket',{sector:'Sectors',industry:'Industries',theme:'Themes',ref:'Indices & ETFs',idx:'My IDX'},pane)+
+        '<label>Min screened <input type="number" id="p-min" min="1" value="'+(result.n>150?5:1)+'"></label><label id="p-est-label" title="For unclassified stocks, estimate using their industry if at least 3 labeled peers have a 60% majority."><input id="p-est" type="checkbox"> Infer gaps</label><label><input id="p-zero" type="checkbox"> Show zero</label><span class="lab-spacer"></span>'+button('p-txt','Save TXT')+button('p-csv','Save CSV')+button('p-grid','Open matches','btn-primary')+'</div>'+
+        '<div class="p-signals"><div id="p-chips"></div><span class="lab-spacer"></span>'+
+        tabs('pview',{table:'Table',charts:'Mini charts'},pocketView)+
+        '<div id="p-timeframe">'+tabs('pframe',{D:'D',W:'W',M:'M'},tf)+'</div>'+
+        (result.previous?'<label>Compare with <select id="p-compare">'+result.dates.map(day=>'<option '+(day===result.previous?'selected':'')+'>'+esc(day)+'</option>').join('')+'</select></label>':'')+'</div>'+
+        '<div class="rank-guide" id="p-guide" hidden><b>Within group</b> = passed ÷ screened in that group. Orange hit counts mean less than half screened. <b>Of known</b> = confirmed matches ÷ all known members, including those outside the screen. <b>Hit share</b> = passed ÷ all matches. <b>Edge</b> is the gap in percentage points (pp).<br>'+
+        '<em class="lead-tag leader">Leader</em> At least 10 screened, 5 hits, 1.5× overall and 5 pp above it. <em class="lead-tag entry">New top 5</em> Climbed from below fifth.<br><em class="lead-tag rising">Emerging</em> Same 5+ stocks, 3+ hits now, at least 2 net additions, up 5 pp or more and improving at least 3 pp faster than the scan. Within-group rate at least 80% of overall.<br>'+
+        'A small sample can exaggerate a move. Fewer setups can also mean stocks have broken out. Check price performance and Rotation. Ranks require at least 5 screened and respect Min screened. Ties share rank. Change uses the same members on both dates. Rank moves require 80% group coverage. A dash means no comparable reading. Membership can overlap.</div>'+
         '<div class="p-layout"><div class="table-scroll"><table class="matrix p-table"><thead id="p-head"></thead><tbody id="p-rows"></tbody></table></div>'+
         '<aside id="p-side"></aside></div><div class="lab-foot" id="p-foot"></div>';
-      const get=()=>groups[pane].find(g=>g.name===pick);
+      $('p-help').onclick=()=>{$('p-guide').hidden=!$('p-guide').hidden;};
+      if(options.compare){
+        $('p-est').checked=options.infer;$('p-zero').checked=options.zero;$('p-min').value=options.min;
+      }
+      if($('p-compare'))$('p-compare').onchange=e=>strength(rows,scope,label,{
+        compare:e.target.value,pane,pick,filter,order,dir,tf,infer:$('p-est').checked,zero:$('p-zero').checked,min:$('p-min').value
+      });
+      const identity=g=>g.tv||g.name;
+      const get=()=>list.find(g=>identity(g)===pick);
       const open=tv=>{
         const g=get();if(!g)return;
         const set=new Set(g.hits);
@@ -478,48 +565,123 @@ window.createMarkets = function createMarkets(host) {
       };
       function select(){
         const g=get();
+        matchCharts.clear();
+        const mini=pocketView==='charts';
+        modal.classList.toggle('p-charts',mini);
+        $('p-timeframe').hidden=!mini;
+        modal.querySelectorAll('[data-pview]').forEach(b=>b.classList.toggle('on',b.dataset.pview===pocketView));
+        modal.querySelectorAll('[data-pframe]').forEach(b=>b.classList.toggle('on',b.dataset.pframe===tf));
         $('p-grid').disabled=$('p-txt').disabled=!g?.hits.length;
-        $('p-side').innerHTML=g?'<h3>'+esc(g.name)+'</h3><strong>'+pc(g.hits.length,g.n)+'</strong><p>'+g.hits.length+' passed out of '+g.n+' screened</p><div class="eyebrow">Matching stocks</div><div class="m-preview">'+g.hits.map(t=>'<button data-match="'+esc(t)+'">'+esc(t.split(':')[1])+'</button>').join('')+'</div>':'';
+        const side=$('p-side');
+        if(!g){side.innerHTML='';return;}
+        const coverage=pane==='sector'||pane==='industry'?'classified stocks':'listed members';
+        const movement=g.change==null?'': '<p>'+esc(result.previous)+' → now<br><b>'+pc(g.prior,g.common)+' → '+pc(g.current,g.common)+'</b> &nbsp; '+signed(100*g.change,' pp')+
+          '<br>Same '+g.common+' stocks · '+g.prior+' → '+g.current+' hits'+
+          (g.was!=null&&g.rank!=null?'<br>Rank #'+g.was+' → #'+g.rank:'')+'</p>';
+        const cover='<div class="p-cover">'+(g.n<10?'<b class="thin-coverage">Small sample · fewer than 10 screened</b><br>':'')+(g.n*2<g.total?'<b class="thin-coverage">Low coverage</b><br>':'')+fraction(g.n,g.total)+' '+coverage+' screened.'+
+          (g.n<g.total?'<br>Confirmed matches cover '+pc(g.matches,g.total)+' of the known group. '+(g.total-g.n)+' outside this screen.':'')+'</div>'+
+          movement;
+        const summary=g.matches+' of '+g.n+' screened passed'+(base?' · '+(g.rate/base).toFixed(2)+'× overall':'');
+        if(mini){
+          side.innerHTML='<div class="p-chart-head"><div><h3>'+esc(g.name)+'</h3><strong>'+pc(g.matches,g.n)+'</strong></div>'+
+            '<details><summary>'+summary+(g.n<10?' · Small sample':g.n*2<g.total?' · Low coverage':'')+'</summary>'+cover+'</details>'+
+            '<div><span>Matching stocks · '+({D:'Daily',W:'Weekly',M:'Monthly'})[tf]+'</span><button class="trace-key" data-mini-avwap title="Toggle the AVWAP line on mini charts. Percentages show the distance from AVWAP.">% vs AVWAP</button></div></div>'+
+            '<div class="p-chart-grid">'+(g.hits.map(t=>'<button data-match="'+esc(t)+'"><span>'+esc(t.split(':').pop())+'</span>'+
+              '<b data-distance>—</b><i class="cv-trace" data-trace="'+esc(t)+'"></i></button>').join('')||'<p>No matches in this group.</p>')+'</div>';
+          matchCharts.show(side,tf,result.asof);
+        }else{
+          side.innerHTML='<h3>'+esc(g.name)+'</h3>'+badge(g)+'<strong>'+pc(g.matches,g.n)+'</strong><p>'+summary+'</p>'+cover+
+            '<div class="eyebrow">Matching stocks</div><div class="m-preview">'+g.hits.map(t=>'<button data-match="'+esc(t)+'">'+esc(t.split(':')[1])+'</button>').join('')+'</div>';
+        }
+        side.scrollTop=0;
       }
       function paint(){
         modal.querySelectorAll('[data-pocket]').forEach(b=>b.classList.toggle('on',b.dataset.pocket===pane));
         const estimate=pane==='sector' && $('p-est').checked;
-        const list=groups[estimate?'expanded':pane];
+        list=groups[estimate?'expanded':pane];
         $('p-est-label').hidden=pane!=='sector'||!result.estimates;
+        const min=Math.max(1,+$('p-min').value);
+        Leadership.pockets(list,base,min,result.baseline_change);
         for(const g of list){
-          g.matches=g.hits.length;g.rate=g.matches/g.n||0;
           g.share=g.matches/result.hits||0;
+          g.roster=g.matches/g.total||0;
+          g.lift=g.rate-base;
         }
-        const visible=list.filter(g=>g.n>=Math.max(1,+$('p-min').value) && (g.matches || $('p-zero').checked))
-          .sort((a,b)=>(order==='name'?a.name.localeCompare(b.name):a[order]-b[order])*dir || b.matches-a.matches || b.n-a.n);
-        if(!visible.some(g=>g.name===pick))pick=visible[0]?.name||'';
-        $('p-head').innerHTML='<tr>'+[['name','Group'],['rate','Pass rate'],['matches','Passed'],['n','Screened'],['share','Share of hits'],['lift','vs overall']].map(([k,name])=>'<th data-by="'+(k==='lift'?'rate':k)+'">'+name+(k===order?(dir>0?' &uarr;':' &darr;'):'')+'</th>').join('')+'</tr>';
-        $('p-rows').innerHTML=visible.map(g=>'<tr class="'+(pick===g.name?'selected':'')+'" data-pickgroup="'+esc(g.name)+'"><td>'+esc(g.name)+'</td><td><div class="p-rate"><i style="width:'+100*g.rate+'%"></i><em style="left:'+base*100+'%"></em></div><b>'+pc(g.matches,g.n)+'</b></td><td>'+g.matches+'</td><td>'+g.n+'</td><td>'+pc(g.matches,result.hits)+'</td><td class="'+hue(g.rate-base)+'">'+signed((g.rate-base)*100,' pp')+'</td></tr>').join('')||'<tr><td colspan="6">No groups meet these filters.</td></tr>';
+        const eligible=list.filter(g=>g.n>=min && (g.matches || $('p-zero').checked));
+        const chips={all:'All',leader:'Leaders',rising:'Emerging',entry:'New top 5'};
+        $('p-chips').innerHTML=Object.entries(chips).map(([k,name])=>
+          '<button class="lead-tag '+k+'" data-signal="'+k+'" aria-pressed="'+(filter===k)+'">'+name+' &nbsp;'+
+          (k==='all'?eligible.length:eligible.filter(g=>g[k]).length)+'</button>').join('');
+        visible=eligible.filter(g=>filter==='all'||g[filter])
+          .sort((a,b)=>a[order]==null||b[order]==null?(a[order]==null)-(b[order]==null):
+            (order==='name'?a.name.localeCompare(b.name):a[order]-b[order])*dir || b.matches-a.matches || b.n-a.n);
+        if(!visible.some(g=>identity(g)===pick))pick=visible.length?identity(visible[0]):'';
+        const cols=[['name','Group'],['rank',result.previous?'Then → now':'Rank'],['rate','Within'],['matches','Hits / scan'],['roster','Of known']];
+        if(result.previous)cols.push(['change','Change']);
+        cols.push(['lift','Edge'],['share','Hit share']);
+        $('p-head').innerHTML='<tr>'+cols.map(([k,name])=>'<th data-by="'+k+'">'+name+(k===order?(dir>0?' &uarr;':' &darr;'):'')+'</th>').join('')+'</tr>';
+        $('p-rows').innerHTML=visible.map(g=>'<tr class="'+(pick===identity(g)?'selected':'')+'" data-pickgroup="'+esc(identity(g))+'"><td>'+
+          esc(g.name)+' '+badge(g)+'</td><td class="p-rank">'+(result.previous?(g.was??'—')+' → ':'')+'<b>'+(g.rank??'—')+'</b></td><td><b>'+pc(g.matches,g.n)+'</b></td><td class="'+(g.n*2<g.total?'thin-coverage':'')+'" title="'+(g.n*2<g.total?'Low coverage. Fewer than half the known members screened.':fraction(g.n,g.total)+' screened')+'">'+g.matches+' / '+g.n+'</td><td title="Confirmed matches out of all known members">'+pc(g.matches,g.total)+'</td>'+
+          (result.previous?'<td class="'+hue(g.change)+'">'+(g.change==null?'—':signed(100*g.change,' pp'))+'</td>':'')+'<td class="'+hue(g.lift)+'">'+signed(g.lift*100,' pp')+'</td><td>'+pc(g.matches,result.hits)+'</td></tr>').join('')||'<tr><td colspan="'+cols.length+'">No groups meet these filters.</td></tr>';
+        $('p-csv').disabled=!visible.length;
         const mapped=new Set(list.flatMap(g=>g.hits)).size;
-        $('p-foot').textContent=mapped+' of '+result.hits+' matches classified. '+(estimate?result.estimates+' estimated. ':'')+(pane==='idx'||pane==='ref'?'Membership overlaps. ':pane==='sector'?(context().meta.market==='us'?'Nasdaq classifications. ':'Nifty constituent sectors. '):'')+'Pass rate = passed / screened in group. The tick marks the overall rate. Share uses all matches.';
+        $('p-foot').textContent=mapped+' of '+result.hits+' matches classified. '+(estimate?result.estimates+' estimated. ':'')+comparison;
         select();
       }
       $('p-est').onchange=paint;$('p-min').oninput=paint;$('p-zero').onchange=paint;
       $('p-grid').onclick=()=>open(null);
+      $('p-csv').onclick=()=>{
+        const quote=value=>'"'+String(value??'').replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"';
+        const pct=v=>v==null?'':(v*100).toFixed(2);
+        const header=['Date','Screen','Family','Group','Signals','Prior date','Prior rank','Rank','Within %','Hits','Screened','Known','Of known %','Paired','Prior hits','Current paired hits','Change pp','Edge pp','Hit share %','Matches'];
+        const lines=visible.map(g=>[result.asof,label,pane,g.name,Object.keys(signalNames).filter(k=>g[k]).map(k=>signalNames[k]).join(' / '),result.previous,g.was,g.rank,pct(g.rate),g.matches,g.n,g.total,pct(g.roster),g.common,g.prior,g.common?g.current:null,pct(g.change),pct(g.lift),pct(g.share),g.hits.join(' ')]);
+        downloadTxt('Strength_'+pane+'_'+result.asof+'.csv','\ufeff'+[header,...lines].map(line=>line.map(quote).join(',')).join('\r\n'));
+      };
       $('p-txt').onclick=()=>downloadTxt('Strength_'+pane+'.txt',get().hits.join(','));
       $('p-close').onclick=()=>modal.close();
       modal.onclick=e=>{
-        const el=e.target.closest('[data-pocket],[data-by],[data-pickgroup],[data-match]');
+        const el=e.target.closest('[data-pocket],[data-by],[data-pickgroup],[data-match],[data-signal],[data-pview],[data-pframe]');
         if(!el)return;
         const d=el.dataset;
+        if(d.pview||d.pframe){
+          if(d.pview)pocketView=d.pview;
+          if(d.pframe)tf=d.pframe;
+          select();modal.focus({preventScroll:true});return;
+        }
         if(d.match){open(d.match);return;}
         if(d.pickgroup){
           pick=d.pickgroup;modal.querySelectorAll('[data-pickgroup]').forEach(tr=>tr.classList.toggle('selected',tr===el));select();return;
         }
-        if(d.pocket){pane=d.pocket;pick='';}
-        if(d.by){dir=order===d.by?-dir:d.by==='name'?1:-1;order=d.by;}
-        paint();
+        if(d.signal)filter=d.signal;
+        if(d.pocket){pane=d.pocket;pick='';filter='all';}
+        if(d.by){dir=order===d.by?-dir:['name','rank'].includes(d.by)?1:-1;order=d.by;}
+        paint();modal.focus({preventScroll:true});
       };
       paint();
+      modal.focus({preventScroll:true});
     }catch(e){modal.innerHTML='<div class="lab-empty">'+esc(e.message)+' / Esc to close</div>';}
   }
   modal.addEventListener('keydown',e=>{
-    if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest('input,textarea,select,[contenteditable]')||!['ArrowUp','ArrowDown'].includes(e.key))return;
+    if(e.ctrlKey||e.altKey||e.metaKey||e.target.closest('input,textarea,select,[contenteditable]'))return;
+    if(modal.classList.contains('p-charts')){
+      const grid=modal.querySelector('.p-chart-grid');
+      const tile=e.target.closest('[data-match]');
+      if(grid && /^Arrow(Up|Down|Left|Right)$/.test(e.key) && (tile||e.key==='ArrowRight')){
+        const items=[...grid.querySelectorAll('[data-match]')];
+        if(!items.length)return;
+        e.preventDefault();
+        const cols=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+        const i=items.indexOf(tile);
+        if(e.key==='ArrowLeft' && i%cols===0){modal.focus({preventScroll:true});return;}
+        const next=items[i+({ArrowUp:-cols,ArrowDown:cols,ArrowLeft:-1,ArrowRight:1})[e.key]];
+        if(next){
+          next.focus({preventScroll:true});
+          next.scrollIntoView({block:'nearest'});
+        }
+        return;
+      }
+    }
+    if(!['ArrowUp','ArrowDown'].includes(e.key))return;
     const selector=modal.classList.contains('roster')?'#m-members button:enabled':e.target.closest('#p-side')?'[data-match]':'[data-pickgroup]';
     const rows=[...modal.querySelectorAll(selector)];
     if(!rows.length)return;
@@ -530,6 +692,6 @@ window.createMarkets = function createMarkets(host) {
     else row.focus();
     row.scrollIntoView({block:'nearest'});
   });
-  modal.addEventListener('close',()=>{modal.onclick=null;});
+  modal.addEventListener('close',()=>{modal.onclick=null;matchCharts.clear();modal.classList.remove('p-charts');});
   return {show,key,strength};
 };

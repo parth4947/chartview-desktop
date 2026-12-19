@@ -108,5 +108,22 @@
 .co-fixes summary{cursor:pointer;font-size:12px;font-weight:600}
 #tab-setups .table-wrap{max-height:calc(100vh - 299px)}
 
+#setup-minis{display:flex;align-items:center;gap:7px;margin-left:10px;font-size:11.5px;color:#506782;font-weight:550}
+#setup-minis .seg button{padding-inline:7px}
+#tab-setups .with-traces .stock-link{display:flex;align-items:center;justify-content:space-between;width:100%;gap:7px}
+#tab-setups .with-traces td:first-child{padding-block:4px}
+.stock-link .cv-trace{height:32px;width:clamp(92px,8vw,136px);flex-shrink:0}
+@media(max-width:1440px){
+  #tab-setups .with-traces .member-col span:not(.sort-ind){max-width:clamp(74px,7.6vw,108px)}
+  #tab-setups .with-traces :is(th,td):nth-child(15){padding-left:6px}
+  #tab-setups .with-traces td{font-size:12px}
+  #setup-minis{margin-left:3px;gap:5px}
+}
+@media(max-width:1180px){
+  #tab-setups .with-traces .stock-link{flex-direction:column;gap:1px;align-items:flex-start}
+  #setup-minis .trace-key{display:none}
+  #tab-setups #setup-search{width:140px}
+}
+
 #keys span{margin-left:4px;font-size:12px} #keys kbd{font:inherit;font-weight:700} #shortcuts{max-height:92vh;overflow:auto}
 @media(max-width:1450px){#keys span{display:none}}

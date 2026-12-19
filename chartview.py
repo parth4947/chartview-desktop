@@ -19,6 +19,7 @@ import json
 import math
 import re
 import shutil
+import socket
 import sqlite3
 import price_history
 import sys
@@ -2770,17 +2771,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200,eng.library.memberships())
         if path == "/api/performance":
             return self._send_json(200,eng.library.performance(qs.get("group","major")))
-        if path == "/api/components":
+        if path == "/api/preview":
+            tv, tf = qs.get("tv", ""), qs.get("tf", "D")
+            if tv not in eng.summaries:
+                return self._send_json(404, {"error": "Unknown instrument"})
+            try:
+                end = date.fromisoformat(qs["end"])
+                if tf not in ("D", "W", "M"):
+                    raise ValueError
+            except (KeyError, ValueError):
+                return self._send_json(400, {"error": "Invalid preview date or timeframe"})
+            return self._send_json(200, eng.library.preview(tv, end, tf))
+        if path in ("/api/components", "/api/matrix"):
             tv=qs.get("tv","")
-            if tv not in eng.idx_data:
+            matrix = path == "/api/matrix"
+            if not matrix and tv not in eng.idx_data:
                 return self._send_json(404,{"error":"Unknown group"})
-            if "start" in qs or "end" in qs:
+            if matrix or "start" in qs or "end" in qs:
                 try:
                     start, end = (date.fromisoformat(qs[k]) for k in ("start", "end"))
                     if start >= end:
                         raise ValueError
                 except (KeyError, ValueError):
                     return self._send_json(400, {"error": "Invalid window"})
+                if matrix:
+                    return self._send_json(200, eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat()))
                 return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat()))
             return self._send_json(200,eng.library.members(tv))
 
@@ -2857,6 +2872,16 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send_json(400, {"error": str(e)})
 
+        if path == "/api/matrix/lines":
+            try:
+                symbols, tf = body["symbols"], body["tf"]
+                end = date.fromisoformat(body["end"])
+                if (tf not in ("D", "W", "M") or not isinstance(symbols, list)
+                        or len(symbols) > 64 or not all(isinstance(s, str) for s in symbols)):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                return self._send_json(400, {"error": "Invalid mini chart selection"})
+            return self._send_json(200, eng.library.matrix_lines(symbols, end, tf, body.get("avwap") is True))
         if path == "/api/pockets":
             return self._send_json(200,eng.library.pockets(body))
         if path.startswith("/api/study/"):
@@ -3053,10 +3078,46 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class ChartviewServer(ThreadingHTTPServer):
+    # Windows can otherwise route the same localhost port to two different versions.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def restart_signal(port: int, market: str):
+    return ROOT / ".cache" / ("restart-%s-%d.request" % (market or "india", port))
+
+
+def request_restart(port: int, market: str):
+    """Only a server in this installation and market can receive this local file signal."""
+    def listening():
+        with socket.socket() as probe:
+            probe.settimeout(.3)
+            return probe.connect_ex(("127.0.0.1", port)) == 0
+
+    if not listening():
+        return
+    signal = restart_signal(port, market)
+    signal.parent.mkdir(exist_ok=True)
+    signal.touch()
+    try:
+        for _ in range(40):
+            time.sleep(.1)
+            if not signal.exists() and not listening():
+                return
+        sys.exit("Chartview is still running. Let Sync EOD finish or close the older window first.")
+    finally:
+        signal.unlink(missing_ok=True)
+
+
 def serve(port: int, open_browser: bool, eng: ChartviewEngine):
     url = "http://127.0.0.1:%d/" % port
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        srv = ChartviewServer(("127.0.0.1", port), Handler)
     except OSError:
         print("\n" + "!" * 70)
         print("PORT %d IS BUSY. Another Chartview window is still running." % port)
@@ -3067,10 +3128,20 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
     print("Keep this window open while you work. Close it to stop. Fast open later: %s" % eng.bat("open"))
     if open_browser:
         webbrowser.open(url)
-    try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    signal = restart_signal(port, eng.market)
+    signal.unlink(missing_ok=True)
+    with srv:
+        srv.timeout = .5
+        try:
+            while True:
+                srv.handle_request()
+                if signal.exists() and not eng.sync_state.get("running"):
+                    with eng.save_lock:
+                        signal.unlink(missing_ok=True)
+                    print("Restart requested. This window can be closed.")
+                    break
+        except KeyboardInterrupt:
+            pass
 
 
 def main():
@@ -3080,6 +3151,7 @@ def main():
     ap.add_argument("--no-fetch", action="store_true", help="skip download and backup, open fast from cache")
     ap.add_argument("--full", action="store_true", help="download full 30-year history again for every symbol")
     ap.add_argument("--no-open", action="store_true", help="do not open the browser")
+    ap.add_argument("--restart", action="store_true", help="replace this installation's local server")
     ap.add_argument("--workers", type=int, default=WORKERS)
     ap.add_argument("--no-serve", action="store_true", help="prepare and back up only, do not start the server")
     ap.add_argument("--port", type=int, default=PORT)
@@ -3089,6 +3161,9 @@ def main():
     ap.add_argument("--market", default="", help="separate market data set, e.g. us (data_us, input_us)")
     ap.add_argument("--audit", metavar="SYMBOL", help="compare RSI spread of one stock raw vs adjusted")
     a = ap.parse_args()
+
+    if a.restart:
+        request_restart(a.port, a.market)
 
     eng = ChartviewEngine(market=a.market, backup_dir_cli=a.backup_dir, workers=a.workers)
     ENGINE = eng

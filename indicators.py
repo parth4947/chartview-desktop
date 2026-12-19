@@ -763,6 +763,14 @@ def _detect_ha_coil(
 
     return None
 
+def weekly_swing_high(highs):
+    """Rising Cup reference week only. No setup or stage is implied."""
+    if len(highs) < 14:
+        return None
+    start = max(0, len(highs) - 24)
+    return start + int(np.argmax(highs[start:-2]))
+
+
 def detect_setups(
     df: pd.DataFrame,
     w_df: pd.DataFrame,
@@ -809,11 +817,8 @@ def detect_setups(
         we30 = float(ema_array(wc, 30)[-1]) if nw >= 30 else we10
         prior_ok = (wc[-1] > we10) and (wc[-1] > we30 * 0.98)
         if prior_ok:
-            win_start = max(0, nw - 24)
-            w_sub = wh[win_start:nw - 2]
-            if len(w_sub) >= 6:
-                pk_rel = int(np.argmax(w_sub))
-                pk_w_idx = win_start + pk_rel
+            pk_w_idx = weekly_swing_high(wh)
+            if pk_w_idx is not None:
                 piv = float(wh[pk_w_idx])
                 tr_slice = wc[pk_w_idx + 1:nw - 1]
                 if len(tr_slice) >= 2:
