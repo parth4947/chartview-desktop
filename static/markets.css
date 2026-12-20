@@ -7,6 +7,11 @@
 .m-families{padding:0 16px;border-bottom:1px solid var(--border);overflow:auto;flex-shrink:0}
 .m-families>button[data-family]{color:#506481;background:none;font:600 13px "Segoe UI",sans-serif;border:0;padding:13px 10px 11px;white-space:nowrap;border-bottom:3px solid transparent;cursor:pointer}
 .m-families>button[data-family]:hover,.m-families>button.active[data-family]{color:var(--accent);border-color:var(--accent)}
+.m-family-hint{font-size:12px;line-height:1.28;color:#455f7d;padding:0 8px 0 14px;border-left:1px solid #d2deed;flex:0 1 500px;min-width:285px}
+@media(max-width:1150px){
+  .m-families:has(.m-family-hint){flex-wrap:wrap;row-gap:0}
+  .m-family-hint{order:1;flex:1 0 100%;border:0;padding:3px 6px 6px;box-sizing:border-box}
+}
 #perf-find{width:166px;min-width:108px}
 #perf-span{width:72px}
 #perf-favs.on{color:#924b00;background:#fff5db}

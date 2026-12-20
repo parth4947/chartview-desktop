@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from openpyxl import Workbook
 from chartview import parse_symbols_from_bytes
-from markets import us
+from markets import us, us_groups
 
 
 def sample(symbol="ABC", market="NYSE", kind="stock", specs="common", price=11, cap=500_000_000):
@@ -63,13 +63,40 @@ class StockTests(unittest.TestCase):
         self.assertEqual(us.roster(ref,active),active[:2])
         self.assertEqual(us.roster(dict(file="composite"),active),active[-1:])
         stocks = ["NASDAQ:MU","NASDAQ:STX","NASDAQ:WDC"]
-        self.assertEqual(list(us.themes(stocks)), [dict(name="Memory & storage", symbols=["NASDAQ:MU","NASDAQ:WDC","NASDAQ:STX"])])
+        self.assertEqual(list(us.themes(stocks)), [dict(name="Memory supply chain", symbols=["NASDAQ:MU","NASDAQ:WDC","NASDAQ:STX"])])
         self.assertEqual(list(us.themes(stocks[:2])), [])
 
-    def test_focus_uses_liquid_peers_but_keeps_every_eligible_member(self):
-        rows = {f"NYSE:{i}":dict(sector=sector, turnover=12e6, perf=move, swing=3)
-                for i, (sector, move) in enumerate([("Slow",1)]*6+[("Fast",-7)]*6+[("Tiny",21)]*4)}
-        rows["NYSE:11"]["turnover"] = 100
-        top = us.focus(rows,"sector",1)
-        self.assertEqual(top[0]["name"], "Fast")
-        self.assertEqual(len(top[0]["symbols"]), 6)
+    def test_primary_business_maps_old_cache_without_changing_stock_screen(self):
+        raw = {t: dict(industry=label, sector="Technology", cap=600e6, turnover=100) for t, label in [
+            ("NASDAQ:NVDA","Semiconductors"), ("NASDAQ:MU","Semiconductors"),
+            ("NASDAQ:AMAT","Industrial Machinery"), ("NASDAQ:PANW","Packaged Software"),
+            ("NYSE:V","Finance/Rental/Leasing"), ("NYSE:MA","Finance/Rental/Leasing"),
+            ("NYSE:XYZ","Miscellaneous Commercial Services"), ("NASDAQ:NEW","New business")]}
+        result = us_groups.classify(raw)
+        self.assertEqual(result.keys(), raw.keys())
+        self.assertEqual(raw["NASDAQ:MU"]["industry"], "Semiconductors")
+        self.assertEqual(result["NASDAQ:NVDA"]["industry"], "Semiconductors")
+        self.assertEqual(result["NASDAQ:MU"]["industry"], "Memory & Storage")
+        self.assertEqual(result["NASDAQ:AMAT"]["industry"], "Chip Equipment")
+        self.assertEqual(result["NASDAQ:PANW"]["industry"], "Cybersecurity")
+        self.assertEqual(result["NASDAQ:NEW"]["industry"], "New business")
+        self.assertEqual(result["NYSE:MA"]["sector"], "Financials")
+        self.assertFalse(us.major(result["NYSE:MA"]))
+        self.assertEqual(us_groups.groups(result, "industry"),
+                         [dict(name="Payments", symbols=["NYSE:MA", "NYSE:V", "NYSE:XYZ"])])
+
+    def test_industry_rules_are_unambiguous(self):
+        names = [name for family in us_groups.CLASSIFICATION.values() for name in family]
+        sources = [label for family in us_groups.CLASSIFICATION.values()
+                   for raw in family.values() for label in raw.split("|") if label]
+        symbols = [s for tickers in us_groups.OVERRIDES.values() for s in tickers.split()]
+        for values in (names, sources, symbols):
+            self.assertEqual(len(values), len(set(values)))
+        self.assertTrue(set(us_groups.OVERRIDES).issubset(names))
+        self.assertTrue(us_groups.QUICK_SECTORS.issubset(us_groups.CLASSIFICATION))
+
+    def test_no_activity_cutoff_or_overlapping_primary_groups(self):
+        rows = {f"NYSE:{i}":dict(industry=str(i//3), turnover=1) for i in range(90)}
+        baskets = us_groups.groups(rows, "industry")
+        self.assertEqual(len(baskets), 30)
+        self.assertCountEqual([tv for group in baskets for tv in group["symbols"]], rows.keys())

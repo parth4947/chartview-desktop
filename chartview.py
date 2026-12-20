@@ -45,7 +45,7 @@ from chart_cache import ChartCache
 from research import Research
 from market_pulse import BreadthHistory, grid_frame
 from market_library import MarketLibrary, in_set
-from markets import us as usa
+from markets import india, us as usa, us_groups
 from market_sources import us_components, store as store_book
 from indicators import (
     ADR_LEN,
@@ -199,7 +199,11 @@ def candidates(tv: str, overrides: dict) -> list[str]:
     if "_" in name:
         variants += [name.replace("_", "&"), name.replace("_", "-")]
     first, second = (".BO", ".NS") if ex == "BSE" else (".NS", ".BO")
-    return [v + first for v in variants] + [v + second for v in variants]
+    names = [v + first for v in variants]
+    if ex == "NSE" and name.isalnum():
+        # SME board shares may only have a -SM ticker on Yahoo.
+        names.append(name + "-SM.NS")
+    return names + [v + second for v in variants]
 
 
 def _write_json_atomic(path: Path, obj):
@@ -420,6 +424,7 @@ class ChartviewEngine:
 
         self.export_symbols: list[str] = []
         self.us_stocks = {}
+        self.india_screen = {"day": "", "stocks": {}}
         self.major_only = False
         self.export_source: str = ""
         self.summaries: dict[str, dict] = {}
@@ -847,40 +852,7 @@ class ChartviewEngine:
         return src, (gp if gp.exists() else None)
 
     def read_industries(self):
-        if self.market == "us":
-            return [], []
-        src, gp = self.industry_files()
-        if src is None:
-            return [], []
-        raw = pd.read_excel(src, dtype=str) if src.suffix.lower() == ".xlsx" else pd.read_csv(src, dtype=str, encoding="utf-8-sig")
-        cols = {str(c).strip().lower(): c for c in raw.columns}
-        if "industry" not in cols or "symbol" not in cols:
-            return [], []
-        short, order = {}, []
-        if gp is not None:
-            with open(gp, newline="", encoding="utf-8-sig") as f:
-                for r in list(csv.reader(f))[1:]:
-                    if len(r) >= 2 and r[0].strip() and r[1].strip():
-                        g = re.sub(r"[\x00-\x1f]", "", r[1]).strip()[:NAME_MAX].strip()
-                        short[r[0].strip().lower()] = g
-                        if g not in order:
-                            order.append(g)
-        groups, miss = {}, []
-        for ind, sym in zip(raw[cols["industry"]].fillna(""), raw[cols["symbol"]].fillna("")):
-            ind, m = str(ind).strip(), SYM_RE.match(str(sym).strip().upper())
-            if not ind or not m:
-                continue
-            tv = tv_style("%s:%s" % (m.group(1) or self.default_exch, m.group(2)))
-            g = short.get(ind.lower())
-            if g is None:
-                g = ind[:NAME_MAX].strip()
-                if ind not in miss:
-                    miss.append(ind)
-            lst = groups.setdefault(g, [])
-            if tv not in lst:
-                lst.append(tv)
-        keys = [g for g in order if g in groups] + [g for g in groups if g not in order]
-        return [{"name": g, "symbols": groups[g]} for g in keys], miss
+        return india.groups(self.india_screen)
 
     def all_tracked_symbols(self, inds=None) -> tuple[list[str], dict]:
         if self.market == "us":
@@ -891,7 +863,7 @@ class ChartviewEngine:
         psyms = [p["tv"] for p in self.read_pivots()["pivots"]]
         avsyms = [a["tv"] for a in self.read_avwaps()["avwaps"] if not a["tv"].startswith("IDX:")]
         if inds is None:
-            inds, _ = self.read_industries()
+            inds = self.read_industries()
         isyms = [s for l in inds for s in l["symbols"]] + avsyms
 
         allsyms = list(self.export_symbols)
@@ -1137,7 +1109,7 @@ class ChartviewEngine:
         if self.market == "us":
             self._log("Screening Nasdaq and NYSE common stocks...", console, "lists")
             screen = usa.screen(self.data_dir / "universe.json", fetch)
-            self.us_stocks = screen["stocks"]
+            self.us_stocks = us_groups.classify(screen["stocks"])
             self.export_symbols = list(self.us_stocks)
             self.export_source = "Nasdaq + NYSE · common stocks · ≥ $500M · > $10"
             book = self.library.book
@@ -1158,15 +1130,15 @@ class ChartviewEngine:
         except Exception as ex:
             self._log("List import failed: %s" % ex, console)
 
-        inds = []
-        try:
-            inds, imiss = self.read_industries()
-            if inds:
-                self._log("Industries: %d groups, %d stocks" % (len(inds), sum(len(l["symbols"]) for l in inds)), console, "lists")
-            if imiss and console:
-                print("Industries without short name in %s: %s" % (IND_GROUPS, ", ".join(imiss[:10])))
-        except Exception as ex:
-            self._log("Industry import failed: %s" % ex, console)
+        if self.market != "us":
+            self._log("Checking India industry membership...", console, "lists")
+            self.india_screen, warning = india.screen(self.data_dir / "india_industries.json", fetch)
+            if warning:
+                issues.append(dict(tv="Industries", kind="note", msg=warning))
+        inds = self.read_industries()
+        if inds:
+            self._log(f'Industries: {len(inds)} groups, {len(self.india_screen["stocks"])} stocks '
+                      f'on {self.india_screen["day"]}', console, "lists")
 
         allsyms, extra_counts = self.all_tracked_symbols(inds=inds)
         if len(allsyms) > len(self.export_symbols):
@@ -1186,7 +1158,7 @@ class ChartviewEngine:
             if do_full and not full:
                 self._log("History depth set to %d years: one-time full download." % HISTORY_YEARS, console)
             fetch_syms = allsyms + ([self.bench_tv] if self.bench_tv not in allsyms else [])
-            issues = self.update_cache(fetch_syms, full=do_full, console=console)
+            issues.extend(self.update_cache(fetch_syms, full=do_full, console=console))
             if not any(i["kind"] == "failed" for i in issues):
                 con = self.open_db()
                 try:
@@ -1603,7 +1575,7 @@ class ChartviewEngine:
         try:
             adj, auto, today = self.read_adjustments(), self.auto_adjust_on(), date.today()
             if inds is None:
-                inds, _ = self.read_industries()
+                inds = self.read_industries()
             inds = self.library.classifications(inds)
             up = 1.0 / (1.0 - CLIFF_DROP) - 1.0
             todo = [
@@ -2820,8 +2792,10 @@ class Handler(BaseHTTPRequestHandler):
                     "market": eng.market,
                     "major_only": eng.major_only,
                     "major_count": sum(usa.major(ENGINE.us_stocks[t]) for t in ENGINE.export_symbols if t in ENGINE.us_stocks),
-                    "low_caps": {t: round(eng.us_stocks[t]["cap"] / 1e6, 1) for t in eng.export_symbols
-                                 if t in eng.us_stocks and eng.us_stocks[t]["cap"] < usa.LOW_CAP},
+                    "industry_day": eng.india_screen["day"],
+                    "low_caps": india.low_caps(eng.india_screen) if eng.market != "us" else {
+                        t: round(eng.us_stocks[t]["cap"] / 1e6, 1) for t in eng.export_symbols
+                        if t in eng.us_stocks and eng.us_stocks[t]["cap"] < usa.LOW_CAP},
                     "candles": CANDLES_TF,
                     "adr_len": ADR_LEN,
                     "asof": eng.market_asof,
@@ -3277,7 +3251,11 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
                 srv.handle_request()
                 if signal.exists() and not eng.sync_state.get("running"):
                     with eng.save_lock:
-                        signal.unlink(missing_ok=True)
+                        try:
+                            signal.unlink(missing_ok=True)
+                        except PermissionError:
+                            # Windows can still have the request open in the launcher.
+                            continue
                     print("Restart requested. This window can be closed.")
                     break
         except KeyboardInterrupt:

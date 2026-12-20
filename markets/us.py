@@ -1,12 +1,11 @@
 """US common-stock universe. Cache the last complete screen separately from private lists."""
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timezone
 import csv
 import json
 import math
 from pathlib import Path
 import re
-from statistics import median
 
 import requests
 
@@ -72,24 +71,6 @@ def screen(path: Path, fetch):
 
 def major(row):
     return row["cap"] >= LOW_CAP and row["turnover"] >= MAJOR_TURNOVER
-
-
-def focus(stocks, key, limit):
-    """Rank activity across liquid members. Retain all eligible names in selected groups."""
-    groups = defaultdict(list)
-    for tv, row in stocks.items():
-        groups[row[key]].append(tv)
-    ranked = []
-    for name, members in groups.items():
-        liquid = [stocks[t] for t in members if stocks[t]["turnover"] >= 10_000_000
-                  and stocks[t]["perf"] is not None and stocks[t]["swing"] is not None]
-        if len(liquid) < 5:
-            continue
-        # One extra point per 10x in turnover, so the biggest sectors do not dominate.
-        score = (median(abs(r["perf"]) for r in liquid) + median(r["swing"] for r in liquid)
-                 + math.log10(sum(r["turnover"] for r in liquid) / 1e8))
-        ranked.append((-score, name))
-    return [dict(name=name, symbols=groups[name]) for _, name in sorted(ranked)[:limit]]
 
 
 def resolve_symbols(symbols, available):

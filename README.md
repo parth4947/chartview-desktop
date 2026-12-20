@@ -28,11 +28,29 @@ Chartview.bat
 
 **Manage.bat** offers restart, index membership refresh and backups. Let active syncs finish before restarting. After updating from an older release, close the previous servers once, open Chartview.bat and press Ctrl + Shift + R in old browser tabs.
 
+### Moving to another computer
+
+The project includes the group rules and starting lists. First launch or Sync EOD downloads stock data. Local price history makes later launches faster. A fresh download can differ if a provider revises prices or drops a symbol.
+
+Keep personal files from `data/` and `data_us/` such as watchlists, flags, alerts, pivots, AVWAPs, dismissed scans and manual corrections. Include your list folders, exports in `input/`, `config.json` and the `workspace/` folder for journals and Radar history. Close the app before copying databases. Browser-local settings such as pinned groups are separate.
+
+The built-in backup includes a compressed price database and selected personal files. It does not cover the entire workspace or imported files. Automatic restore needs the compressed price backup. You can keep personal files separately and download prices again if you prefer.
+
 ## Stock lists and imports
 
 - **India** starts with the Indian market library or the newest TradingView export in `input/`. Use the Sync menu to change this universe.
 - **US** builds a screened list on first download and at Sync EOD. It accepts current USD common shares listed on Nasdaq or NYSE with market cap at least $500 million and a closing price above $10. Orange names flag market caps below $1 billion. The screen excludes preferred shares, depositary receipts, ETFs and other instruments. Missing or stale prices stay out. A failed screen refresh leaves the last successful list available. Check the date before reviewing.
 - In **Charts → Watchlists → Import CSV / Excel**, choose a file and preview the counts. Create a list or add unique symbols to an existing one. A Symbol or Ticker column works, optionally with Exchange. US examples include `NVDA`, `NYSE:IBM` and `BRK.B`. A US import cannot override the stock screen. India can fetch history for additional symbols. Dragging a file into US also opens watchlist import.
+
+## India markets
+
+**Quick view** is a shortlist from the **Nifty library**. Each index appears once in the library. Use **Broad market** to compare size segments, **Sectors** to spot business areas gaining strength and **Nifty themes** for ideas that can cross sector boundaries. For example, the India Defence index includes shipbuilders as well as electronics companies. These views use published index prices and constituent files from [Nifty Indices](https://www.niftyindices.com/indices/equity/thematic-indices). Run the membership refresh in Manage.bat to update Nifty constituents.
+
+**Industries** compares close peers. In Matrix, type a ticker and switch families to follow it. Hover for its industry and themes, or right-click **Industry peers** to compare the full group over the same dates. ASTRAMICRO belongs to Aerospace & Defence and also to Nifty India Defence. GROWW belongs to Brokers & Exchanges.
+
+- The [built-in list](markets/india_industries.json) needs no spreadsheet. Sync EOD checks the [TradingView India screen](https://in.tradingview.com/markets/stocks-india/sectorandindustry-industry/), combines related businesses and applies [company-specific rules](markets/india.py). Each eligible common share gets one primary industry. Current quotes on both exchanges count once by ISIN, preferring NSE. Funds, REITs, InvITs and partly paid shares are excluded. The last complete list stays available if refreshing fails. Check its date above the chart.
+- The industry floor is ₹1,000 crore with no turnover filter. Orange labels indicate ₹1,000 crore to under ₹5,000 crore on the latest screen. Personal lists, exports and the official Nifty rosters keep their own coverage. Older industry spreadsheets are ignored.
+- Each daily industry move averages the available constituent returns equally. Charts require at least three usable returns per day. Check **Up / priced** for participation, especially in small groups. Replay uses current membership and cap labels, so past ranks can change when the list changes.
 
 ## US markets
 
@@ -40,7 +58,9 @@ Turn on **Major stocks** beside the market switch to show stocks with at least $
 
 Six benchmark indices retain their published price series. The stocks underneath are restricted to the eligible list, so their returns can differ from the index. Dow and Russell membership use DIA and IWM as proxies. The Nasdaq Composite uses screened Nasdaq listings. Other rosters use S&P and Nasdaq public lists. Check membership dates when providers are unavailable.
 
-Every eligible stock keeps its [TradingView sector and industry](https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/). For daily review Chartview selects up to 10 sectors and 24 industries with at least five members trading roughly $10M a day (latest price times 30-day average volume). For those liquid members the activity score adds the median absolute one-month return, median monthly volatility and one point per tenfold increase in total dollar volume relative to $100M. This captures movement in either direction. Use the Matrix return and leadership sorts to see direction. Charts include all eligible members of each selected group. Replay uses the current selection.
+**Quick view** combines the six benchmarks with six sectors for a first pass. **US library** combines all benchmarks, sectors and themes once each. **Industries** and **My IDX** are separate. In the Matrix, enter a ticker like MU and switch tabs to follow it. Right-click a stock and select **Industry peers** to see the whole group over the same dates.
+
+Chartview uses [TradingView sectors](https://in.tradingview.com/markets/stocks-usa/sectorandindustry-sector/) and [industries](https://in.tradingview.com/markets/stocks-usa/sectorandindustry-industry/) as inputs. [US classification rules](markets/us_groups.py) assign a single primary sector and industry to each screened stock. For example, MU is in Memory & Storage, AMAT is in Chip Equipment and NVDA is in Semiconductors. Liquidity and recent price moves do not determine which groups exist. Use the Matrix leadership sorts to find rising groups. Replay uses the current membership and size labels.
 
 **Themes** are overlapping, manually curated stock baskets in [markets/themes.csv](markets/themes.csv). Each row names a theme and space-separated tickers. Edit it and restart to customize. Groups need three eligible stocks. US sector, industry and theme charts are equal-weight series built from local stock prices. They have local chart IDs and no corresponding exchange ticker. No ETF price is substituted. These are review tools and cannot guarantee liquidity or quality.
 

@@ -37,16 +37,21 @@ def read_book(us):
             item["checked"] = old.get("checked", book.get("member_date", ""))
         refs["member_date"] = book.get("member_date", "")
         return refs
-    # Older public installs may have downloaded prices before any memberships.
-    if any(not item["mem"] for item in book["items"]):
-        seed = json.loads(path.with_suffix("").read_text(encoding="utf8"))
-        original = {i["link"]: i for i in seed["items"]}
-        for item in book["items"]:
-            if not item["mem"] and item["link"] in original:
-                item["mem"] = original[item["link"]]["mem"]
-        for key in ("sector", "industry"):
-            book[key] = {**seed[key], **book[key]}
-    return book
+    # The bundled catalogue defines the tabs. Reuse prices and any newer
+    # memberships without hiding indices added since the first installation.
+    seed = json.loads(path.with_suffix("").read_text(encoding="utf8"))
+    cached = {item["link"]: item for item in book["items"]}
+    for item in seed["items"]:
+        old = cached.get(item["link"])
+        if not old:
+            continue
+        item["bars"] = old["bars"]
+        checked = old.get("checked", book.get("member_date", ""))
+        if old["mem"] and checked >= item.get("checked", seed["member_date"]):
+            item.update(mem=old["mem"], checked=checked)
+    seed["sector"].update(book.get("sector", {}))
+    seed["member_date"] = max(seed["member_date"], book.get("member_date", ""))
+    return seed
 
 
 def store(book):
@@ -146,8 +151,17 @@ def refresh_prices(book, sessions):
             list(pool.map(refresh,items))
         else:
             anchor = next(i for i in items if i["ticker"]=="NIFTY")
-            have = {r[0] for r in anchor["bars"]}
-            days = [d for d in sessions if d>=(anchor["bars"][0][0] if have else sessions[-252:][0]) and (d not in have or d>=sessions[-3:][0])]
+            recent = sessions[-253:]
+            first = anchor["bars"][0][0] if anchor["bars"] else recent[0]
+            # Backfill new indices on upgrade. Do not request pre-launch dates
+            # again once the first official close has been found.
+            needed = set(sessions[-3:])
+            for item in items:
+                bars = item["bars"]
+                start = max(first, bars[0][0]) if bars else recent[0]
+                have = {r[0] for r in bars}
+                needed.update(d for d in sessions if d >= start and d not in have)
+            days = sorted(needed)
             reports = list(pool.map(refresh,days))
             for g in items:
                 key=g["name"].lower()
@@ -175,6 +189,7 @@ def refresh_india_members(book, fetch=get):
         raise ValueError("Incomplete Nifty 1000 classification")
     for item,members in zip(book["items"],groups):
         item["mem"]=list(members)
+        item["checked"]=date.today().isoformat()
         sectors.update(members)
     book["sector"]=sectors
 

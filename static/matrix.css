@@ -113,6 +113,7 @@
   color:#1d3551;font-variant-numeric:tabular-nums;
 }
 #mx-preview>div{display:flex;align-items:center;justify-content:space-between;gap:9px}
+#mx-preview .mx-context{margin-top:5px;color:#405a7b;font-size:11px;flex-wrap:wrap;row-gap:2px}
 #mx-preview strong{font-size:15px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #mx-preview b{white-space:nowrap}
 #mx-preview .up{color:#007255}

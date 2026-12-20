@@ -12,7 +12,7 @@ import json
 from indicators import (avwap_anchor, avwap_daily, compute_symbol, ema_array,
                         period_rows, resample_ohlcv, weekly_swing_high)
 from market_sources import read_book, refresh_prices
-from markets import us as usa
+from markets import us as usa, us_groups
 
 
 def in_set(meta, group):
@@ -42,8 +42,8 @@ class MarketLibrary:
     def us_groups(self):
         eng = self.engine
         stocks = {tv: eng.us_stocks[tv] for tv in eng.export_symbols}
-        sectors = usa.focus(stocks, "sector", 10)
-        industries = usa.focus(stocks, "industry", 24)
+        sectors = us_groups.groups(stocks, "sector")
+        industries = us_groups.groups(stocks, "industry")
         self.focus_names = {"sector": {g["name"] for g in sectors},
                             "industry": {g["name"] for g in industries}}
         return ([(g, g["name"], "IDX:SEC_", "ref") for g in sectors]
@@ -120,12 +120,27 @@ class MarketLibrary:
         eng=self.engine
         if self.us:
             for tv, group in out.items():
+                if group["g"] == "ind":
+                    group.update(kind="Equal weight", source="Chartview industry · TradingView screen",
+                                 checked=eng.market_asof, covered=group["mem"])
+                    continue
                 if group["g"] != "ref":
                     continue
                 theme = tv.startswith("IDX:THEME_")
                 group.update(category="Theme" if theme else "Sector", kind="Equal weight",
-                             major=False, link="", covered=group["mem"], checked=eng.market_asof,
-                             source="Chartview theme" if theme else "TradingView sector")
+                             major=not theme and group["name"] in us_groups.QUICK_SECTORS,
+                             link="", covered=group["mem"], checked=eng.market_asof,
+                             source="Chartview theme" if theme else "Chartview sector · TradingView screen")
+        else:
+            members = defaultdict(list)
+            for tv, name in self.raw_industry.items():
+                members[name].append(tv)
+            for group in out.values():
+                if group["g"] == "ind":
+                    roster = members[group["name"]]
+                    group.update(kind="Equal weight", source="Chartview industries · TradingView screen",
+                                 checked=eng.india_screen["day"], covered=group["mem"],
+                                 mem=roster, n=len(roster))
         for item in self.book["items"]:
             tv="IDX:REF_"+item["link"].split(":")[1]
             bars=item["bars"]

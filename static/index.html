@@ -42,7 +42,7 @@
       <input type="file" id="watch-file" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden>
       <input type="file" id="file-input" accept=".xlsx,.xlsm,.xls,.csv,.txt" hidden>
       <div class="sync-group">
-        <button class="btn btn-sync" id="b-sync" title="Download latest EOD data, refresh setups/RRG/alerts, and back up to Google Drive">
+        <button class="btn btn-sync" id="b-sync" title="Download latest EOD data and refresh setups, rotation and alerts">
           <span class="sync-dot" id="sync-dot"></span>
           <span id="sync-label">Sync EOD</span>
         </button>
@@ -502,7 +502,7 @@
         <div class="progress-bar"><div id="sync-progress-fill"></div></div>
         <div id="sync-msg" class="muted" style="margin:6px 0">Ready</div>
         <div class="ops-btn-row">
-          <button class="btn btn-sm btn-primary" id="b-ops-sync">Sync EOD + Backup</button>
+          <button class="btn btn-sm btn-primary" id="b-ops-sync">Sync EOD</button>
           <button class="btn btn-sm" id="b-ops-full">Force Full 30Y</button>
           <button class="btn btn-sm" id="b-ops-backup">Backup Now</button>
         </div>

@@ -3,7 +3,39 @@ window.createMarkets = function createMarkets(host) {
   'use strict';
   const {$,esc,fmt,fpct,fraction,toast,downloadTxt,context,charts}=host;
   const root=$('tab-markets'), modal=$('pockets');
-  const types={major:'Major',Broad:'Broad market',Sector:'Sectors',Theme:'Themes',ref:'All markets',idx:'My IDX',ind:'Industries'};
+  const types=host.groupTitles;
+  function familyHint(){
+    const us=context().meta.market==='us';
+    const hints={
+      ind:'One primary business per stock. Compare equal-weight peers and check how many are rising.',
+      idx:'Your own equal-weight baskets. Create a watchlist starting with “IDX ” to add one.',
+      ...(us?{
+        major:'Six benchmarks and six key sectors. Use Major stocks separately to filter the members.',
+        Broad:'Compare US benchmarks by size and exchange. Members follow your stock screen.',
+        Sector:'Compare broad businesses such as chips, financials and energy. Use Industries for closer peers.',
+        Theme:'A stock can fit several stories. Data centers link chips, power, cooling and real estate.',
+        ref:'All US benchmarks, sectors and themes, counted once. Industries and My IDX are separate.'
+      }:{
+        major:'Start here. A shortlist of broad, sector and theme indices, also listed in their own tabs.',
+        Broad:'Which size is leading? Compare large, mid, small and microcap Nifty indices.',
+        Sector:'Find leading business areas, such as banks or IT. Open Industries to compare closer peers.',
+        Theme:'Nifty baskets can span industries. Defence includes electronics, aircraft and shipbuilders.',
+        ref:'All tracked Nifty indices, counted once. Industries and My IDX are separate.'
+      })
+    };
+    return '<span class="m-family-hint">'+esc(hints[cfg.group]||'')+'</span>';
+  }
+  function stockQuery(text){
+    const us=context().meta.market==='us';
+    const q=text.trim().toUpperCase();
+    if(!q)return '';
+    const ticker=us?q.replace('-', '.'):q.replace(/[&-]/g,'_');
+    for(const ex of (us?['NASDAQ','NYSE']:['NSE','BSE'])){
+      const tv=ex+':'+ticker, record=host.info(tv);
+      if(record.industry||record.groups.length)return tv;
+    }
+    return '';
+  }
   // Keys are stable across dates, rank changes, subsets, and saved views.
   const colors=new Map();
   function paintSeries(tickers,hex){
@@ -130,7 +162,7 @@ window.createMarkets = function createMarkets(host) {
   }
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
-  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
+  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,info:host.info,stockQuery,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
@@ -163,7 +195,7 @@ window.createMarkets = function createMarkets(host) {
       if(last && !cfg.day && last<result.dates.at(-1)) cfg.day=last;
       root.innerHTML='<div class="lab-title"><div><h2>Market performance</h2><span id="perf-source"></span></div><div class="lab-spacer"></div>'+
         tabs('mode',{bars:'Bars',table:'Table',matrix:'Matrix'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
-        '<div class="m-families">'+Object.entries(types).map(([k,name])=>'<button data-family="'+k+'" class="'+(cfg.group===k?'active':'')+'">'+name+'</button>').join('')+
+        '<div class="m-families">'+['major','Broad','Sector','Theme','ind','ref','idx'].map(k=>'<button data-family="'+k+'" class="'+(cfg.group===k?'active':'')+'">'+types[k]+'</button>').join('')+familyHint()+
         '<span class="lab-spacer"></span>'+button('perf-favs','&#9733; Pinned',cfg.only?'on':'','Pinned series in this group')+
         '<input type="search" placeholder="Find name or ticker" value="'+esc(cfg.q)+'" id="perf-find"></div>'+
         '<div class="lab-tools m-period"><div class="seg">'+spans.map((n,i)=>'<button data-window="'+n+'">'+shortDates[i]+'</button>').join('')+'</div>'+
@@ -217,6 +249,7 @@ window.createMarkets = function createMarkets(host) {
       ' Matrix uses current members, even in replay. Up / priced counts positive price returns among stocks with both closes. Gray dashes mean missing data. The color scale stretches with each column’s window. The legend applies to the selected window. Click +N for hidden stocks. Full charts open through the latest available date.':'');
     root.classList.toggle('matrix-mode',isMatrix);
     $('perf-find').placeholder=isMatrix?'Find group or stock':'Find name or ticker';
+    $('perf-find').title=isMatrix?'Enter a full ticker to follow it across tabs. Clear to see every group.':'';
     const list=data.groups.filter(g=>(!cfg.only || cfg.favorites.includes(g.tv)) && (isMatrix || (g.name+' '+(g.link||'')).toLowerCase().includes(cfg.q.toLowerCase().trim())));
     Leadership.markets(data.groups,data.reference,j,cfg.span,spanPct);
     for(const g of list){
@@ -233,12 +266,29 @@ window.createMarkets = function createMarkets(host) {
     sorted=isMatrix?list.sort(MarketMatrix.compare(cfg.matrixSort)):list.sort((a,b)=>a[k]==null||b[k]==null?(a[k]==null)-(b[k]==null):dir*(typeof a[k]==='string'?a[k].localeCompare(b[k]):a[k]-b[k]));
     const valid=sorted.filter(g=>g.period!=null);
     if(!sorted.some(g=>g.tv===active))active=sorted[0]?.tv||'';
-    $('perf-source').textContent=types[cfg.group]+' / '+days[i]+' to '+days[j]+' / '+cfg.span+' trading sessions';
+    $('perf-source').textContent=types[cfg.group]+' ('+data.groups.length+') / '+days[i]+' to '+days[j]+' / '+cfg.span+' trading sessions';
     if(context().meta.market==='us'){
-      const hint={Theme:'Curated · equal weight',Sector:'Active sectors · equal weight',ind:'Active industries · equal weight',Broad:'Index prices · screened members',major:'Index prices · screened members'};
-      $('perf-source').textContent+=' / '+(hint[cfg.group]||'Screened stocks')+(context().meta.major_only?' · Major stocks shown':'');
-      $('perf-source').title='US focus uses recent movement and liquidity. Orange names have a $500M to under $1B market cap.';
-    }
+      const source=$('perf-source'), major=context().meta.major_only;
+      const hint={Theme:'Curated · equal weight',Sector:'Equal weight',ind:'Equal weight',Broad:'Index prices · screened members',idx:'Equal weight'};
+      source.append(' / '+(hint[cfg.group]||'Indices and equal-weight baskets'));
+      if(major)source.append(' · Major stocks shown');
+      else if(cfg.group!=='idx'){
+        const label=document.createElement('span');
+        label.className='caution-cap';
+        label.textContent='Under $1B';
+        source.append(' · ≥ $500M · ',label);
+      }
+      source.append(' · List '+context().meta.asof);
+      source.title='Nasdaq and NYSE common shares above $10. Orange marks $500M to under $1B. Major stocks filters members and preserves the full group chart.';
+    }else if(cfg.group==='ind' && context().meta.industry_day){
+      const source=$('perf-source');
+      source.append(' / Equal weight · ≥ ₹1,000 Cr · ');
+      const label=document.createElement('span');
+      label.className='caution-cap';
+      label.textContent='Under ₹5,000 Cr';
+      source.append(label,' · List '+context().meta.industry_day);
+      source.title='NSE and BSE common stocks. Current members are used across all dates. Orange marks ₹1,000 Cr to under ₹5,000 Cr.';
+    }else $('perf-source').removeAttribute('title');
     if(isMatrix){
       clearTimeout(memberTimer);
       $('market-detail').replaceChildren();
@@ -447,7 +497,11 @@ window.createMarkets = function createMarkets(host) {
     if(el.id==='member-retry'){detail(sorted.find(s=>s.tv===active),endIndex());return;}
     if(el.id==='market-rules'){$('market-guide').hidden=!$('market-guide').hidden;return;}
     if(el.id==='clear-focus'){clearFocus();return;}
-    if(d.family){locked=hover='';cfg.group=d.family;cfg.only=false;cfg.q='';cfg.day=null;active='';fetchSeries();return;}
+    if(d.family){
+      // Only a known stock follows the user across families.
+      const keep=cfg.mode==='matrix' && stockQuery(cfg.q);
+      changeFamily(d.family,keep?cfg.q:'');return;
+    }
     if(d.window){setSpan(+d.window);return;}
     if(d.mode){hover='';if(d.mode==='matrix')locked='';cfg.mode=d.mode;draw();return;}
     if(d.measure){cfg.rank=d.measure;draw();return;}
@@ -707,5 +761,12 @@ window.createMarkets = function createMarkets(host) {
     row.scrollIntoView({block:'nearest'});
   });
   modal.addEventListener('close',()=>{modal.onclick=null;matchCharts.clear();modal.classList.remove('p-charts');});
-  return {show,key,strength};
+  function changeFamily(group,search){
+    locked=hover=active='';
+    cfg.group=group;
+    cfg.only=false;
+    cfg.q=search;
+    fetchSeries();
+  }
+  return {show,key,strength,peers:industry=>changeFamily('ind',industry)};
 };

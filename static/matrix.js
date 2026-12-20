@@ -162,7 +162,7 @@ const MarketMatrix = (() => {
     }
     return {show,clear};
   }
-  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,stockLabel,stockMenu,stockMark}){
+  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,info,stockQuery,stockLabel,stockMenu,stockMark}){
     const expanded=new Set(),windows=new Map(),groupCharts=chartStrip();
     let cfg, groups=[], visible=[], members, bench, start, end, family, revision=0, wait, restore=0;
     let target, timer, loading=false, previewId=0;
@@ -308,7 +308,7 @@ const MarketMatrix = (() => {
         '<option value="'+id+'" '+(cfg.matrixSort===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
         '<span>'+esc(reference)+' <b class="'+hue(bench)+'">'+signed(bench)+'</b></span>'+
         '<span class="mx-key">−'+limit+unit()+' <i>'+palette.map(c=>'<i style="background:'+c+'"></i>').join('')+'</i> +'+limit+unit()+'</span>'+
-        '<span class="lab-spacer"></span><span class="mx-hint">Right-click to flag, save or record</span>'+
+        '<span class="lab-spacer"></span><span class="mx-hint">Right-click for peers, flags or lists</span>'+
         '<div class="seg"><button data-minis="0" class="'+(!cfg.minis?'on':'')+'">Tiles</button>'+
         '<button data-minis="1" class="'+(cfg.minis?'on':'')+'">Mini charts</button></div>'+
         (cfg.minis?'<button class="trace-key" data-mini-avwap title="Toggle AVWAP on stock mini charts">AVWAP</button>':'')+
@@ -383,9 +383,15 @@ const MarketMatrix = (() => {
       const spans=[...new Set([1,5,21,63,cfg.span])].sort((a,b)=>a-b);
       visible=[];
       const matches=new Map();
+      const exactGroup=q && groups.some(g=>g.name.toLowerCase()===q);
+      const exactStock=!exactGroup && stockQuery(q);
       for(const g of groups){
+        if(exactGroup && g.name.toLowerCase()!==q)continue;
         const syms=members.members[g.tv]||[];
-        if(q && !(g.name+' '+(g.link||'')).toLowerCase().includes(q)){
+        if(exactStock){
+          if(!syms.includes(exactStock))continue;
+          matches.set(g.tv,new Set([exactStock]));
+        }else if(q && !(g.name+' '+(g.link||'')).toLowerCase().includes(q)){
           const hits=syms.filter(s=>ticker(s).toLowerCase().includes(q));
           if(!hits.length)continue;
           matches.set(g.tv,new Set(hits));
@@ -578,10 +584,16 @@ const MarketMatrix = (() => {
           const av=data.lines?.avwap?.at(-1);
           const ret=trace?(av>0?(last/av-1)*100:null):isGroup?group.period:constituents([tv],members.prices,cfg.rank==='relative',bench)[0].value;
           const metric=trace?(ret==null?'':signed(ret)+' vs AVWAP'):period(cfg.span)+' '+signed(ret,unit());
+          const profile=info(tv);
+          const industry=profile.industry;
+          const themes=profile.groups.filter(g=>g.category==='Theme').map(shortName);
+          const contextLine=!trace && !isGroup && industry?
+            '<div class="mx-context"><span>Industry · '+esc(industry)+'</span>'+
+            (themes.length?'<span>Themes · '+esc(themes.slice(0,2).join(', '))+(themes.length>2?' +'+(themes.length-2):'')+'</span>':'')+'</div>':'';
           const detail=trace?.dataset.groupName?'Group':trace?(av>0?'Swing-high reference':'AVWAP unavailable'):isGroup?'Group':esc(shortName(group));
           const missing=trace?.dataset.periodStart?data.bars.at(-1)[0]!==trace.dataset.periodStart:data.last!==through;
           content='<div><strong>'+stockLabel(tv,name)+'</strong><span>'+fmt(last)+'</span><b class="'+hue(ret)+'">'+metric+'</b></div>'+
-            candles(data.bars,fmt,data.lines,data.anchor)+'<div><span>'+({D:'Daily',W:'Weekly',M:'Monthly'})[tf]+' · '+data.bars[0][0]+' → '+data.last+'</span>'+
+            contextLine+candles(data.bars,fmt,data.lines,data.anchor)+'<div><span>'+({D:'Daily',W:'Weekly',M:'Monthly'})[tf]+' · '+data.bars[0][0]+' → '+data.last+'</span>'+
             (missing?'<b class="dn">No close for selected period</b>':'<span>'+detail+'</span>')+'</div>';
         }catch{
           content='<div>'+esc(name)+' · No chart available through '+through+'</div>';

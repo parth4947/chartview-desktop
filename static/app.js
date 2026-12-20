@@ -134,8 +134,10 @@ function chartRequest(url,options={}){
 
   // Master Tab Navigation (Instant zero-reload switching)
   function stockLabel(tv, text) {
-    const millions=META.low_caps?.[tv];
-    return millions?'<span class="caution-cap" title="Lower market cap · $'+millions+'M">'+esc(text)+'</span>':esc(text);
+    const cap=META.low_caps?.[tv];
+    if(!cap)return esc(text);
+    const value=META.market==='us'?'$'+cap+'M':'₹'+cap.toLocaleString('en-IN')+' Cr';
+    return '<span class="caution-cap" title="Lower market cap · '+value+'">'+esc(text)+'</span>';
   }
   function switchTab(tabName) {
     if(tabName!=='setups')setupCharts.clear();
@@ -1547,7 +1549,7 @@ function chartRequest(url,options={}){
       else if (state.view === 'wl') msg = 'This watchlist has no stocks with data.';
       else if (state.view === 'alert') msg = 'No alert triggers here.';
       else if (state.view === 'idx') msg = 'No indices yet. Put "IDX Name.csv" in data/lists and click Sync EOD.';
-      else if (state.view === 'ind') msg = 'No industries yet. Put industries.xlsx in data/ and click Sync EOD.';
+      else if (state.view === 'ind') msg = 'Run Sync EOD to load prices for the built-in industries.';
       emp.textContent = targetSyms.length ? 'Chart data unavailable for this page.' : msg;
       if (targetSyms.length || activeFilterCount()) {
         const action = document.createElement('button');
@@ -3088,7 +3090,8 @@ function chartRequest(url,options={}){
     });
     const d = await r.json();
     paintOpsDrawer(d.sync);
-    toast(d.started ? (full ? 'Full 30-year sync started.' : 'Sync EOD started (downloads latest data + Drive backup).') : 'Sync already running.');
+    const message=full?'Full 30-year sync started.':'Sync EOD started.';
+    toast(d.started ? message+(META.backup_configured?' Backup follows sync.':' Local only.') : 'Sync already running.');
     startSyncPoll();
   }
 
@@ -3131,7 +3134,8 @@ function chartRequest(url,options={}){
   $('b-ops-sync').onclick = () => triggerSync(false);
   $('b-ops-full').onclick = () => triggerSync(true);
   $('b-ops-backup').onclick = async () => {
-    toast('Backing up to Google Drive...');
+    if(!META.backup_configured)return toast('No backup folder configured. Set backup_dir in config.json first.');
+    toast('Saving to your backup folder...');
     const r = await fetch('/api/backup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const d = await r.json();
     toast(r.ok ? 'Backup saved in ' + d.path : (d.error || 'Backup failed'));
@@ -3147,9 +3151,9 @@ function chartRequest(url,options={}){
     e.stopPropagation();
     togglePop(e.currentTarget, 'pop-sync', p => {
       let h = '<div class="pop-h">Sync &amp; Backup</div>' +
-        '<div class="pop-item" data-sm="inc"><b>Sync EOD + Drive Backup</b><span class="muted">60-batch</span></div>' +
+        '<div class="pop-item" data-sm="inc"><b>Sync EOD</b><span class="muted">'+(META.backup_configured?'with backup':'local only')+'</span></div>' +
         '<div class="pop-item" data-sm="full"><b>Force Full 30Y Download</b><span class="muted">rebuild</span></div>' +
-        '<div class="pop-item" data-sm="bak"><b>Backup to Drive Now</b><span class="muted">' + (META.backup_configured ? 'ready' : 'no config') + '</span></div>' +
+        '<div class="pop-item" data-sm="bak"><b>Back up now</b><span class="muted">' + (META.backup_configured ? 'ready' : 'folder not set') + '</span></div>' +
         '<div class="pop-item" data-sm="ops"><b>Open Sync Logs &amp; Issues</b></div>' +
         '<hr><div class="pop-h">' + esc(META.source || 'Universe / Export') + '</div>' +
         (META.market==='us'?'<div class="pop-item" data-sm="import"><b>Import watchlist…</b><span>Excel / CSV</span></div>':
@@ -3378,6 +3382,15 @@ function chartRequest(url,options={}){
       lab.note({tv},{asOf:day,replay:day<META.asof});
     };
     $('wlp').querySelector('.mx-palette').after(record);
+    const industry=refine.info(tv).industry;
+    if(industry && GROUPS.some(g=>g.g==='ind' && g.name===industry)){
+      const peers=document.createElement('button');
+      peers.className='btn btn-sm';
+      peers.textContent='Industry peers · '+industry;
+      peers.onclick=()=>{closePops();markets.peers(industry);};
+      record.before(peers);
+    }
+    placePop($('wlp'),anchor.getBoundingClientRect());
   }
   function openWlPop(anchor, cellIdx, matrixTv) {
     const tv = matrixTv || cells[cellIdx]?.sym?.tv;
@@ -3733,7 +3746,8 @@ function chartRequest(url,options={}){
     const idxSel = $('s-idx');
     const inMem = state.view === 'mem';
     idxSel.innerHTML = '<option value="">Indices / Industries</option>' +
-      '<optgroup label="Market data"><option value="major">Major markets</option><option value="Broad">Broad market</option><option value="Sector">Sectors</option><option value="Theme">Themes</option><option value="ref">All markets ('+META.refs+')</option></optgroup>'+
+      '<optgroup label="Market data">'+['major','Broad','Sector','Theme','ref'].map(k=>
+        '<option value="'+k+'">'+groupTitles[k]+(k==='ref'?' ('+META.refs+')':'')+'</option>').join('')+'</optgroup>'+
       '<option value="idx">My IDX (' + (META.idx_count || 0) + ')</option>' +
       '<option value="ind">Industries (' + (META.ind_count || 0) + ')</option>' +
       (inMem ? '<option value="mem">' + esc(GROUPS.find(g=>g.tv===state.mem)?.name || state.mem.replace('IDX:IND_', '')) + ' (' + totalInView + ')</option>' : '');
@@ -4162,7 +4176,7 @@ function chartRequest(url,options={}){
 
   let gridBase=[], queue = {symbols:[], patterns:{}};
   const markets=window.createMarkets({
-    stockLabel,stockMenu,stockMark,
+    stockLabel,stockMenu,stockMark,info:tv=>refine.info(tv),groupTitles,
     $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
     context:()=>({meta:META,tab:state.tab,setupMiniTf:state.setupMiniTf}),
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
@@ -4257,6 +4271,13 @@ function chartRequest(url,options={}){
     const r = await chartRequest('/api/bootstrap');
     const d = await r.json();
     META = d.meta || {};
+    $('b-ops-sync').textContent=META.backup_configured?'Sync EOD + Backup':'Sync EOD';
+    $('b-sync').title=META.backup_configured?'Refresh prices and setups, then save a backup':'Refresh prices and setups locally. No backup folder configured.';
+    const libraryName=META.market==='us'?'US':'Nifty';
+    Object.assign(groupTitles,{major:'Quick view',Theme:libraryName+' themes',ref:libraryName+' library'});
+    for(const btn of $('rrg-group').querySelectorAll('[data-g]')){
+      if(['major','Theme','ref'].includes(btn.dataset.g))btn.textContent=groupTitles[btn.dataset.g];
+    }
     const major=$('major-stocks');
     major.hidden=META.market!=='us';
     major.setAttribute('aria-pressed',String(!!META.major_only));
