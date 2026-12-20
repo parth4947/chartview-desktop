@@ -1,4 +1,11 @@
 /* Chartview v16_2 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
+// Snapshot the switch once per page so open tabs do not change each other's view.
+const majorKey='chartview.us.major';
+const majorMode=localStorage.getItem(majorKey)==='1';
+function chartRequest(url,options={}){
+  if(!majorMode)return fetch(url,options);
+  return fetch(url,{...options,headers:{...options.headers,'X-Major-Stocks':'1'}});
+}
 (function () {
   const LW = window.LightweightCharts;
   const MAXC = 9;
@@ -123,9 +130,13 @@
   }
 
   // Master Tab Navigation (Instant zero-reload switching)
+  function stockLabel(tv, text) {
+    const millions=META.low_caps?.[tv];
+    return millions?'<span class="caution-cap" title="Lower market cap · $'+millions+'M">'+esc(text)+'</span>':esc(text);
+  }
   function switchTab(tabName) {
     if(tabName!=='setups')setupCharts.clear();
-    if (tabName !== 'rrg') stopRrgPlay();
+    if (tabName !== 'rrg') { stopRrgPlay(); rotationCharts.clear(); }
     const changedScreen = state.view === 'setup' && tabName === 'chartview' && lastScreen && lastScreen !== screenKey();
     state.tab = tabName;
     $('app').classList.remove('zen');
@@ -814,7 +825,7 @@
     c.h1.innerHTML =
       (ix
         ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (['ind','ref'].includes(s.g) ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
-        : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + esc(s.s) + '</a>') +
+        : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + stockLabel(s.tv,s.s) + '</a>') +
       (s.link ? '<a class="ref-link" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(s.link)+'" target="_blank" rel="noopener" title="TradingView / '+esc(s.link)+'">'+esc(s.link.split(':')[1])+' &#8599;</a>' : '') +
       (ix ? '<span class="meta">' + (s.g==='ref' ? fraction(s.available,s.n)+' local' : s.n + ' stocks') + '</span>' :
        '<button class="stock-info" data-company="'+esc(s.tv)+'" aria-label="Memberships for '+esc(s.s)+'" title="Sector, industry and memberships (Shift+I)">'+esc(s.ex)+'<span> &#8964;</span></button>') +
@@ -1241,7 +1252,7 @@
 
   async function fetchView(seq, setup, keepPage) {
     if (!keepPage) state.page = 0;
-    const r = await fetch('/api/query', {
+    const r = await chartRequest('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1282,11 +1293,11 @@
   // =========================================================================
   async function loadOverview() {
     $('ov-sub').textContent = 'Updating breadth and rotation...';
-    const r = await fetch('/api/overview');
+    const r = await chartRequest('/api/overview');
     if (!r.ok) return;
     const d = await r.json();
     if (!d.total) {
-      $('ov-sub').textContent = 'No cached stocks yet. Run india_run.bat or Sync EOD.';
+      $('ov-sub').textContent = 'No cached stocks yet. Run Sync EOD.';
       return;
     }
     const b = d.breadth;
@@ -1388,6 +1399,12 @@
   // =========================================================================
   // TAB 3: STOCKCHARTS-STYLE JdK RRG (NIFTY50/SP500, Up/Down Nav, Resize, Sortable Headers)
   // =========================================================================
+  const rotationCharts=MarketMatrix.chartStrip();
+  $('rrg-minis').onclick=()=>{
+    state.rrgMinis=state.rrgMinis===false;
+    saveState();
+    renderRrgFrame(true);
+  };
   function stopRrgPlay() {
     if (rrgPlayTimer) { clearInterval(rrgPlayTimer); rrgPlayTimer = null; }
     const pb = $('b-rrg-play');
@@ -1500,7 +1517,7 @@
       history: state.rrgTf === 'D' ? '60' : '52'
     });
     $('rrg-sub').textContent = 'Loading rotation...';
-    const r = await fetch('/api/rrg?' + qs.toString());
+    const r = await chartRequest('/api/rrg?' + qs.toString());
     if (!r.ok) return;
     const result = await r.json();
     if (seq !== rrgSeq) return;
@@ -1576,7 +1593,7 @@
         : null;
       const quad = cx >= 100 && cy >= 100 ? 'Leading' : (cx >= 100 ? 'Weakening' : (cy < 100 ? 'Lagging' : 'Improving'));
       if (state.rrgQuad !== 'all' && quad !== state.rrgQuad && !rrgFocus.has(n.tv)) return;
-      out.push(Object.assign({}, n, { cx, cy, quad, tchg, activeTail: tail }));
+      out.push(Object.assign({}, n, { cx, cy, quad, tchg, activeTail: tail, endIdx }));
     });
     return sortRrgList(out);
   }
@@ -1650,6 +1667,10 @@
     drawSmoothRrgCanvas(list);
     const hasFocus = rrgFocus.size > 0;
     const inMembers = rrgData.mode === 'members';
+    const minis=state.rrgMinis!==false;
+    $('rrg-minis').setAttribute('aria-pressed',String(minis));
+    $('rrg-avwap').hidden=!minis||!inMembers;
+    $('rrg-table-wrap').classList.toggle('with-traces',minis);
 
     $('rrg-tbody').innerHTML = list.map(n => {
       const isFoc = rrgFocus.has(n.tv);
@@ -1659,20 +1680,30 @@
         : '<button class="btn btn-sm" data-rrg-drill="' + esc(n.tv) + '" title="View constituent stocks in RRG">RRG</button> ' +
           '<button class="btn btn-sm" data-rrg-setups="' + esc(n.tv) + '" data-gtype="' + esc(n.g) + '" title="Scan constituents in Setups &amp; Screens">Setups</button> ' +
           '<button class="btn btn-sm btn-primary" data-rrg-mem="' + esc(n.tv) + '" data-gtype="' + esc(n.g) + '" data-glist="' + esc(n.list) + '" title="Open constituents in ChartView">Charts</button>';
+      // Paint the selected tail immediately while the visible rows load full previews.
+      const trace=minis?'<i class="cv-trace" data-trace="'+esc(n.tv)+'" data-period-start="'+n.activeTail.at(-1)[0]+'"'+
+        (inMembers?'':' data-group-name="'+esc(n.name)+'"')+'>'+
+        MarketMatrix.sparkline(n.series.slice(Math.max(0,n.endIdx-59),n.endIdx+1).map(pt=>pt[3]),null,true)+'</i>':'';
+      const name='<b>'+stockLabel(n.tv,n.name)+'</b>'+(inMembers?'':' <span class="muted">('+n.n+')'+
+        (state.rrgGroup==='all'?' · '+groupSource(n.g):'')+'</span>');
       return '<tr tabindex="-1" class="' + rowCls + '" data-rrg-tv="' + esc(n.tv) + '">' +
-        '<td><b>' + esc(n.name) + '</b>' + (inMembers ? '' : ' <span class="muted">(' + n.n + ')' + (state.rrgGroup==='all'?' · '+groupSource(n.g):'') + '</span>') + '</td>' +
+        '<td><div class="rrg-identity"><span>'+name+'</span>'+trace+'</div></td>' +
         '<td><span class="q-badge q-' + n.quad + '">' + n.quad + '</span></td>' +
         '<td><b>' + n.cx.toFixed(2) + '</b></td>' +
         '<td>' + n.cy.toFixed(2) + '</td>' +
         '<td class="' + ((n.tchg || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.tchg) + '</td>' +
         '<td class="' + ((n.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1w) + '</td>' +
         '<td class="' + ((n.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(n.p1m) + '</td>' +
-        '<td>' + (inMembers ? (n.br[0] ? '<span class="up">Yes</span>' : '<span class="muted">No</span>') : fraction(...n.br)) + '</td>' +
+        '<td>' + (inMembers ? (n.br[0] ? '<span class="up">Yes</span>' : '<span class="muted">No</span>') :
+          n.br[0]+'/'+n.br[1]+(n.br[1]?' <span class="rrg-breadth-pct">('+Math.round(100*n.br[0]/n.br[1])+'%)</span>':'')) + '</td>' +
         '<td>' + (n.med_rs != null ? n.med_rs : '-') + '</td>' +
         '<td class="rotation-cell"><span class="rotation-inline">' + actions + '</span>' +
         '<button class="btn btn-sm rotation-more" aria-label="Actions for ' + esc(n.name) + '" title="Actions for ' +
         esc(n.name) + '" aria-haspopup="true">...</button></td></tr>';
     }).join('') || '<tr><td colspan="10" class="muted">No items match this filter.</td></tr>';
+    if(minis && state.tab==='rrg'){
+      rotationCharts.show($('rrg-table-wrap'),rrgData.tf,META.asof,inMembers);
+    }else rotationCharts.clear();
 
     // Scroll ONLY inside the table box itself (never scrolls the outer page away from the RRG chart!)
     if (scrollFocusedRow && rrgFocus.size === 1) {
@@ -2150,7 +2181,7 @@
     const customWls = wls.filter(l => !l.name.toUpperCase().startsWith('IDX '));
 
     let h = '<optgroup label="Universe">' +
-      '<option value="all">Full Universe (' + (META.export_count || META.shown || 0) + ')</option>' +
+      '<option value="all">'+(META.major_only?'Major stocks':'Full Universe')+' (' + (META.export_count || META.shown || 0) + ')</option>' +
       '</optgroup>';
 
     h += '<optgroup label="Flagged">' +
@@ -2160,7 +2191,7 @@
       ).join('') + '</optgroup>';
 
     const refs=GROUPS.filter(g=>g.g==='ref');
-    if(refs.length) h+='<optgroup label="Market indices and ETFs">'+refs.map(g=>'<option value="idx:'+esc(g.tv)+'">'+esc(g.name)+' ('+g.n+')</option>').join('')+'</optgroup>';
+    if(refs.length) h+='<optgroup label="Market groups">'+refs.map(g=>'<option value="idx:'+esc(g.tv)+'">'+esc(g.name)+' ('+g.n+')</option>').join('')+'</optgroup>';
     if (idxGroups.length) {
       h += '<optgroup label="My lists (equal weight)">' +
         idxGroups.map(g => '<option value="idx:' + esc(g.tv) + '">' + esc(g.name) + ' (' + g.n + ')</option>').join('') +
@@ -2218,7 +2249,7 @@
     });
     let d;
     try {
-      const r = await fetch('/api/setups?' + qs.toString());
+      const r = await chartRequest('/api/setups?' + qs.toString());
       if (!r.ok) throw new Error();
       d = await r.json();
     } catch (_) {
@@ -2236,7 +2267,7 @@
     setupCatalogCounts = d.catalog_counts || {};
     setupScopeLabel = d.scope_label || 'Full Universe';
     if (state.setupScope === 'all' && d.scope_total != null) {
-      $('setup-scope').options[0].textContent = 'Full Universe (' + d.scope_total + ')';
+      $('setup-scope').options[0].textContent = (META.major_only?'Major stocks':'Full Universe')+' (' + d.scope_total + ')';
     }
 
     // If user just jumped to a scoped sector/watchlist and current setup has 0 matches, auto-select the first setup with matches
@@ -2379,7 +2410,7 @@
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
       return '<tr tabindex="-1" data-setup-tv="'+esc(r.tv)+'" class="' + (r.dismissed ? 'dismissed' : '') + '">' +
-        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" aria-label="Open chart for '+esc(r.tv)+'">'+esc(r.s)+
+        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" aria-label="Open chart for '+esc(r.tv)+'">'+stockLabel(r.tv,r.s)+
           (tf?'<i class="cv-trace" aria-hidden="true" data-trace="'+esc(r.tv)+'"></i>':'')+'</button></td>' +
         membershipCells(r.tv) +
         '<td title="'+esc(r.note||'')+'"><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
@@ -2782,6 +2813,11 @@
         if (!d.sync.running) {
           clearInterval(syncTimer);
           clearCharts();
+          if(META.market==='us'){
+            await bootstrap();
+            toast(d.sync.message || 'Sync complete.');
+            return;
+          }
           refine.refresh();refine.repaint();
           state.setupOrder = null;
           if (['markets','radar','journal'].includes(state.tab)) {markets.show(state.tab);lab.show(state.tab);}
@@ -2819,8 +2855,9 @@
         '<div class="pop-item" data-sm="full"><b>Force Full 30Y Download</b><span class="muted">rebuild</span></div>' +
         '<div class="pop-item" data-sm="bak"><b>Backup to Drive Now</b><span class="muted">' + (META.backup_configured ? 'ready' : 'no config') + '</span></div>' +
         '<div class="pop-item" data-sm="ops"><b>Open Sync Logs &amp; Issues</b></div>' +
-        '<hr><div class="pop-h">Universe / Export (' + esc(META.source || 'none') + ')</div>' +
-        '<div class="pop-item" data-sm="upload"><b>Upload Excel / CSV...</b><span class="muted">or drag-drop</span></div>';
+        '<hr><div class="pop-h">' + esc(META.source || 'Universe / Export') + '</div>' +
+        (META.market==='us'?'<div class="pop-item" data-sm="import"><b>Import watchlist…</b><span>Excel / CSV</span></div>':
+        '<div class="pop-item" data-sm="upload"><b>Upload Excel / CSV...</b><span class="muted">or drag-drop</span></div>');
       if (INPUT_FILES.length) {
         h += INPUT_FILES.slice(0, 8).map(f =>
           '<div class="pop-item" data-infile="' + esc(f.name) + '"><span>' + esc(f.name) + '</span><span class="muted">' + f.mtime.slice(5) + '</span></div>'
@@ -2838,6 +2875,7 @@
     else if (it.dataset.sm === 'bak') $('b-ops-backup').click();
     else if (it.dataset.sm === 'ops') { $('filter-drawer').classList.remove('open'); $('ops-drawer').classList.add('open'); paintOpsDrawer(); }
     else if (it.dataset.sm === 'upload') $('file-input').click();
+    else if (it.dataset.sm === 'import') $('watch-file').click();
     else if (it.dataset.infile) {
       const r = await fetch('/api/select_input', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2857,19 +2895,108 @@
     }
   });
 
-  async function handleFileUpload(file) {
+  $('major-stocks').onclick=()=>{
+    if(Object.values(busyPost).some(Boolean)){toast('Finishing your save. Try again in a moment.');return;}
+    localStorage.setItem(majorKey,META.major_only?'0':'1');
+    location.reload();
+  };
+  $('market-switch').onclick=async e=>{
+    const btn=e.currentTarget;
+    if(Object.values(busyPost).some(Boolean)){toast('Finishing your save. Try again in a moment.');return;}
+    btn.disabled=true;
+    try{
+      const peer=await (await fetch('/api/peer')).json();
+      if(!peer.ready){toast('Other market is not ready. Open Chartview.bat and let it finish loading.');return;}
+      const url=new URL('/',location.href);
+      url.port=peer.port;
+      url.searchParams.set('panel',state.tab);
+      location.assign(url);
+    }catch{toast('Open Chartview.bat to start both markets.');}
+    finally{btn.disabled=false;}
+  };
+
+  $('watch-file').onchange=e=>{importWatchlist(e.target.files[0]); e.target.value='';};
+  $('watch-cancel').onclick=()=>$('watch-import').close();
+  async function importWatchlist(file){
+    if(!file)return;
+    if(file.size>12*1024*1024){toast('Select a file smaller than 12 MB.');return;}
+    const modal=$('watch-import'),target=$('watch-target'),name=$('watch-name'),add=$('watch-add');
+    try{
+      const data=await readUpload(file,'/api/watchlist-preview');
+      const skipped=$('watch-skipped');
+      $('watch-info').textContent=file.name+' · '+data.symbols.length+' matched'+
+        (META.market==='us'?' · Nasdaq / NYSE common stocks, ≥ $500M and > $10':'')+
+        (META.major_only?' · Turn off Major stocks to see all imported names.':'');
+      skipped.hidden=!data.skipped.length;
+      skipped.querySelector('summary').textContent=data.skipped.length+' skipped · outside the eligible list or wrong exchange';
+      skipped.querySelector('p').textContent=data.skipped.join(', ');
+      target.replaceChildren(new Option('New watchlist',''));
+      wls.forEach((l,i)=>target.add(new Option('Add to '+l.name,String(i))));
+      const current=wls.findIndex(l=>l.name===state.wl);
+      if(state.view==='wl' && current>=0)target.value=String(current);
+      name.value=file.name.replace(/\.[^.]+$/,'').slice(0,40);
+      function preview(){
+        const list=target.value===''?null:wls[+target.value];
+        const old=new Set(list?.symbols);
+        const extra=data.symbols.filter(t=>!old.has(t));
+        $('watch-new').hidden=name.disabled=!!list;
+        const error=old.size+extra.length>data.limit?'Watchlist limit exceeded':
+          !list&&wls.length>=data.lists?'Choose an existing watchlist':
+          !list&&wls.some(l=>l.name.toLowerCase()===name.value.trim().toLowerCase())?'Name already exists. Choose Add to or enter a new name.':'';
+        $('watch-summary').textContent=error||extra.length+' new · '+(data.symbols.length-extra.length)+' already listed'+
+          (data.missing.length?' · '+data.missing.length+' need price data':'');
+        add.disabled=!!error||!extra.length||(!list&&!name.value.trim());
+        add.textContent='Add '+extra.length+' stocks';
+        return {list,extra};
+      }
+      target.onchange=name.oninput=preview;
+      modal.querySelector('form').onsubmit=async e=>{
+        e.preventDefault();
+        const {list,extra}=preview();
+        if(add.disabled||busyPost.watchlists)return;
+        const dest=list?.name||name.value.trim();
+        const lists=wls.slice();
+        const row={name:dest,symbols:[...(list?.symbols||[]),...extra]};
+        if(list)lists[+target.value]=row;else lists.push(row);
+        add.disabled=true;
+        try{
+          const res=await fetch('/api/watchlists',{method:'POST',
+            headers:{'Content-Type':'application/json','X-Chartview-Version':vers.watchlists||''},
+            body:JSON.stringify({lists,imported:extra})});
+          if(!res.ok){modal.close();await bootstrap();toast('Could not save. Check the list and retry.');return;}
+          vers.watchlists=res.headers.get('X-Chartview-Version')||vers.watchlists;
+          wls=lists;
+          $('rrg-wl-sel')._lists=null;
+          modal.close();
+          state.view='wl';state.wl=dest;state.focus=null;
+          switchTab('chartview');runQuery(false);
+          if(data.missing.length)startSyncPoll();
+          toast('Added '+extra.length+' stocks to '+dest);
+        }catch{toast('Could not save watchlist.');preview();}
+      };
+      preview();
+      modal.showModal();
+    }catch(err){toast(err.message||'Unable to read file.');}
+  }
+  async function readUpload(file,url){
     if (!file) return;
     toast('Reading ' + file.name + '...');
     const buf = await file.arrayBuffer();
     const bytes = new Uint8Array(buf);
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    const r = await fetch('/api/upload', {
+    const r = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename: file.name, content_b64: btoa(bin) })
     });
     const d = await r.json();
-    if (!r.ok) { toast(d.error || 'Upload failed'); return; }
+    if(!r.ok)throw Error(d.error||'Upload failed');
+    return d;
+  }
+  async function handleFileUpload(file) {
+    if(!file)return;
+    let d;
+    try{d=await readUpload(file,'/api/upload');}catch(err){toast(err.message);return;}
     META.source = d.source;
     INPUT_FILES = d.input_files || INPUT_FILES;
     state.view = 'list'; state.focus = null;
@@ -2889,7 +3016,10 @@
   window.addEventListener('dragleave', e => { if (e.relatedTarget === null) dropEl.classList.remove('on'); });
   window.addEventListener('drop', e => {
     e.preventDefault(); dropEl.classList.remove('on');
-    if (e.dataTransfer.files[0]) handleFileUpload(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files[0]) {
+      const handler=META.market==='us'||state.view==='wl'?importWatchlist:handleFileUpload;
+      handler(e.dataTransfer.files[0]);
+    }
   });
 
   // Flags, Watchlists, Alerts, Pivots & AVWAP
@@ -3266,7 +3396,7 @@
     const idxSel = $('s-idx');
     const inMem = state.view === 'mem';
     idxSel.innerHTML = '<option value="">Indices / Industries</option>' +
-      '<optgroup label="Market data"><option value="major">Major markets</option><option value="Broad">Broad market</option><option value="Sector">Sectors</option><option value="Theme">Themes</option><option value="ref">All indices &amp; ETFs ('+META.refs+')</option></optgroup>'+
+      '<optgroup label="Market data"><option value="major">Major markets</option><option value="Broad">Broad market</option><option value="Sector">Sectors</option><option value="Theme">Themes</option><option value="ref">All markets ('+META.refs+')</option></optgroup>'+
       '<option value="idx">My IDX (' + (META.idx_count || 0) + ')</option>' +
       '<option value="ind">Industries (' + (META.ind_count || 0) + ')</option>' +
       (inMem ? '<option value="mem">' + esc(GROUPS.find(g=>g.tv===state.mem)?.name || state.mem.replace('IDX:IND_', '')) + ' (' + totalInView + ')</option>' : '');
@@ -3277,7 +3407,7 @@
     const options = custom => wls.map((l,k)=>isBasket(l)===custom?
       '<option value="'+k+'">'+esc(l.name)+' ('+l.symbols.length+')</option>':'').join('');
     const baskets=options(true);
-    wlSel.innerHTML='<option value="">Watchlists</option><option value="+">+ New watchlist...</option>'+
+    wlSel.innerHTML='<option value="">Watchlists</option><option value="+">+ New watchlist...</option><option value="import">Import CSV / Excel…</option>'+
       options(false)+(baskets?'<optgroup label="Custom index lists">'+baskets+'</optgroup>':'');
     const wk = state.view === 'wl' ? wls.findIndex(l => l.name === state.wl) : -1;
     wlSel.value = wk >= 0 ? String(wk) : '';
@@ -3295,7 +3425,9 @@
         FC.map(c => '<button data-fc="' + c + '" title="' + cap(c) + '" class="' + (state.fc === c ? 'on' : '') + '"><i class="dot" style="background:' + FHEX[c] + '"></i>' + (cnt[c] || 0) + '</button>').join('');
     }
 
-    $('status').innerHTML = '<b>' + esc(market) + '</b> ' + esc(META.asof || '') +
+    $('market-switch').textContent=market+' ⇄';
+    $('market-switch').title='Switch to '+(META.market?'India':'US')+(META.market?' · Orange names mark $500M to under $1B':'');
+    $('status').innerHTML = esc(META.asof || '') +
       '<span>' + curSyms.length.toLocaleString('en-US') + (fc ? ' / ' + totalInView : '') + ' in view</span>';
     $('status').title = (META.source || '') + ' | ' + Object.keys(flags).length + ' flagged | ' + (META.shown || 0) + ' cached symbols';
     paintReview();
@@ -3346,6 +3478,7 @@
 
   $('s-wl').onchange = e => {
     const v = e.target.value; e.target.blur();
+    if(v==='import'){updateToolbarUI();$('watch-file').click();return;}
     if (v === '+') {
       openModal({
         title: 'New Watchlist', okText: 'Create',
@@ -3415,6 +3548,7 @@
 
   // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
+    if($('watch-import').open)return;
     if ($('company').open || $('alert-history').open || $('pockets').open || $('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = e.target && e.target.tagName;
@@ -3684,6 +3818,7 @@
 
   let gridBase=[], queue = {symbols:[], patterns:{}};
   const markets=window.createMarkets({
+    stockLabel,
     $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
     context:()=>({meta:META,tab:state.tab,setupMiniTf:state.setupMiniTf}),
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
@@ -3704,6 +3839,7 @@
     runQuery(true);
   };
   const lab = window.createResearch({
+    stockLabel,
     $, esc, priceText, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, switchTab,
     strength:markets.strength,
     info:tv=>refine.info(tv),membershipCells,
@@ -3774,9 +3910,14 @@
 
   // Boot
   async function bootstrap() {
-    const r = await fetch('/api/bootstrap');
+    const r = await chartRequest('/api/bootstrap');
     const d = await r.json();
     META = d.meta || {};
+    const major=$('major-stocks');
+    major.hidden=META.market!=='us';
+    major.setAttribute('aria-pressed',String(!!META.major_only));
+    major.title=(META.major_count||0)+' stocks · cap ≥ $1B and estimated daily turnover ≥ $25M (30-day average volume × price). Filters stock lists only. Group prices and RS ranks stay unchanged.';
+    if(META.market==='us')document.querySelector('.drop-box').textContent='Import Excel, CSV or TXT into a US watchlist';
     SETUP_CATALOG = d.setup_catalog || [];
     GROUPS = d.groups || [];
     refine.refresh();
@@ -3797,6 +3938,11 @@
 
     if (state.view === 'queue') state.view = 'list';
     readReview();
+    const requested=new URLSearchParams(location.search).get('panel');
+    if(requested && [...document.querySelectorAll('[data-tab]')].some(b=>b.dataset.tab===requested)){
+      state.tab=requested;
+      history.replaceState(null,'',location.pathname);
+    }
     switchTab(state.tab);
     await runQuery(false);
     const nu = aevents.filter(e => !e.seen).length;

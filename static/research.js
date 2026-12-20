@@ -28,7 +28,7 @@ window.createResearch = function createResearch(host) {
     catch { toast('Could not save browser settings.'); }
   }
   async function api(path,data={},url='/api/study/') {
-    const r = await fetch(url+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const r = await chartRequest(url+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const obj = await r.json();
     if (!r.ok) throw Error(obj.error || 'Local data request failed.');
     return obj;
@@ -200,7 +200,7 @@ window.createResearch = function createResearch(host) {
     $('rad-body').innerHTML=rows.slice(offset,offset+limit).map((r,i)=>{
       const h=r.main, stale=r.last_day!==context().meta.asof;
       return '<tr tabindex="-1" data-i="'+(i+offset)+'" class="'+(r.tv===current?'chosen':'')+'"><td><input aria-label="Compare '+esc(r.s)+'" type="checkbox" data-check="'+esc(r.tv)+'" '+(selected.includes(r.tv)?'checked':'')+'></td>'+
-        '<td><b>'+esc(r.s)+'</b><small title="'+esc(r.group)+'">'+esc(stale?'As of '+r.last_day:expanded?r.tv.split(':')[0]:r.group || r.tv.split(':')[0])+'</small></td>'+
+        '<td><b>'+host.stockLabel(r.tv,r.s)+'</b><small title="'+esc(r.group)+'">'+esc(stale?'As of '+r.last_day:expanded?r.tv.split(':')[0]:r.group || r.tv.split(':')[0])+'</small></td>'+
         '<td>'+money(r.last)+'</td><td class="'+color(r.chg)+'">'+fpct(r.chg)+'</td><td><b class="'+(r.rs>=80?'strong-rs':'')+'">'+(r.rs??'-')+'</b></td><td>'+(r.rs3m??'-')+'</td><td class="'+color(r.rs_chg)+'">'+sign(r.rs_chg)+'</td><td>'+lights(r)+'</td><td>'+fmt(r.tight)+'</td>'+
         '<td>'+(h?'<span class="hit-label">'+esc(label(h.id))+'</span>'+(r.count>1?' <b class="more-hits">+'+(r.count-1)+'</b>':'')+'<small class="stage-'+esc(h.stage)+'">'+(changed(h)?esc(cap(h.previous))+' &rarr; ':'')+esc(cap(h.stage))+'</small>':'-')+
         '</td><td class="'+color(h?.dist)+'">'+fpct(h?.dist)+'</td>'+(expanded?host.membershipCells(r.tv):'')+'</tr>';

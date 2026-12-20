@@ -21,6 +21,7 @@ import re
 import shutil
 import socket
 import sqlite3
+import subprocess
 import price_history
 import sys
 import threading
@@ -28,10 +29,12 @@ import time
 import webbrowser
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
+from copy import copy
 from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -41,6 +44,8 @@ import pandas as pd
 from chart_cache import ChartCache
 from research import Research
 from market_library import MarketLibrary, in_set
+from markets import us as usa
+from market_sources import us_components, store as store_book
 from indicators import (
     ADR_LEN,
     AV_SRC,
@@ -188,7 +193,7 @@ def candidates(tv: str, overrides: dict) -> list[str]:
         return [BENCH_MAP[tv]]
     ex, name = tv.split(":", 1)
     if ex in US_EXCHANGES:
-        return [name] + ([name.replace(".", "-")] if "." in name else [])
+        return [name.replace(".", "-")]
     variants = [name]
     if "_" in name:
         variants += [name.replace("_", "&"), name.replace("_", "-")]
@@ -385,7 +390,8 @@ class ChartviewEngine:
 
         self.input_dir = REPO / ("input" + sfx)
         self.data_dir = REPO / ("data" + sfx)
-        self.input_dir.mkdir(parents=True, exist_ok=True)
+        if self.market != "us":
+            self.input_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
         self.db_path = self.data_dir / "prices.sqlite"
@@ -412,6 +418,8 @@ class ChartviewEngine:
         self.api_ver = {}
 
         self.export_symbols: list[str] = []
+        self.us_stocks = {}
+        self.major_only = False
         self.export_source: str = ""
         self.summaries: dict[str, dict] = {}
         self.chart_lru: OrderedDict[str, dict] = OrderedDict()
@@ -431,9 +439,6 @@ class ChartviewEngine:
         self.extra_symbols = set()
         self.verified_prices = {}
 
-    def bat(self, kind: str) -> str:
-        return "%s_%s.bat" % (self.market or "india", kind)
-
     @property
     def backup_dir(self):
         d = self.backup_dir_cli or load_config().get("backup_dir")
@@ -450,6 +455,37 @@ class ChartviewEngine:
 
     def auto_adjust_on(self) -> bool:
         return bool(load_config().get("auto_adjust")) and not self.market
+
+    def major_view(self):
+        """Read-only request view. Never change the engine used for sync, ranks or saves."""
+        with self.lock:
+            view = copy(self)
+            view.major_only = True
+            view.export_symbols = [t for t in self.export_symbols if t in self.us_stocks
+                                   and t in self.summaries and usa.major(self.us_stocks[t])]
+            allowed = set(view.export_symbols)
+            view.summaries = {t: s for t, s in self.summaries.items() if t in allowed or t in self.idx_data}
+            view.idx_data = {}
+            for tv, g in self.idx_data.items():
+                members = [t for t in g["mem"] if t in allowed]
+                above = sum(bool(view.summaries[t].get("breadth",{}).get("w10")) for t in members)
+                rs = [view.summaries[t]["rs"] for t in members if view.summaries[t].get("rs") is not None]
+                view.idx_data[tv] = dict(g, mem=members, covered=members, n=len(members),
+                                         br=[above, len(members)], med_rs=int(np.median(rs)) if rs else None)
+            view.library = copy(self.library)
+            view.library.engine = view
+            for field in ("sectors", "industries"):
+                setattr(view.library, field, {k:v for k,v in getattr(self.library, field).items() if k in allowed})
+            view.research = copy(self.research)
+            view.research.engine = view
+            return view
+
+    def last_sessions(self, con):
+        if self.market == "us":
+            # Seek once per ticker using the (sym,d) index instead of scanning decades of rows.
+            rows = con.execute("SELECT tv, (SELECT d FROM daily WHERE sym=tv ORDER BY d DESC LIMIT 1) FROM symbols")
+            return {tv: day for tv, day in rows if day}
+        return dict(con.execute("SELECT sym, MAX(d) FROM daily GROUP BY sym"))
 
     def open_db(self) -> sqlite3.Connection:
         con = sqlite3.connect(str(self.db_path), timeout=30.0)
@@ -784,7 +820,9 @@ class ChartviewEngine:
             if not name:
                 continue
             try:
-                syms = read_symbols(p, self.default_exch)
+                syms = read_symbols(p, "AUTO" if self.market == "us" else self.default_exch)
+                if self.market == "us":
+                    syms, _ = usa.resolve_symbols(syms, self.export_symbols)
             except Exception:
                 continue
             if not syms:
@@ -807,6 +845,8 @@ class ChartviewEngine:
         return src, (gp if gp.exists() else None)
 
     def read_industries(self):
+        if self.market == "us":
+            return [], []
         src, gp = self.industry_files()
         if src is None:
             return [], []
@@ -841,6 +881,8 @@ class ChartviewEngine:
         return [{"name": g, "symbols": groups[g]} for g in keys], miss
 
     def all_tracked_symbols(self, inds=None) -> tuple[list[str], dict]:
+        if self.market == "us":
+            return list(self.export_symbols), {}
         flagged = list(self.read_flags().keys())
         wsyms = [t for l in self.read_watchlists()["lists"] for t in l["symbols"]]
         asyms = [a["tv"] for a in self.read_alerts()["alerts"]]
@@ -1019,7 +1061,9 @@ class ChartviewEngine:
                         df = df[df.index >= pd.Timestamp(tail.index[-1].date() - timedelta(days=OVERLAP_DAYS))]
                     if not have_cache and not res["note"]:
                         base = tv.split(":", 1)[1]
-                        if yfs not in (base + ".NS", base + ".BO"):
+                        if self.market == "us":
+                            pass
+                        elif yfs not in (base + ".NS", base + ".BO"):
                             res["note"] = "mapped to %s" % yfs
                         elif tv.startswith("NSE:") and yfs.endswith(".BO"):
                             res["note"] = "NSE ticker not found, using BSE (%s)" % yfs
@@ -1088,6 +1132,22 @@ class ChartviewEngine:
     def prepare_workspace(self, fetch: bool = True, full: bool = False, console: bool = True, run_backup: bool = False, background_backup: bool = False):
         t0 = time.time()
         issues = []
+        if self.market == "us":
+            self._log("Screening Nasdaq and NYSE common stocks...", console, "lists")
+            screen = usa.screen(self.data_dir / "universe.json", fetch)
+            self.us_stocks = screen["stocks"]
+            self.export_symbols = list(self.us_stocks)
+            self.export_source = "Nasdaq + NYSE · common stocks · ≥ $500M · > $10"
+            book = self.library.book
+            if fetch and (book["member_date"] != screen["day"] or
+                          any(not i["mem"] for i in book["items"] if i["file"] != "composite")):
+                failures = us_components(book)
+                issues.extend(dict(tv="Markets", kind="note", msg="Check membership for " + issue)
+                              for issue in failures)
+                if not failures:
+                    book["member_date"] = screen["day"]
+                store_book(book)
+            self._log(f'{len(self.us_stocks)} eligible US stocks on {screen["day"]}', console, "lists")
 
         try:
             imported = self.import_lists()
@@ -1107,9 +1167,6 @@ class ChartviewEngine:
             self._log("Industry import failed: %s" % ex, console)
 
         allsyms, extra_counts = self.all_tracked_symbols(inds=inds)
-        if self.market=="us":
-            extra=self.library.coverage_symbols()
-            allsyms=[s for s in allsyms if s not in extra]
         if len(allsyms) > len(self.export_symbols):
             self._log(
                 "Tracked stocks outside export: %d (flags %d, watchlists %d, alerts %d, pivots %d, ind/AVWAP %d)."
@@ -1150,7 +1207,22 @@ class ChartviewEngine:
         issues.extend(metric_issues)
 
         if self.market=="us":
-            issues.extend(self.library.load_coverage(fetch,full,console))
+            # A failed download, stale candle or sub-$10 close must never leak through
+            # a saved list, a historical metrics entry or a direct chart request.
+            with self.lock:
+                active = {t: self.summaries[t] for t in allsyms if t in self.summaries
+                          and self.summaries[t]["last_day"] == screen["day"]
+                          and self.summaries[t]["last"] > usa.MIN_PRICE}
+                if not active:
+                    raise ValueError("No eligible US prices for this screen. Run US Sync EOD.")
+                self.summaries = active
+                self.export_symbols = list(active)
+                self.market_asof = screen["day"]
+                for field in ("sector", "industry"):
+                    book[field] = {t.split(":")[1].replace(".", "-"): self.us_stocks[t][field] for t in active}
+                self.invalidate_all_charts()
+            if len(active) < len(allsyms):
+                issues.append(dict(tv="US", kind="note", msg=f"{len(allsyms)-len(active)} screened stocks without eligible current prices"))
         # Rank 1-99 RS Rating across the entire universe in < 2ms
         self._compute_universe_rs_ratings()
 
@@ -1294,7 +1366,7 @@ class ChartviewEngine:
                     if revision == self.prepared.revision(con, sym, sig):
                         cached[sym] = (ld, sig, sj)
 
-            db_max = dict(con.execute("SELECT sym, MAX(d) FROM daily GROUP BY sym").fetchall())
+            db_max = self.last_sessions(con)
             yf_map = dict(con.execute("SELECT tv, yf FROM symbols").fetchall())
 
             # A v15/v16 US snapshot may predate this scanner schema. Only use
@@ -1337,7 +1409,7 @@ class ChartviewEngine:
                         pass
                 to_compute.append((tv, ld, sig))
 
-            for sym, (ld, sig, sj) in cached.items():
+            for sym, (ld, sig, sj) in (() if self.market == "us" else cached.items()):
                 if sym not in loaded_summaries and sig == self._adj_sig(sym, adj):
                     try:
                         loaded_summaries[sym] = json.loads(sj)
@@ -1406,6 +1478,8 @@ class ChartviewEngine:
 
     def get_chart_local(self, tv: str, con: sqlite3.Connection = None, extra_anchor_d: str = None):
         """Return a local chart with current ranks, setup markers and anchors."""
+        if self.market == "us" and tv not in self.summaries:
+            return None
         if tv in self.extra_symbols:
             return self.supplement.get_chart_local(tv,extra_anchor_d=extra_anchor_d)
         cache_key = "%s|%s" % (tv, extra_anchor_d or "")
@@ -1534,6 +1608,10 @@ class ChartviewEngine:
                 if l["name"].upper().startswith(IDX_PREFIX.upper())
             ]
             todo += [(l, l["name"], IND_PREFIX, "ind") for l in inds]
+            if self.market == "us":
+                todo = [(dict(l, symbols=[s for s in l["symbols"] if s in self.summaries]), name, pre, grp)
+                        for l, name, pre, grp in todo]
+                todo += self.library.us_groups()
 
             univ_syms = [s for s in self.export_symbols if not s.startswith("IDX:")]
             if len(univ_syms) > 400:
@@ -1543,7 +1621,7 @@ class ChartviewEngine:
                 univ_sample = univ_syms
 
             # Fast signature check against SQLite index_cache
-            db_max = dict(con.execute("SELECT sym, MAX(d) FROM daily GROUP BY sym").fetchall())
+            db_max = self.last_sessions(con)
             for s in self.extra_symbols:
                 if s in self.summaries:db_max[s]=self.summaries[s]["last_day"]
             cached_idx = {}
@@ -1983,7 +2061,7 @@ class ChartviewEngine:
                 univ = [self.summaries[tv] for tv in self.export_symbols if tv in self.summaries and not tv.startswith(("IDX:", "BENCH:"))]
                 if not univ:
                     univ = [s for tv, s in self.summaries.items() if not tv.startswith(("IDX:", "BENCH:"))]
-                return univ, "Full Universe"
+                return univ, "Major stocks" if self.major_only else "Full Universe"
 
             if sc.startswith("flag:"):
                 col = sc[5:]
@@ -2015,7 +2093,7 @@ class ChartviewEngine:
 
             # Fallback to full universe if saved scope no longer exists
             univ = [self.summaries[tv] for tv in self.export_symbols if tv in self.summaries and not tv.startswith(("IDX:", "BENCH:"))]
-            return univ, "Full Universe"
+            return univ, "Major stocks" if self.major_only else "Full Universe"
 
     def query_setups(self, setup_id: str, stage: str = "all", show_dismissed: bool = False, scope: str = "all") -> dict:
         dismissed = self.read_dismissed()
@@ -2497,7 +2575,7 @@ class ChartviewEngine:
                             clean_holidays(con)
                         finally:
                             con.close()
-                    self._refresh_metrics(self.export_symbols, console=False)
+                    self._refresh_metrics(self.all_tracked_symbols()[0], console=False)
                     self._compute_universe_rs_ratings()
                     self.rebuild_indices()
                     self._log("Export ready (%d symbols)." % len(self.export_symbols), False, "done", len(new_export_only), len(new_export_only))
@@ -2685,7 +2763,11 @@ class Handler(BaseHTTPRequestHandler):
         if ver:
             self.send_header("X-Chartview-Version", ver)
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            # Switching markets can cancel outstanding chart prefetches.
+            self.close_connection = True
 
     def _send_json(self, code: int, obj, ver: str = None):
         self._send_bytes(code, json.dumps(obj, separators=(",", ":")).encode("utf-8"), "application/json; charset=utf-8", ver=ver)
@@ -2722,6 +2804,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_bytes(404, b"Local lightweight-charts not found", "text/plain")
 
         eng = ENGINE
+        if path == "/api/identity":
+            return self._send_json(200, {"app": "Chartview", "market": eng.market})
+        if path == "/api/peer":
+            other = "" if eng.market == "us" else "us"
+            port = self.server.server_port + (1 if other else -1)
+            return self._send_json(200, {"port": port, "ready": market_ready(port, other)})
+        if eng.market == "us" and self.headers.get("X-Major-Stocks") == "1" and path in (
+                "/api/bootstrap", "/api/components", "/api/matrix", "/api/overview", "/api/rrg",
+                "/api/setups", "/api/performance", "/api/memberships"):
+            eng = eng.major_view()
         if path == "/api/bootstrap":
             with eng.save_lock:
                 flags = eng.read_flags()
@@ -2735,6 +2827,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200, {
                 "meta": {
                     "market": eng.market,
+                    "major_only": eng.major_only,
+                    "major_count": sum(usa.major(ENGINE.us_stocks[t]) for t in ENGINE.export_symbols if t in ENGINE.us_stocks),
+                    "low_caps": {t: round(eng.us_stocks[t]["cap"] / 1e6, 1) for t in eng.export_symbols
+                                 if t in eng.us_stocks and eng.us_stocks[t]["cap"] < usa.LOW_CAP},
                     "candles": CANDLES_TF,
                     "adr_len": ADR_LEN,
                     "asof": eng.market_asof,
@@ -2744,7 +2840,7 @@ class Handler(BaseHTTPRequestHandler):
                     "backup_configured": bool(eng.backup_dir),
                     "lists_dir": str(eng.lists_dir),
                     "idx_count": ni,
-                    "refs":len(eng.library.book["items"]),
+                    "refs":sum(g["g"] == "ref" for g in eng.idx_data.values()),
                     "ind_count": nd,
                     "bench_name": eng.bench_name,
                     "has_market_bench": eng.has_market_bench(),
@@ -2754,7 +2850,7 @@ class Handler(BaseHTTPRequestHandler):
                     {"tv": k, "name": v["name"], "g": v.get("g", "idx"), "n": v.get("n", 0), "list": v.get("list", "")}
                     for k, v in eng.idx_data.items()
                 ], key=lambda x: (x["g"], x["name"].lower())),
-                "input_files": eng.list_input_files(),
+                "input_files": [] if eng.market == "us" else eng.list_input_files(),
                 "flags": flags,
                 "watchlists": wls,
                 "alerts": al["alerts"],
@@ -2867,6 +2963,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "Forbidden origin"})
         path, _ = self._query()
         eng = ENGINE
+        if eng.market == "us" and self.headers.get("X-Major-Stocks") == "1" and path in (
+                "/api/pockets", "/api/query", "/api/study/radar", "/api/study/compare"):
+            eng = eng.major_view()
         try:
             body = self._read_json()
         except Exception as e:
@@ -2973,6 +3072,25 @@ class Handler(BaseHTTPRequestHandler):
             started = eng.start_ui_sync(full=bool(body.get("full", False)), backup=bool(body.get("backup", True)))
             return self._send_json(200, {"started": started, "sync": eng.sync_state})
 
+        if path == "/api/watchlist-preview":
+            try:
+                raw = base64.b64decode(body["content_b64"], validate=True)
+                is_us = eng.market == "us"
+                parsed = parse_symbols_from_bytes(body["filename"], raw, "AUTO" if is_us else "NSE")
+                if not parsed:
+                    raise ValueError("No symbols found. Include a Symbol or Ticker column.")
+                if is_us:
+                    syms, skipped = usa.resolve_symbols(parsed, eng.export_symbols)
+                else:
+                    syms = [t for t in parsed if t.startswith(("NSE:", "BSE:"))]
+                    skipped = [t for t in parsed if t not in syms]
+                return self._send_json(200, dict(symbols=syms, skipped=skipped,
+                    missing=[t for t in syms if t not in eng.summaries], limit=MAX_SYMS, lists=MAX_LISTS))
+            except Exception as exc:
+                return self._send_json(400, {"error": str(exc)})
+
+        if eng.market == "us" and path in ("/api/upload", "/api/select_input"):
+            return self._send_json(400, {"error": "Use Watchlists → Import. US eligibility is managed by Sync EOD."})
         if path == "/api/upload":
             try:
                 if "content_b64" in body and "filename" in body:
@@ -3060,8 +3178,21 @@ class Handler(BaseHTTPRequestHandler):
                 if name == "flags":
                     eng.write_flags(body)
                 elif name == "watchlists":
+                    old = eng.read_watchlists()["lists"]
+                    if eng.market == "us":
+                        eligible = set(eng.export_symbols).union(*(l["symbols"] for l in old))
+                        if any(t not in eligible for l in eng.clean_watchlists(body)["lists"] for t in l["symbols"]):
+                            return self._send_json(400, {"error": "Stock outside the screened US universe"})
                     eng.write_watchlists(body)
-                    threading.Thread(target=eng.rebuild_indices, daemon=True).start()
+                    lists = eng.read_watchlists()["lists"]
+                    missing = [] if eng.market else [t for t in body.get("imported", [])
+                             if t not in eng.summaries and any(t in l["symbols"] for l in lists)]
+                    def baskets(rows):
+                        return [l for l in rows if l["name"].upper().startswith(IDX_PREFIX)]
+                    if missing:
+                        eng.start_ui_sync(backup=False, new_export_only=missing)
+                    elif baskets(old) != baskets(lists):
+                        threading.Thread(target=eng.rebuild_indices, daemon=True).start()
                 elif name == "alerts":
                     eng.write_alerts(body)
                 elif name == "pivots":
@@ -3076,6 +3207,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+def market_ready(port, market):
+    client = HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        client.request("GET", "/api/identity")
+        return json.loads(client.getresponse().read(512)) == {"app": "Chartview", "market": market}
+    except (HTTPException, OSError, ValueError):
+        return False
+    finally:
+        client.close()
 
 
 class ChartviewServer(ThreadingHTTPServer):
@@ -3125,7 +3267,7 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
         print("!" * 70)
         return
     print("\nChartview v16_2 is running at %s" % url)
-    print("Keep this window open while you work. Close it to stop. Fast open later: %s" % eng.bat("open"))
+    print("Keep this window open while you work. Fast open later: Chartview.bat")
     if open_browser:
         webbrowser.open(url)
     signal = restart_signal(port, eng.market)
@@ -3144,6 +3286,35 @@ def serve(port: int, open_browser: bool, eng: ChartviewEngine):
             pass
 
 
+def desktop(port, restart, open_browser):
+    """One console owns both market processes. Reuse servers on a second launch."""
+    children = []
+    for market, number in (("", port), ("us", port + 1)):
+        if restart:
+            request_restart(number, market)
+        if market_ready(number, market):
+            if open_browser and not market:
+                webbrowser.open(f"http://127.0.0.1:{number}/")
+            continue
+        args = [sys.executable, "-u", str(Path(__file__).resolve()), "--port", str(number)]
+        if market:
+            args.extend(["--market", market])
+        if market or not open_browser:
+            args.append("--no-open")
+        data = REPO / ("data_us" if market else "data")
+        db = data / "prices.sqlite"
+        if db.exists() and (not market or (data / "universe.json").exists()):
+            with closing(sqlite3.connect(db)) as con:
+                if con.execute("SELECT 1 FROM sqlite_master WHERE name='daily'").fetchone() and con.execute("SELECT 1 FROM daily LIMIT 1").fetchone():
+                    args.append("--no-fetch")
+        children.append(subprocess.Popen(args, cwd=ROOT))
+    try:
+        for child in children:
+            child.wait()
+    except KeyboardInterrupt:
+        pass
+
+
 def main():
     global ENGINE
     ap = argparse.ArgumentParser(description="Local Chartview v16_2: Market Pulse, RRG Sector Rotation, Swing Setup Screens & ChartView")
@@ -3152,15 +3323,19 @@ def main():
     ap.add_argument("--full", action="store_true", help="download full 30-year history again for every symbol")
     ap.add_argument("--no-open", action="store_true", help="do not open the browser")
     ap.add_argument("--restart", action="store_true", help="replace this installation's local server")
+    ap.add_argument("--desktop", action="store_true", help="open India and US together")
     ap.add_argument("--workers", type=int, default=WORKERS)
     ap.add_argument("--no-serve", action="store_true", help="prepare and back up only, do not start the server")
     ap.add_argument("--port", type=int, default=PORT)
     ap.add_argument("--backup", action="store_true", help="back up data now and exit")
     ap.add_argument("--restore", action="store_true", help="restore newest backup into data/ and exit")
     ap.add_argument("--backup-dir", help="backup folder (default: backup_dir in config.json)")
-    ap.add_argument("--market", default="", help="separate market data set, e.g. us (data_us, input_us)")
+    ap.add_argument("--market", default="", help="separate market data set, e.g. us (data_us)")
     ap.add_argument("--audit", metavar="SYMBOL", help="compare RSI spread of one stock raw vs adjusted")
     a = ap.parse_args()
+
+    if a.desktop:
+        return desktop(a.port, a.restart, not a.no_open)
 
     if a.restart:
         request_restart(a.port, a.market)
@@ -3191,16 +3366,14 @@ def main():
             print("  cliff %s (%+.1f%%): %s,%s,%.3f" % (c["date"], c["pct"], res["tv"], c["date"], c["fac"]))
         return
 
-    path = Path(a.input) if a.input else eng.newest_input()
-    if path is None:
-        symbols = eng.library.starter_symbols()
-    else:
-        symbols = read_symbols(path, default_exch=eng.default_exch)
-    if not symbols:
-        sys.exit("No symbols found in %s" % path)
-    eng.export_symbols = symbols
-    eng.export_source = path.name if path else "Market library"
-    print("Input: %s  (%d symbols)" % (eng.export_source, len(symbols)))
+    if eng.market != "us":
+        path = Path(a.input) if a.input else eng.newest_input()
+        symbols = read_symbols(path, default_exch=eng.default_exch) if path else eng.library.starter_symbols()
+        if not symbols:
+            sys.exit("No symbols found in %s" % path)
+        eng.export_symbols = symbols
+        eng.export_source = path.name if path else "Market library"
+        print("Input: %s  (%d symbols)" % (eng.export_source, len(symbols)))
 
     if not a.no_fetch:
         try:

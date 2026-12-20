@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preview price charts in the Rotation rankings and scan the strongest stocks across both rows of the Market Matrix.
+
+- Switch between India and the US from one desktop launcher. Review a screened Nasdaq and NYSE universe with lower-cap highlights, active sectors and industries, overlapping stock themes and CSV or Excel watchlist imports.
+
 - Explore market leadership across India and the US in **Markets → Matrix** and **Setups → Strength**. Compare group ranks, spot emerging sectors and inspect matching stocks with mini charts and candlestick previews. Stock previews include EMA 10, EMA 20 and swing-high AVWAP when available. Replay limits prices to the selected date and keeps setup qualification unchanged.
 
 ## Tagged releases

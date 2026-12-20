@@ -130,7 +130,7 @@ window.createMarkets = function createMarkets(host) {
   }
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
-  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,
+  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,stockLabel:host.stockLabel,
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
@@ -153,7 +153,7 @@ window.createMarkets = function createMarkets(host) {
     stop();
     root.innerHTML='<div class="lab-empty">Reading local price history...</div>';
     try{
-      const response=await fetch('/api/performance?group='+encodeURIComponent(cfg.group));
+      const response=await chartRequest('/api/performance?group='+encodeURIComponent(cfg.group));
       if(!response.ok)throw Error('Market series unavailable');
       const result=await response.json();
       if(ticket!==token)return;
@@ -234,6 +234,11 @@ window.createMarkets = function createMarkets(host) {
     const valid=sorted.filter(g=>g.period!=null);
     if(!sorted.some(g=>g.tv===active))active=sorted[0]?.tv||'';
     $('perf-source').textContent=types[cfg.group]+' / '+days[i]+' to '+days[j]+' / '+cfg.span+' trading sessions';
+    if(context().meta.market==='us'){
+      const hint={Theme:'Curated · equal weight',Sector:'Active sectors · equal weight',ind:'Active industries · equal weight',Broad:'Index prices · screened members',major:'Index prices · screened members'};
+      $('perf-source').textContent+=' / '+(hint[cfg.group]||'Screened stocks')+(context().meta.major_only?' · Major stocks shown':'');
+      $('perf-source').title='US focus uses recent movement and liquidity. Orange names have a $500M to under $1B market cap.';
+    }
     if(isMatrix){
       clearTimeout(memberTimer);
       $('market-detail').replaceChildren();
@@ -363,7 +368,7 @@ window.createMarkets = function createMarkets(host) {
       const cols=[['name','Stock'],['rs','RS now'],['value',relative?'vs bench':(shortDates[spans.indexOf(cfg.span)]||cfg.span+'D')]];
       grid.innerHTML='<table class="member-table"><thead><tr>'+cols.map(([k,t])=>'<th><button data-member-sort="'+k+'">'+t+(order===k?(direction===1?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr></thead><tbody>'+
         rows.map(r=>'<tr data-member="'+esc(r.tv)+'" title="'+esc(r.tv)+(r.local?r.value==null?' · Missing window endpoint':'':' · No local chart')+'"><td>'+
-        (r.local?'<button data-stock="'+esc(r.tv)+'">'+esc(r.name)+'</button>':esc(r.name))+'</td><td>'+(r.rs??'—')+'</td><td class="'+hue(r.value)+'">'+(r.value==null?'—':signed(r.value,unit))+'</td></tr>').join('')+'</tbody></table>';
+        (r.local?'<button data-stock="'+esc(r.tv)+'">'+host.stockLabel(r.tv,r.name)+'</button>':esc(r.name))+'</td><td>'+(r.rs??'—')+'</td><td class="'+hue(r.value)+'">'+(r.value==null?'—':signed(r.value,unit))+'</td></tr>').join('')+'</tbody></table>';
       grid.scrollTop=0;
       if(rows.some(r=>r.value==null))grid.insertAdjacentHTML('afterbegin','<div class="m-caption">— '+(g.covered?'Missing start or end price':'No local prices')+'</div>');
       grid.querySelector('thead').onclick=e=>{
@@ -378,7 +383,7 @@ window.createMarkets = function createMarkets(host) {
     function request(){
       let job=windows.get(key);
       if(!job){
-        job=fetch('/api/components?'+new URLSearchParams({tv:g.tv,start,end}))
+        job=chartRequest('/api/components?'+new URLSearchParams({tv:g.tv,start,end}))
           .then(res=>{if(!res.ok)throw Error();return res.json();});
         if(windows.size>=40)windows.delete(windows.keys().next().value);
         windows.set(key,job);
@@ -393,7 +398,7 @@ window.createMarkets = function createMarkets(host) {
   }
   async function members(g){
     if(!components.has(g.tv))components.set(g.tv,(async()=>{
-      const r=await fetch('/api/components?tv='+encodeURIComponent(g.tv));
+      const r=await chartRequest('/api/components?tv='+encodeURIComponent(g.tv));
       if(!r.ok)throw Error('Unavailable components');
       return r.json();
     })().catch(err=>{components.delete(g.tv);throw err;}));
@@ -518,12 +523,12 @@ window.createMarkets = function createMarkets(host) {
     if(!modal.open)modal.showModal();
     const symbols=rows.map(r=>r.tv);
     try{
-      const resp=await fetch('/api/pockets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...scope,symbols,compare:options.compare})});
+      const resp=await chartRequest('/api/pockets',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...scope,symbols,compare:options.compare})});
       if(!resp.ok)throw Error('Unable to load groups');
       const result=await resp.json();
       if(!modal.open||id!==pocketSeq)return;
       if(!Array.isArray(result.dates) || Object.values(result.groups).some(list=>list.some(g=>!Number.isInteger(g.total)))){
-        const launcher=context().meta.market==='us'?'us_open.bat':'india_open.bat';
+        const launcher='Chartview.bat';
         modal.innerHTML='<div class="study-head"><h2>Restart Chartview to update Strength</h2><span class="lab-spacer"></span>'+button('p-close','Close')+'</div>'+
           '<div class="lab-empty">The running server has an older version of the scanner. Close its terminal, reopen '+launcher+' and refresh this tab with Ctrl + F5. Coverage and history need the updated server.</div>';
         $('p-close').onclick=()=>modal.close();
@@ -531,6 +536,7 @@ window.createMarkets = function createMarkets(host) {
       }
       const groups=result.groups,base=result.n?result.hits/result.n:0;
       groups.theme=groups.ref.filter(g=>g.category==='Theme');
+      if(context().meta.market==='us')groups.ref=groups.ref.filter(g=>g.category==='Broad');
       pane=options.pane||(groups.sector.length?'sector':'industry');
       pick=options.pick||'';
       let order=options.order||'rate',dir=options.dir||-1,list=[],visible=[],filter=options.filter||'all';
@@ -538,7 +544,7 @@ window.createMarkets = function createMarkets(host) {
       const comparison=result.previous?'Compared with '+result.previous+' using today’s groups and scope.':scope.setup?'No comparable earlier scan yet.':'For movement use Setups without a text search.';
       modal.innerHTML='<div class="study-head"><div><h2>Pockets of strength</h2><span>'+esc(label)+' / '+esc(result.asof||'')+(scope.stage && scope.stage!=='all'?' · '+esc(scope.stage):'')+' / '+result.hits+' passed of '+result.n+' screened &nbsp; / &nbsp; '+pc(result.hits,result.n)+' overall</span></div><div class="lab-spacer"></div>'+
         '<button class="lead-help" id="p-help">How to read</button>'+button('p-close','Close <kbd>Esc</kbd>')+'</div><div class="lab-tools">'+
-        tabs('pocket',{sector:'Sectors',industry:'Industries',theme:'Themes',ref:'Indices & ETFs',idx:'My IDX'},pane)+
+        tabs('pocket',{sector:'Sectors',industry:'Industries',theme:'Themes',ref:'Indices',idx:'My IDX'},pane)+
         '<label>Min screened <input type="number" id="p-min" min="1" value="'+(result.n>150?5:1)+'"></label><label id="p-est-label" title="For unclassified stocks, estimate using their industry if at least 3 labeled peers have a 60% majority."><input id="p-est" type="checkbox"> Infer gaps</label><label><input id="p-zero" type="checkbox"> Show zero</label><span class="lab-spacer"></span>'+button('p-txt','Save TXT')+button('p-csv','Save CSV')+button('p-grid','Open matches','btn-primary')+'</div>'+
         '<div class="p-signals"><div id="p-chips"></div><span class="lab-spacer"></span>'+
         tabs('pview',{table:'Table',charts:'Mini charts'},pocketView)+
@@ -586,12 +592,12 @@ window.createMarkets = function createMarkets(host) {
           side.innerHTML='<div class="p-chart-head"><div><h3>'+esc(g.name)+'</h3><strong>'+pc(g.matches,g.n)+'</strong></div>'+
             '<details><summary>'+summary+(g.n<10?' · Small sample':g.n*2<g.total?' · Low coverage':'')+'</summary>'+cover+'</details>'+
             '<div><span>Matching stocks · '+({D:'Daily',W:'Weekly',M:'Monthly'})[tf]+'</span><button class="trace-key" data-mini-avwap title="Toggle the AVWAP line on mini charts. Percentages show the distance from AVWAP.">% vs AVWAP</button></div></div>'+
-            '<div class="p-chart-grid">'+(g.hits.map(t=>'<button data-match="'+esc(t)+'"><span>'+esc(t.split(':').pop())+'</span>'+
+            '<div class="p-chart-grid">'+(g.hits.map(t=>'<button data-match="'+esc(t)+'"><span>'+host.stockLabel(t,t.split(':').pop())+'</span>'+
               '<b data-distance>—</b><i class="cv-trace" data-trace="'+esc(t)+'"></i></button>').join('')||'<p>No matches in this group.</p>')+'</div>';
           matchCharts.show(side,tf,result.asof);
         }else{
           side.innerHTML='<h3>'+esc(g.name)+'</h3>'+badge(g)+'<strong>'+pc(g.matches,g.n)+'</strong><p>'+summary+'</p>'+cover+
-            '<div class="eyebrow">Matching stocks</div><div class="m-preview">'+g.hits.map(t=>'<button data-match="'+esc(t)+'">'+esc(t.split(':')[1])+'</button>').join('')+'</div>';
+            '<div class="eyebrow">Matching stocks</div><div class="m-preview">'+g.hits.map(t=>'<button data-match="'+esc(t)+'">'+host.stockLabel(t,t.split(':')[1])+'</button>').join('')+'</div>';
         }
         side.scrollTop=0;
       }

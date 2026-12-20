@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {compare,constituents,sample,linePath,sparkline} = require('../static/matrix.js');
+const {compare,constituents,sample,rotationEnd,linePath,sparkline} = require('../static/matrix.js');
 
 test('mini charts stay simple, flat series stay finite and overlays start at the anchor',()=>{
   assert.equal(linePath([null,2,3,null,1],i=>i,v=>v),'M1.00 2.00L2.00 3.00M4.00 1.00');
@@ -54,9 +54,17 @@ test('missing prices, true zero and benchmark-relative values remain distinct',(
   assert.deepEqual(sample(stocks,8),[stocks[0],stocks[1],null]);
 });
 
-test('collapsed rows show leaders and laggards, with missing members behind expansion',()=>{
+test('collapsed rows show consecutive leaders with expansion at the end',()=>{
   const valid=[8,7,6,5,4,3,2,1,0,-5].map(ret=>({ret}));
-  assert.deepEqual(sample([...valid,{ret:null}],6).map(r=>r?.ret??null),[8,7,6,null,0,-5]);
+  assert.deepEqual(sample([...valid,{ret:null}],6).map(r=>r?.ret??null),[8,7,6,5,4,null]);
+  assert.deepEqual(sample(valid.map(({ret})=>({ret:ret-10})),4).map(r=>r?.ret??null),[-2,-3,-4,null]);
   assert.deepEqual(sample(valid,10),valid);
   assert.deepEqual(sample([],10),[]);
+});
+
+test('rotation previews respect the daily session and the selected trading week',()=>{
+  assert.equal(rotationEnd('2026-12-14','D','2026-12-18'),'2026-12-14');
+  assert.equal(rotationEnd('2026-12-14','W','2026-12-18'),'2026-12-18');
+  assert.equal(rotationEnd('2026-12-08','W','2026-12-18'),'2026-12-13');
+  assert.equal(rotationEnd('2026-12-28','W','2027-01-08'),'2027-01-03');
 });

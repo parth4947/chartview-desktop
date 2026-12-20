@@ -24,9 +24,12 @@ class BootstrapTest(unittest.TestCase):
     def test_starter_lists(self):
         from market_library import MarketLibrary
         from types import SimpleNamespace
-        for us, count in [(False, 36), (True, 29)]:
+        for us, count in [(False, 36), (True, 6)]:
             book = sources.read_book(us)
             self.assertEqual(len(book["items"]), count)
+            if us:
+                self.assertTrue(all(i["category"] == "Broad" and i["kind"] == "Index" for i in book["items"]))
+                continue  # Constituents are fetched into the screened local universe.
             self.assertTrue(all(i["mem"] for i in book["items"]))
             symbols = MarketLibrary.starter_symbols(SimpleNamespace(book=book))
             self.assertGreater(len(symbols), 400)

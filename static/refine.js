@@ -20,7 +20,7 @@ window.createRefinements = function(host) {
   async function refresh(){
     const ticket=++generation;
     try{
-      const res=await fetch('/api/memberships');
+      const res=await chartRequest('/api/memberships');
       if(!res.ok)throw Error();
       const {groups,stocks,corrections={}}=await res.json();
       if(ticket!==generation)return;
@@ -52,11 +52,11 @@ window.createRefinements = function(host) {
     const lists=context().wls.filter(l=>l.symbols.includes(tv));
     const section=(title,items)=>items.length?'<section><h3>'+title+'</h3>'+items.join('')+'</section>':'';
     const buttons=g=>'<button type="button" data-members="'+esc(g.tv)+'" class="co-row" title="Open local member charts"><b>'+esc(g.name)+'</b>'+
-      '<small>'+esc(g.kind)+' &middot; '+esc(g.link)+(g.source?.toLowerCase().includes('proxy')?' &middot; proxy':'')+'</small><i>&rsaquo;</i></button>';
+      '<small>'+esc(g.kind)+(g.link?' &middot; '+esc(g.link):'')+(g.source?.toLowerCase().includes('proxy')?' &middot; proxy':'')+'</small><i>&rsaquo;</i></button>';
     const listButtons=l=>'<button class="co-list" data-watch="'+esc(l.name)+'">'+esc(l.name)+'</button>';
     company.innerHTML=head('co-heading',symbol(tv),tv+'  /  Current memberships')+
       '<div class="co-base"><div><small>Sector</small><b>'+esc(x.sector||'Unclassified')+'</b></div><div><small>Industry</small><b>'+esc(x.industry||'Unclassified')+'</b></div></div>'+
-      '<div class="co-groups">'+[['Theme','Themes'],['Sector','Sector indices & ETFs'],['Broad','Broad indices']].map(([key,title])=>section(title,x.groups.filter(g=>g.category===key).map(buttons))).join('')+
+      '<div class="co-groups">'+[['Theme','Themes'],['Sector','Sectors'],['Broad','Broad indices']].map(([key,title])=>section(title,x.groups.filter(g=>g.category===key).map(buttons))).join('')+
       (!x.groups.length?'<p>No matching index or fund in the current library.</p>':'')+
       section('My indices',lists.filter(l=>/^IDX /i.test(l.name)).map(listButtons))+
       section('Watchlists',lists.filter(l=>!/^IDX /i.test(l.name)).map(listButtons))+

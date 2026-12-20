@@ -21,23 +21,30 @@ cd chartview-desktop
 py -3.12 -m venv .venv
 call .venv\Scripts\activate.bat
 python -m pip install -r requirements.txt
-india_run.bat
+Chartview.bat
 ```
 
-Use **us_run.bat** for the US. Keep the terminal open while using the browser. In a new terminal reactivate the environment before launching. No watchlist required. The first run downloads price history and may take a while. After market close use **Sync EOD**. Press **?** for keyboard shortcuts.
+**Chartview.bat** opens India and starts both markets. Use the **India / US** button beside the date to switch in the same tab. The selected panel follows you. The servers use ports 8765 and 8766 and keep separate data, watchlists, charts and journals. Leave the window open. A first download can take a while. Subsequent launches open cached prices. Run **Sync EOD** after each market closes. It updates only the market you are viewing.
 
-To use your own universe, place a TradingView TXT, CSV or XLSX export in `input` (India) or `input_us` (US). The newest file takes priority. Move your exports outside that folder to restore the default universe.
+**Manage.bat** offers restart, index membership refresh and backups. Let active syncs finish before restarting. After updating from an older release, close the previous servers once, open Chartview.bat and press Ctrl + Shift + R in old browser tabs.
 
-| Task | India | US |
-| --- | --- | --- |
-| Fetch prices and open | india_run.bat | us_run.bat |
-| Open cached data | india_open.bat | us_open.bat |
-| Restart from cached data | india_restart.bat | us_restart.bat |
-| Refresh supported constituent lists with the server closed | india_members.bat | us_members.bat |
+## Stock lists and imports
 
-Includes 36 Indian and 29 US groups with constituent snapshots from 13 December 2026. Memberships change over time. Use the members scripts to refresh supported groups. The default US download skips stocks exclusive to the Nasdaq Composite and Russell 2000 to limit initial traffic. Both lists remain available. Import additional symbols for price coverage. Only locally priced stocks can be charted. Prices download from external providers. The app runs a local Python web server on your computer. Index sync requires sessions with at least three locally priced symbols. India starts with up to 252 qualifying sessions. Data availability depends on external providers. Some themes may lack holdings. Alerts run on price checks, with no live monitoring service.
+- **India** starts with the Indian market library or the newest TradingView export in `input/`. Use the Sync menu to change this universe.
+- **US** builds a screened list on first download and at Sync EOD. It accepts current USD common shares listed on Nasdaq or NYSE with market cap at least $500 million and a closing price above $10. Orange names flag market caps below $1 billion. The screen excludes preferred shares, depositary receipts, ETFs and other instruments. Missing or stale prices stay out. A failed screen refresh leaves the last successful list available. Check the date before reviewing.
+- In **Charts → Watchlists → Import CSV / Excel**, choose a file and preview the counts. Create a list or add unique symbols to an existing one. A Symbol or Ticker column works, optionally with Exchange. US examples include `NVDA`, `NYSE:IBM` and `BRK.B`. A US import cannot override the stock screen. India can fetch history for additional symbols. Dragging a file into US also opens watchlist import.
 
-After an update, let **Sync EOD** finish. Double-click the restart file for your market in the Chartview folder. It replaces the local server and opens the browser without downloading prices. Keep the new terminal window open. Press **Ctrl + Shift + R** if you return to an older browser tab. For versions predating the restart files, close the previous server window first.
+## US markets
+
+Turn on **Major stocks** beside the market switch to show stocks with at least $1 billion in market cap and approximately $25 million in daily trading value (current price × 30-day average volume). Missing volume excludes a stock from this view. Chartview remembers the switch in your browser. It narrows visible members, setup counts and breadth while preserving watchlists, group price histories and full-universe RS ranks. Switch it off to see all eligible names again.
+
+Six benchmark indices retain their published price series. The stocks underneath are restricted to the eligible list, so their returns can differ from the index. Dow and Russell membership use DIA and IWM as proxies. The Nasdaq Composite uses screened Nasdaq listings. Other rosters use S&P and Nasdaq public lists. Check membership dates when providers are unavailable.
+
+Every eligible stock keeps its [TradingView sector and industry](https://www.tradingview.com/markets/stocks-usa/sectorandindustry-sector/). For daily review Chartview selects up to 10 sectors and 24 industries with at least five members trading roughly $10M a day (latest price times 30-day average volume). For those liquid members the activity score adds the median absolute one-month return, median monthly volatility and one point per tenfold increase in total dollar volume relative to $100M. This captures movement in either direction. Use the Matrix return and leadership sorts to see direction. Charts include all eligible members of each selected group. Replay uses the current selection.
+
+**Themes** are overlapping, manually curated stock baskets in [markets/themes.csv](markets/themes.csv). Each row names a theme and space-separated tickers. Edit it and restart to customize. Groups need three eligible stocks. US sector, industry and theme charts are equal-weight series built from local stock prices. They have local chart IDs and no corresponding exchange ticker. No ETF price is substituted. These are review tools and cannot guarantee liquidity or quality.
+
+The US screen uses the TradingView scanner. Stock and US index history use Yahoo Finance. External endpoints, coverage and availability can change. Check prices and corporate actions independently. Alerts run on price checks only.
 
 ## Reading the market matrix
 
@@ -45,7 +52,7 @@ Open **Markets → Matrix → Sectors** or **Themes**. Try **1M** and **Emerging
 
 **Strongest** orders groups by return. **Leaders first** prioritizes positive top-five groups beating the benchmark. **Emerging first** prioritizes positive outperformers that gained at least three places and improved their lead over the benchmark. **New top 5 first** highlights groups that crossed into the top five, even during a decline. **Most ranks gained** orders by rank change alone. Search and Pinned preserve the full category ranks.
 
-Large rows show the strongest and weakest stocks. Click **+N** to see the rest, including unpriced members. Gray dashes indicate missing data. The legend shows the selected window's scale. Other columns scale with their own timeframes. Relative values are in percentage points.
+Both rows show the highest returns in descending order. Click **+N** for the full list, including unpriced members, then **Show less** to collapse it. Gray dashes indicate missing data. The legend shows the selected window's scale. Other columns scale with their own timeframes. Relative values are in percentage points.
 
 Choose **Mini charts** for up to 60 real closes per group and stock, or **Tiles** for the compact view. The chart under each group name follows its own price series. Shorter group histories fill the available width. Hover for the dates. **D / W / M** switches the mini charts and hover charts together. The colored header still measures your selected return window. For example, **10D** with **W** shows the 10-session return above a weekly price line. Each line scales to its own range.
 
@@ -54,6 +61,10 @@ Hover for candles, volume, EMA 10 and EMA 20 calculated on the chosen timeframe.
 **← / →** step through sessions. Replay uses current membership and cuts both chart types off at the chosen date. Click a name to open the full charts with the latest available history. **Back to Markets** returns to the matrix.
 
 Use **AVWAP** to show or hide the dashed line on stock mini charts. Chartview remembers this choice across Matrix, Setups and Strength in the same browser and market. Sector, index and theme mini charts show prices only. Hover previews keep their indicators even if you hide the line on mini charts.
+
+## Rotation rankings
+
+In **Rotation**, mini charts beside each name follow the daily or weekly RRG setting and the selected point in playback. Weekly points use the first trading day as their label and include prices through the end of that trading week. Hover over a name or line for candles and both EMAs. Stock rows also support the shared AVWAP switch. Turn off **Mini charts** for compact rows. Clicking a row still spotlights it on the graph.
 
 ## Reading Pockets of strength
 

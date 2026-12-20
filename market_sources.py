@@ -26,6 +26,17 @@ def read_book(us):
         return json.loads(path.with_suffix("").read_text(encoding="utf8"))
     with gzip.open(ROOT / ("us.json.gz" if us else "india.json.gz"), "rt", encoding="utf8") as f:
         book = json.load(f)
+    if us:
+        # Only reuse histories and rosters for the current reference list.
+        refs = json.loads(path.with_suffix("").read_text(encoding="utf8"))
+        cached = {item["ticker"]: item for item in book["items"]}
+        for item in refs["items"]:
+            old = cached.get(item["ticker"], {})
+            item["bars"] = old.get("bars", [])
+            item["mem"] = old.get("mem", [])
+            item["checked"] = old.get("checked", book.get("member_date", ""))
+        refs["member_date"] = book.get("member_date", "")
+        return refs
     # Older public installs may have downloaded prices before any memberships.
     if any(not item["mem"] for item in book["items"]):
         seed = json.loads(path.with_suffix("").read_text(encoding="utf8"))
@@ -172,101 +183,56 @@ US_URLS={
     "sp500":"https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv",
     "ndx":"https://api.nasdaq.com/api/quote/list-type/nasdaq100",
     "SP400":"https://en.wikipedia.org/wiki/List_of_S%26P_400_companies",
-    "soxdata":"https://indexes.nasdaqomx.com/Index/WeightingData",
     "iwm.csv":"https://www.ishares.com/us/products/239710/ishares-russell-2000-etf/latest-holdings.csv",
-    "smh.xlsx":"https://www.vaneck.com/us/en/etf/equity/smh/holdings/download/xlsx",
-    "screener":"https://api.nasdaq.com/api/screener/stocks?tableonly=true&limit=10000&offset=0&download=true",
-    "nas":"https://www.nasdaqtrader.com/dynamic/symdir/nasdaqlisted.txt",
-    "nyse":"https://www.nasdaqtrader.com/dynamic/symdir/otherlisted.txt",
+    "dow": "https://www.ssga.com/us/en/individual/etfs/library-content/products/fund-data/etfs/us/holdings-daily-us-en-dia.xlsx",
 }
-SPDR="https://www.ssga.com/us/en/individual/etfs/library-content/products/fund-data/etfs/us/holdings-daily-us-en-{}.xlsx"
-ROUND="https://www.roundhillinvestments.com/assets/data/FilepointRoundhill.40RU.RU_Holdings_{}.csv"
-GLOBAL="https://www.globalxetfs.com/funds/{}/"
 
 
 def us_file(key):
-    if key=="soxdata":
-        for i in range(1,7):
-            d=date.today()-timedelta(days=i)
-            if d.weekday()>=5:
-                continue
-            r=requests.post(US_URLS[key],headers=HEADERS,timeout=10,
-                            data={"id":"SOX","tradeDate":d.isoformat(),"timeOfDay":"EOD"})
-            if r.ok and len(r.json().get("aaData",[]))==30:
-                return r.content
-        raise ValueError("No recent SOX constituent file")
-    if key=="dram10":
-        for i in range(1,8):
-            d=date.today()-timedelta(days=i)
-            if d.weekday()>=5:
-                continue
-            raw=get(ROUND.format(d.strftime("%m%d%Y")))
-            if raw.startswith(b"Date,Account,"):
-                return raw
-        raise ValueError("No recent Roundhill file")
-    if key in US_URLS:
-        return get(US_URLS[key])
-    if key.endswith(".xlsx") or key=="dow":
-        return get(SPDR.format("dia" if key=="dow" else key[:3].lower()))
-    return get(GLOBAL.format(key))
+    return get(US_URLS[key])
 
 
 def us_components(book, fetch=us_file):
-    from openpyxl import load_workbook
-    def csvrows(key,sep=","):
-        return list(csv.reader(io.StringIO(fetch(key).decode("utf-8-sig","replace")),delimiter=sep))
-    listings={}
-    for row in csvrows("nas","|")[1:]:
-        if len(row)>6 and row[3]=="N" and row[6]=="N":
-            listings[row[0]]="NASDAQ"
-    for row in csvrows("nyse","|")[1:]:
-        if len(row)>6 and row[4]=="N" and row[6]=="N":
-            listings[row[0].replace(".","-")]={"N":"NYSE","A":"AMEX","P":"AMEX","Z":"CBOE"}.get(row[2],"NYSE")
-    sector,industry={},{}
-    screen=json.loads(fetch("screener"))["data"]["rows"]
-    for r in screen:
-        sym=r["symbol"].replace(".","-")
-        if r["sector"] and r["sector"]!="N/A": sector[sym]=r["sector"].strip()
-        if r["industry"] and r["industry"]!="N/A": industry[sym]=r["industry"].strip()
-    if len(sector)<2500 or len(listings)<3000:
-        raise ValueError("US listings file incomplete")
+    """Reference rosters only. The US screen supplies the exchange and eligibility."""
     def holdings(key):
-        if key=="sp500":return [r[0] for r in csvrows(key)[1:] if r]
-        if key=="ndx":return [r["symbol"] for r in json.loads(fetch(key))["data"]["data"]["rows"]]
-        if key=="soxdata":return [r["Symbol"] for r in json.loads(fetch(key))["aaData"]]
-        if key=="SP400":
+        raw = fetch(key)
+        if key == "dow":
+            from openpyxl import load_workbook
+            wb = load_workbook(io.BytesIO(raw), read_only=True)
+            try:
+                return [row[1] for row in list(wb.active.values)[5:] if len(row)>1 and row[1]]
+            finally:
+                wb.close()
+        if key == "ndx":
+            return [r["symbol"] for r in json.loads(raw)["data"]["data"]["rows"]]
+        if key == "SP400":
             from bs4 import BeautifulSoup
-            table=BeautifulSoup(fetch(key),"html.parser").select_one("table.wikitable")
+            table = BeautifulSoup(raw, "html.parser").select_one("table.wikitable")
             return [t.get_text(strip=True) for t in table.select("tr td:first-child")]
-        if key=="iwm.csv":return [r[0] for r in csvrows(key) if len(r)>4 and r[3]=="Equity"]
-        if key=="composite":
-            return [k for k in listings if listings[k]=="NASDAQ" and k in sector and not k.endswith(("+","="))]
-        if key.endswith(".xlsx") or key=="dow":
-            wb=load_workbook(io.BytesIO(fetch(key)),read_only=True)
-            data=list(wb.active.values)
-            wb.close()
-            return [r[1] for r in data if len(r)>3 and r[1] and isinstance(r[0],int) and r[5]=="Stock"] if key=="smh.xlsx" else [
-                r[1] for r in data[5:] if r[1] and re.fullmatch("[A-Z.\\-]{1,8}",str(r[1])) and r[1] not in ("USD","CASH")]
-        if key=="dram10":
-            return [r[2] for r in csvrows(key) if len(r)>4 and r[1]=="DRAM" and
-                    (" " in r[2] or r[2] in listings) and "TRS" not in r[2] and r[2]!="FGXXX"]
-        html=fetch(key).decode("utf8","replace").replace('\\"','"')
-        return re.findall(r'"netAssets":"[^"]+","ticker":"([^"]+)"',html)
+        text = raw.decode("utf-8-sig", "replace")
+        if key == "sp500":
+            return [r[0] for r in list(csv.reader(io.StringIO(text)))[1:] if r]
+        if key == "iwm.csv":
+            return [r[0] for r in csv.reader(io.StringIO(text)) if len(r)>4 and r[3]=="Equity"]
+        raise ValueError("Unknown reference file")
+
     def read(item):
+        key = item["file"]
+        if key == "composite":
+            item["mem"] = []  # Derived from the screened Nasdaq listings each session.
+            return
         try:
-            syms=list(dict.fromkeys(str(s).strip().replace(".","-") for s in holdings(item["file"]) if s))
-            syms=[s for s in syms if s not in ("-","--","USD","Cash","CASH") and "CASH" not in s]
-            if len(syms)<max(4,len(item["mem"])*.72):
-                raise ValueError("Short member file")
-            item["mem"]=[listings.get(s,"OTHER")+":"+s for s in syms]
-            item["checked"]=date.today().isoformat()
+            symbols = dict.fromkeys(str(s).strip().replace(".", "-") for s in holdings(key))
+            members = ["US:" + s for s in symbols if re.fullmatch("[A-Z0-9-]{1,10}", s) and s not in ("USD", "CASH", "-")]
+            floor = {"dow": 30, "sp500": 490, "ndx": 95, "SP400": 390, "iwm.csv": 1500}.get(key, 10)
+            if len(members) < max(floor, len(item["mem"]) * .7):
+                raise ValueError("Incomplete holdings")
+            item.update(mem=members, checked=date.today().isoformat())
         except Exception as exc:
-            if not item["mem"]:raise
-            return item["name"]+" / "+type(exc).__name__
+            return item["name"] + " / " + type(exc).__name__
+
     with ThreadPoolExecutor(3) as pool:
-        problems=[msg for msg in pool.map(read,book["items"]) if msg]
-    book.update(sector=sector,industry=industry)
-    return problems
+        return [msg for msg in pool.map(read, book["items"]) if msg]
 
 
 if __name__=="__main__":

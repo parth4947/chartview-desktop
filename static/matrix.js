@@ -21,13 +21,20 @@ const MarketMatrix = (() => {
       return {tv,name:ticker(tv),ret,value,local:!!prices[tv]};
     }).sort((a,b)=>(a.ret==null)-(b.ret==null)||b.ret-a.ret||a.name.localeCompare(b.name));
   }
-  // Preserve both tails. A missing observation should never look like a laggard.
+  // Fill both rows in descending return order. Reserve the last slot for expansion.
   function sample(rows,limit){
-    const valid=rows.filter(r=>r.ret!=null), n=limit-1;
+    const valid=rows.filter(r=>r.ret!=null);
     if(rows.length<=limit && rows.length===valid.length)return rows;
-    if(valid.length<=n)return [...valid,null];
-    const top=Math.ceil(n/2);
-    return [...valid.slice(0,top),null,...valid.slice(valid.length-(n-top))];
+    return [...valid.slice(0,limit-1),null];
+  }
+  // RRG labels W-SUN bars with their first session. A preview needs the
+  // inclusive end of that same bar, even after holidays or during a partial week.
+  function rotationEnd(start,tf,asof){
+    if(tf!=='W')return start;
+    const day=new Date(start+'T00:00:00Z');
+    day.setUTCDate(day.getUTCDate()+(7-day.getUTCDay())%7);
+    const sunday=day.toISOString().slice(0,10);
+    return asof && asof<sunday?asof:sunday;
   }
   const scale=n=>Math.round(3*Math.sqrt(n));
   const palette=['#ac284b','#d24561','#f0929f','#f8c7cf','#fce4e8','#edf1f6',
@@ -108,9 +115,10 @@ const MarketMatrix = (() => {
       async function load(el){
         const tv=el.dataset.trace;
         try{
-          const data=await readPreview(tv,tf,end);
+          const data=await readPreview(tv,tf,el.dataset.end);
           if(version!==current||!el.isConnected)return;
-          if(!data?.bars?.length||data.last!==end){
+          const matches=el.dataset.periodStart?data?.bars?.at(-1)?.[0]===el.dataset.periodStart:data?.last===end;
+          if(!data?.bars?.length||!matches){
             el.textContent=data?.last?'Last '+data.last:'No history';
             return;
           }
@@ -143,14 +151,15 @@ const MarketMatrix = (() => {
       },{root,rootMargin:'90px 0px'});
       for(const el of root.querySelectorAll('[data-trace]')){
         el.dataset.tf=tf;
-        el.dataset.end=end;
+        el.dataset.end=el.dataset.periodStart?rotationEnd(el.dataset.periodStart,tf,end):end;
         traces.delete(el);
-        el.textContent='…';observer.observe(el);
+        if(!el.dataset.periodStart)el.textContent='…';
+        observer.observe(el);
       }
     }
     return {show,clear};
   }
-  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period}){
+  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,stockLabel}){
     const expanded=new Set(),windows=new Map(),groupCharts=chartStrip();
     let cfg, groups=[], visible=[], members, bench, start, end, family, revision=0, wait, restore=0;
     let target, timer, loading=false, previewId=0;
@@ -294,7 +303,7 @@ const MarketMatrix = (() => {
       viz.classList.add('mx-loading');
       wait=setTimeout(async()=>{
         try{
-          const res=await fetch('/api/matrix?'+new URLSearchParams({group:family,start,end}));
+          const res=await chartRequest('/api/matrix?'+new URLSearchParams({group:family,start,end}));
           if(!res.ok)throw Error(res.status===404?'Restart the local Chartview server to enable Matrix.':'Could not read the matrix.');
           const payload=await res.json();
           if(ticket!==revision)return;
@@ -387,7 +396,7 @@ const MarketMatrix = (() => {
     }
     function tile(r){
       const label=esc(r.name)+' '+signed(r.value,unit());
-      const body='<span '+color(r.value,cfg.span)+'><b>'+esc(r.name)+'</b><span>'+number(r.value)+'</span></span>'+
+      const body='<span '+color(r.value,cfg.span)+'><b>'+stockLabel(r.tv,r.name)+'</b><span>'+number(r.value)+'</span></span>'+
         (cfg.minis?'<i class="mx-spark">'+(r.local?'…':'No local chart')+'</i>':'');
       return r.local?'<button class="mx-tile" data-instrument="'+esc(r.tv)+'" aria-label="'+label+'">'+body+'</button>':
         '<span class="mx-tile" title="'+esc(r.tv)+' · No local chart">'+body+'</span>';
@@ -469,8 +478,8 @@ const MarketMatrix = (() => {
     root.addEventListener('focusout',e=>{if(e.target===target)dismiss();});
     // The Strength dialog is in the top layer. Put the preview inside that
     // dialog while it is open, and keep it transparent to clicks and scrolling.
-    for(const panel of [$('setup-tbody'),$('pockets')]){
-      const selector='button[data-sc-chart],button[data-match]';
+    for(const panel of [$('setup-tbody'),$('pockets'),$('rrg-tbody')]){
+      const selector='button[data-sc-chart],button[data-match],.rrg-identity';
       function showStock(e){
         if(e.pointerType==='touch')return;
         const button=e.target.closest(selector);
@@ -500,7 +509,7 @@ const MarketMatrix = (() => {
       const tf=trace?.dataset.tf||cfg?.preview;
       const through=trace?.dataset.end||end;
       const group=trace?null:visible.find(g=>g.tv===el.closest('[data-group]')?.dataset.group);
-      const isGroup=tv===group?.tv, name=isGroup?group.name:tv;
+      const isGroup=tv===group?.tv, name=trace?.dataset.groupName||(isGroup?group.name:tv);
       if(!tv||!tf||!through||(!trace&&!group))return;
       timer=setTimeout(async()=>{
         let content;
@@ -512,10 +521,11 @@ const MarketMatrix = (() => {
           const av=data.lines?.avwap?.at(-1);
           const ret=trace?(av>0?(last/av-1)*100:null):isGroup?group.period:constituents([tv],members.prices,cfg.rank==='relative',bench)[0].value;
           const metric=trace?(ret==null?'':signed(ret)+' vs AVWAP'):period(cfg.span)+' '+signed(ret,unit());
-          const detail=trace?(av>0?'Swing-high reference':'AVWAP unavailable'):isGroup?'Group':esc(shortName(group));
-          content='<div><strong>'+esc(name)+'</strong><span>'+fmt(last)+'</span><b class="'+hue(ret)+'">'+metric+'</b></div>'+
+          const detail=trace?.dataset.groupName?'Group':trace?(av>0?'Swing-high reference':'AVWAP unavailable'):isGroup?'Group':esc(shortName(group));
+          const missing=trace?.dataset.periodStart?data.bars.at(-1)[0]!==trace.dataset.periodStart:data.last!==through;
+          content='<div><strong>'+stockLabel(tv,name)+'</strong><span>'+fmt(last)+'</span><b class="'+hue(ret)+'">'+metric+'</b></div>'+
             candles(data.bars,fmt,data.lines,data.anchor)+'<div><span>'+({D:'Daily',W:'Weekly',M:'Monthly'})[tf]+' · '+data.bars[0][0]+' → '+data.last+'</span>'+
-            (data.last!==through?'<b class="dn">No close on '+through+'</b>':'<span>'+detail+'</span>')+'</div>';
+            (missing?'<b class="dn">No close for selected period</b>':'<span>'+detail+'</span>')+'</div>';
         }catch{
           content='<div>'+esc(name)+' · No chart available through '+through+'</div>';
         }
@@ -565,6 +575,6 @@ const MarketMatrix = (() => {
     }
     return '<div class="mx-legend">'+legend+'</div>'+svg+'</svg>';
   }
-  return {create,compare,constituents,sample,sparkline,linePath,chartStrip,clearPreviews:()=>previews.clear()};
+  return {create,compare,constituents,sample,rotationEnd,sparkline,linePath,chartStrip,clearPreviews:()=>previews.clear()};
 })();
 if(typeof module!=='undefined')module.exports=MarketMatrix;

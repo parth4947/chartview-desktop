@@ -12,6 +12,7 @@ import json
 from indicators import (avwap_anchor, avwap_daily, compute_symbol, ema_array,
                         period_rows, resample_ohlcv, weekly_swing_high)
 from market_sources import read_book, refresh_prices
+from markets import us as usa
 
 
 def in_set(meta, group):
@@ -36,6 +37,18 @@ class MarketLibrary:
         self.book=read_book(self.us)
         self.benchmark="IDX:REF_SPX" if self.us else "IDX:REF_NIFTY"
         self.raw_industry={}
+        self.focus_names = {}
+
+    def us_groups(self):
+        eng = self.engine
+        stocks = {tv: eng.us_stocks[tv] for tv in eng.export_symbols}
+        sectors = usa.focus(stocks, "sector", 10)
+        industries = usa.focus(stocks, "industry", 24)
+        self.focus_names = {"sector": {g["name"] for g in sectors},
+                            "industry": {g["name"] for g in industries}}
+        return ([(g, g["name"], "IDX:SEC_", "ref") for g in sectors]
+                + [(g, g["name"], "IDX:THEME_", "ref") for g in usa.themes(stocks)]
+                + [(g, g["name"], "IDX:IND_", "ind") for g in industries])
 
     def starter_symbols(self):
         # Keep index order and count overlapping constituents only once.
@@ -101,16 +114,18 @@ class MarketLibrary:
             if sum(counts.values())<3:continue
             best,n=counts.most_common(1)[0]
             if n/sum(counts.values())>=0.6:self.estimated[tv]=best
-        if self.us and not inds:
-            groups=defaultdict(list)
-            for tv,name in self.industries.items():
-                if tv in eng.export_symbols:groups[name].append(tv)
-            return [{"name":k,"symbols":v} for k,v in sorted(groups.items()) if len(v)>=5]
         return inds
 
     def populate(self,out,db):
         eng=self.engine
-        known={code(tv):tv for tv in eng.summaries if not tv.startswith(("IDX:","BENCH:"))}
+        if self.us:
+            for tv, group in out.items():
+                if group["g"] != "ref":
+                    continue
+                theme = tv.startswith("IDX:THEME_")
+                group.update(category="Theme" if theme else "Sector", kind="Equal weight",
+                             major=False, link="", covered=group["mem"], checked=eng.market_asof,
+                             source="Chartview theme" if theme else "TradingView sector")
         for item in self.book["items"]:
             tv="IDX:REF_"+item["link"].split(":")[1]
             bars=item["bars"]
@@ -118,14 +133,13 @@ class MarketLibrary:
                 continue
             df=pd.DataFrame(bars,columns=["date","o","h","l","c","v"])
             df.index=pd.to_datetime(df.pop("date"))
-            def resolve(t):
-                if not self.us or t.startswith("OTHER:"):return t
-                return known.get(code(t),t)
-            members=list(dict.fromkeys(resolve(t) for t in item["mem"]))
+            members=usa.roster(item, eng.export_symbols) if self.us else list(dict.fromkeys(item["mem"]))
             covered=[t for t in members if t in eng.summaries]
             stocks=[eng.summaries[t] for t in covered]
             rs=[s["rs"] for s in stocks if s.get("rs") is not None]
             meta={k:item[k] for k in ("category","major","name","kind","link","source")}
+            if self.us:
+                meta["source"] += " · screened members, original index prices"
             meta.update(g="ref",list="",df=df,n=len(members),mem=members,covered=covered,
                         checked=item.get("checked",self.book["member_date"]),
                         med_rs=int(median(rs)) if rs else None,
@@ -376,48 +390,11 @@ class MarketLibrary:
                 known = {tv:label.replace("Oil Gas &","Oil, Gas &").replace("Media Entertainment","Media, Entertainment")
                          for tv,label in self.book["sector"].items()}
             known.update({key(tv):label for tv,label in lookup.items()})
-            totals = Counter(known.values())
-            result[kind]=[dict(segment(k,v),total=max(len(v),totals[k])) for k,v in grouped.items()]
+            totals = Counter(lookup.values() if getattr(eng, "major_only", False) else known.values())
+            focus = self.focus_names.get("industry" if kind=="industry" else "sector") if self.us else None
+            result[kind]=[dict(segment(k,v),total=max(len(v),totals[k])) for k,v in grouped.items()
+                          if focus is None or k in focus]
         for kind in ("ref","idx"):
             result[kind]=[segment(g["name"],g["mem"],tv,g.get("category")) for tv,g in eng.idx_data.items() if g["g"]==kind]
         return dict(groups=result,n=len(base),hits=len(matchset),previous=previous,dates=dates,
                     asof=eng.market_asof,baseline_change=baseline_change,estimates=len(matchset.intersection(self.estimated)))
-
-
-    def coverage_symbols(self):
-        import sqlite3
-        from contextlib import closing
-        import market_sources
-        path=market_sources.ROOT/"coverage.sqlite"
-        if not path.exists():return set()
-        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as aux, closing(self.engine.open_db()) as main:
-            seen={tv for tv, in main.execute("SELECT tv FROM symbols")}
-            return {tv for tv, in aux.execute("SELECT tv FROM symbols") if tv not in seen}
-
-    def load_coverage(self,fetch,full,console):
-        """Keep supplemental US histories out of shared prices and input lists."""
-        from copy import copy
-        from collections import OrderedDict
-        import market_sources
-        from chart_cache import ChartCache
-        eng=self.engine
-        symbols=self.coverage_symbols()
-        if not symbols:return []
-        aux=copy(eng)
-        aux.db_path=market_sources.ROOT/"coverage.sqlite"
-        aux.prepared=ChartCache(eng.prepared.path.parent/"coverage_charts.sqlite")
-        aux.summaries={}
-        aux.supplement=None
-        aux.extra_symbols=set()
-        aux.chart_lru=OrderedDict()
-        aux.idx_data={}
-        issues=[]
-        if fetch:
-            issues.extend(aux.update_cache(sorted(symbols),full=full,console=console))
-        issues.extend(aux._refresh_metrics(sorted(symbols),console=False))
-        with eng.lock:
-            eng.supplement=aux
-            eng.summaries.update(aux.summaries)
-            eng.extra_symbols=set(aux.summaries)
-        return issues
-

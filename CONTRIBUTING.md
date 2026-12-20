@@ -2,6 +2,19 @@
 
 Open an issue with the version, market, timeframe, minimal steps and expected versus observed behavior. Remove account details and personal watchlists. Discuss proposed changes with the maintainer before submitting a pull request.
 
+## Sharing a reproducible copy
+
+Share a link to the GitHub commit you tested, or attach a source ZIP created with `git archive --format=zip --prefix=chartview-desktop/ -o ../chartview-source.zip HEAD`. The archive contains the committed files only. For a bug report include the market, symbol, timeframe, date, steps and expected result. Supply a small synthetic input if the problem depends on a private watchlist. Keep personal records, databases, provider credentials and local configuration private.
+
+Read the setup instructions in README.md. Changes to the chart grid or Rotation usually start in `static/app.js`. Markets and Strength use `static/markets.js`. Shared mini charts and hover previews live in `static/matrix.js`. The local API is in `chartview.py`, with market data in `market_library.py` and indicators in `indicators.py`. Use a separate working copy with disposable data for tests.
+
+Run both test suites from the repository root with the Python requirements installed and Node.js available.
+
+```bat
+python -B -m unittest discover -s tests
+node --test tests/leadership.test.cjs tests/matrix.test.cjs
+```
+
 ## Git in practice
 
 A commit records a snapshot. A branch points to a moving line of work. A tag names one fixed release. The working folder shows just the selected snapshot.

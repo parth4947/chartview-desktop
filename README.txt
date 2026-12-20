@@ -8,12 +8,9 @@ CHARTVIEW v16_2
   optional memberships. Look in Display for overlay controls.
 
   Guarded historical price corrections include the Raymond demergers.
-  The underlying shared prices remain intact. See HANDOFF.md for limits.
-  Open learning/Chartview.html for the interactive product handbook.
-
-  Close the previous server for that market. Use india_open.bat or
-  us_open.bat from v16_2. Markets, Rotation and Strength work offline with
-  the installed history. The open launchers skip downloads.
+  Open Chartview.bat and use the India / US button beside the date.
+  In Charts, select Watchlists and choose Import CSV / Excel to add names.
+  Use Manage.bat for restarts, membership updates or manual backups.
 
 Follow a moving sector
   Open Markets and choose Major, Broad market, Sectors or Themes. My IDX
@@ -47,7 +44,7 @@ Pockets of strength
   of hits divides by all matches. The tick shows the overall pass rate.
   Membership can overlap. Min screened defaults to five for scopes over
   150 stocks. Lower it to see smaller groups. The footer reports coverage.
-  Sector names come from Nifty constituent files or the Nasdaq screener.
+  Sector names come from Nifty constituent files or TradingView for the US.
   Industry names use local lists first. Infer gaps is optional. It assigns
   a missing sector only with at least three classified industry peers
   and at least 60 percent agreement. It does not change your data.
@@ -55,30 +52,11 @@ Pockets of strength
   controls. Momentum readings remain available to filters and charts.
 
 Market data and maintenance
-  The bundled market library has 36 Indian indices, seven US indices,
-  eleven US sector ETFs and eleven thematic ETFs. ETF returns are fund
-  returns. AIQ covers AI and big data, BKCH holds blockchain companies,
-  DRAM tracks memory companies, and SOX is the semiconductor index.
-  BKCH does not chart cryptocurrency spot prices.
-  India uses NSE daily index reports and Nifty Indices constituent files.
-  US history uses Yahoo Finance OHLC for the listed index or fund. The
-  TradingView links identify the corresponding instrument. Feeds, close
-  conventions and adjustments can differ from TradingView.
-  US members use public S&P lists, Nasdaq files and fund holdings. Dow
-  membership uses DIA, Russell 2000 uses IWM and the Nasdaq Composite
-  uses classified Nasdaq listings as proxies. Other exchanges and
-  unpriced names can appear in View all without a local chart.
-  Sync EOD updates stock and market prices. Check the price end dates
-  after sync. The initial index histories end on 11 Dec 2026, and local
-  US stocks initially end on 11 Dec. To refresh memberships close the
-  app, run india_members.bat or us_members.bat, then reopen it. These
-  scripts only update membership and classification files. Add missing
-  listings to a tracked list and sync to request their price history.
-  The v16_2/markets folder stores the market library and 416 supplemental
-  US price histories. Retain it with your workspace. US RS rankings use
-  all stored, priced stocks before filtering, including the supplemental
-  names. The full-universe scan still uses the chosen export. Journals
-  were copied from v15 and now evolve independently in each version.
+  US themes, industries and sectors use screened common stocks and equal
+  weights. US benchmark price series keep their official index basis.
+  Orange names mark stocks from $500 million to under $1 billion.
+  Run Sync EOD separately after the close of each market. Review the
+  date and issue log. See README.md for thresholds, sources and coverage.
 
 A first pass through Radar
   Start in Charts as usual. Select Radar, then Load screen and HA coils
@@ -147,24 +125,10 @@ Journal
   These describe the selected observations, without simulated executions.
 
 Local files
-  v16_2/workspace/india.sqlite and us.sqlite hold local journal entries and
-  up to 60 market-date snapshots. Opening or syncing the same date updates
-  that date. Preserve this folder when moving v16_2. The shared v14 backup
-  routine does not upload the v16_2 workspace. Use CSV for a portable record.
-  Saved screens and Compare selections are local to the current browser.
-  v16_2/.cache is disposable. Removing it does not delete the Journal.
-
-Open the existing database
-  Close the previous Chartview server for that market first.
-  India    india_open.bat    http://127.0.0.1:8765
-  US       us_open.bat       http://127.0.0.1:8766
-  The *_open.bat launchers skip downloads and backups.
-  Use *_run.bat or Sync EOD when you want to update prices.
-  This folder uses the same data, input, optional backup configuration and
-  local Lightweight Charts v5 library as v14. Keep it beside that folder.
-  Opening the app can refresh caches and alert state. Changes you make to
-  flags, lists, alerts, drawings and dismissed setups are shared across versions.
-  v16_2 imports your browser settings from v16, v15, v14 or v13 on first use, then saves separately.
+  workspace/india.sqlite and us.sqlite hold local journals and snapshots.
+  Back up workspace separately. Browser settings stay with each market.
+  Keep data, data_us and input for local prices, lists and India exports.
+  The US screen and local market files are rebuilt from external sources.
 
 Daily review
   Space     Mark visible symbols reviewed and go to the next unchecked symbol.
