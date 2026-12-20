@@ -2,7 +2,7 @@
 """
 chartview.py - Local Chartview v16_2:
   - Full 1,400-1,500+ stock universe support (SQLite WAL + incremental metrics_cache v13)
-  - Overview / Market Pulse (breadth gauges, adv/dec, 52W highs/lows, top rotating sectors, setup counts)
+  - Overview / Market Pulse (breadth history, five-session shifts, setup counts)
   - Sector Rotation RRG (Julius de Kempenaer Relative Rotation Graph with trailing tails & drill-down)
   - 13 Swing Setup Screens (Weekly Rising Cup + Swing-High AVWAP, W/M/Q HA Coils, Darvas Box, VCP, Cup & Handle,
     Bull Flag, Rising Wedge, Blue Sky ATH, Multi-Year Breakout, IPO Base, Bonde 4%+ Burst)
@@ -43,6 +43,7 @@ import pandas as pd
 
 from chart_cache import ChartCache
 from research import Research
+from market_pulse import BreadthHistory, grid_frame
 from market_library import MarketLibrary, in_set
 from markets import us as usa
 from market_sources import us_components, store as store_book
@@ -434,6 +435,7 @@ class ChartviewEngine:
 
         self._init_db()
         self.research = Research(self, ROOT)
+        self.breadth_history = BreadthHistory()
         self.library = MarketLibrary(self)
         self.supplement = None
         self.extra_symbols = set()
@@ -1434,7 +1436,9 @@ class ChartviewEngine:
                     # Store the display arrays while the full indicator history
                     # is already available. Existing summary hits need no work.
                     chart, summary = compute_symbol(df, tv, yf_map.get(tv, ""), today, need_chart=True)
-                    self.prepared.put(tv, self.prepared.revision(con, tv, sig), chart)
+                    revision = self.prepared.revision(con, tv, sig)
+                    self.prepared.put(tv, revision, chart)
+                    self.breadth_history.remember(tv, revision, df)
                     loaded_summaries[tv] = summary
                     batch_rows.append((tv, summary["last_day"], sig, json.dumps(summary, separators=(",", ":"))))
 
@@ -1971,17 +1975,14 @@ class ChartviewEngine:
         if tot == 0:
             return {"total": 0}
 
-        e10 = sum(1 for s in univ if (s.get("breadth") or {}).get("e10"))
-        e20 = sum(1 for s in univ if (s.get("breadth") or {}).get("e20"))
-        e50 = sum(1 for s in univ if (s.get("breadth") or {}).get("e50"))
-        e200 = sum(1 for s in univ if (s.get("breadth") or {}).get("e200"))
-        w10 = sum(1 for s in univ if (s.get("breadth") or {}).get("w10"))
-        adv = sum(1 for s in univ if (s.get("chg") or 0) > 0)
-        dec = sum(1 for s in univ if (s.get("chg") or 0) < 0)
-        hi52 = sum(1 for s in univ if (s.get("breadth") or {}).get("hi52"))
-        lo52 = sum(1 for s in univ if (s.get("breadth") or {}).get("lo52"))
-
-        pct = lambda x: round(100.0 * x / tot, 1) if tot else 0.0
+        # Suspended or stale names must not count as today's moves.
+        priced = [s for s in univ if not self.market_asof or s.get("last_day") == self.market_asof]
+        breadth = {}
+        for metric in ("e10", "e20", "e50", "e200", "w10", "hi52", "lo52"):
+            count = sum(1 for s in priced if (s.get("breadth") or {}).get(metric))
+            breadth[metric] = count if metric in ("hi52", "lo52") else round(100 * count / max(1, len(priced)), 1)
+        breadth["adv"] = sum(1 for s in priced if (s.get("chg") or 0) > 0)
+        breadth["dec"] = sum(1 for s in priced if (s.get("chg") or 0) < 0)
 
         # Setup counts across universe (excluding dismissed)
         dismissed = self.read_dismissed()
@@ -2029,27 +2030,13 @@ class ChartviewEngine:
                 if s["tv"] not in dis_set and (s.get("setups") or {}).get(sid):
                     unique_setup_tvs.add(s["tv"])
 
-        rrg = self.compute_rrg(group="all", tf="W", lookback=10, tail_len=4, history_bars=10)
-        leading = [n for n in rrg["nodes"] if n["quad"] in ("Leading", "Improving")][:8]
-
         return {
             "total": tot,
             "asof": self.market_asof,
             "source": self.export_source,
             "unique_setups": len(unique_setup_tvs),
-            "breadth": {
-                "e10": pct(e10),
-                "e20": pct(e20),
-                "e50": pct(e50),
-                "e200": pct(e200),
-                "w10": pct(w10),
-                "adv": adv,
-                "dec": dec,
-                "hi52": hi52,
-                "lo52": lo52,
-            },
-            "rrg_bench_label": rrg.get("bench_label", ""),
-            "top_sectors": leading,
+            "priced": len(priced),
+            "breadth": breadth,
             "setups": setup_cards,
         }
 
@@ -2251,12 +2238,16 @@ class ChartviewEngine:
         finally:
             con.close()
 
-    def query_avwap(self, tv: str, tf: str, d: str, how: str):
+    def query_avwap(self, tv: str, tf: str, d: str, how: str, through=None):
         if not TV_RE.match(tv) or tf not in ("D", "W", "M", "Q") or not DATE_RE.match(d) or how not in ("day", "hi", "lo"):
+            return None
+        if through and (not DATE_RE.match(through) or d > through):
             return None
         con = self.open_db()
         try:
-            df, _ = self.load_prices_df(con, tv)
+            df, _ = self.load_prices_df(con, tv, through=through)
+            if through and df is not None:
+                df = df.loc[:through]
             if df is None or len(df) == 0:
                 return None
             i0 = avwap_anchor(df, tf, d, how)
@@ -2812,7 +2803,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200, {"port": port, "ready": market_ready(port, other)})
         if eng.market == "us" and self.headers.get("X-Major-Stocks") == "1" and path in (
                 "/api/bootstrap", "/api/components", "/api/matrix", "/api/overview", "/api/rrg",
-                "/api/setups", "/api/performance", "/api/memberships"):
+                "/api/setups", "/api/performance", "/api/memberships", "/api/breadth"):
             eng = eng.major_view()
         if path == "/api/bootstrap":
             with eng.save_lock:
@@ -2895,6 +2886,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat()))
             return self._send_json(200,eng.library.members(tv))
 
+        if path == "/api/breadth":
+            return self._send_json(200, eng.breadth_history.get(eng))
         if path == "/api/overview":
             return self._send_json(200, eng.compute_overview(count_only=qs.get("count") == "1"))
 
@@ -2936,7 +2929,7 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/avwap":
-            res = eng.query_avwap(qs.get("tv", ""), qs.get("tf", "D"), qs.get("d", ""), qs.get("how", "day"))
+            res = eng.query_avwap(qs.get("tv", ""), qs.get("tf", "D"), qs.get("d", ""), qs.get("how", "day"), qs.get("through"))
             return self._send_json(200 if res else 404, res or {"error": "no data"})
 
         if path == "/api/audit":
@@ -2971,6 +2964,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             return self._send_json(400, {"error": str(e)})
 
+        if path == "/api/grid-replay":
+            try:
+                return self._send_json(200, grid_frame(eng, body))
+            except (TypeError, ValueError, KeyError) as exc:
+                return self._send_json(400, {"error": str(exc)})
         if path == "/api/matrix/lines":
             try:
                 symbols, tf = body["symbols"], body["tf"]

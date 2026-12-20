@@ -1,0 +1,60 @@
+.pivot-key {color:#a15a00}
+.pivot-key::before {content:'';display:inline-block;vertical-align:middle;width:13px;border-top:1px dashed;margin-right:3px}
+#grid-replay[open] {display:flex;flex-direction:column;position:fixed;inset:0;margin:0;width:100vw;height:100dvh;max-width:none;max-height:none;padding:0;border:0;background:#edf3fa;color:#132744;border-radius:0}
+.replay-bar,.replay-foot {display:flex;gap:8px;align-items:center;padding:8px 14px;background:#fff;flex-wrap:wrap}
+.replay-bar b {font-size:15px;margin-right:6px}
+#rp-play {min-width:62px}
+#rp-draw[aria-pressed=true]{background:#164eb5;color:white}
+#rp-tools{margin:auto;width:min(400px,95vw);padding:16px;border:1px solid #bed0e7;border-radius:12px;color:#132744;box-shadow:0 10px 46px #13274430}
+#rp-tools::backdrop{background:#10264535}
+#rp-tools p{font-size:12px;color:#526785;margin:6px 0 12px}
+.rp-mark,.rp-choices{display:flex;align-items:center;gap:7px;justify-content:space-between}
+.rp-mark+.rp-mark,.rp-choices+.rp-mark{margin-top:10px;padding-top:9px;border-top:1px solid var(--border);font-size:12px}
+.rp-choices{justify-content:start;flex-wrap:wrap}
+#rp-error{color:#ac2540}
+#rp-tools button{flex-shrink:0}
+#rp-seek {flex:1;min-width:110px;accent-color:#1555cf}
+#rp-date {width:135px}
+.replay-foot {font-size:12px;justify-content:space-between;color:#496184}
+#rp-status {font-weight:600}
+#replay-stage {flex:1;display:flex;min-height:0;position:relative}
+#rp-tf[hidden] {display:none}
+#replay-stage.initial #grid {opacity:0}
+#grid-replay [data-unpriced]>* {visibility:hidden!important}
+#rp-status {font-variant-numeric:tabular-nums}
+#grid-replay .replay-bar {gap:6px}
+#rp-type button,#rp-tf button {padding:5px 8px}
+#grid-replay [data-unpriced]::after {content:attr(data-unpriced);visibility:visible;position:absolute;inset:0;display:grid;place-items:center;background:white;color:#50617b}
+#tab-overview .container {gap:12px}
+#ov-help {background:#e3edff;border-radius:8px;padding:12px 16px;line-height:1.65}
+#ov-kpis {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+#ov-kpis button {display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:white;color:#3e5679;text-align:left;font-weight:600;font-size:12px}
+#ov-kpis button:hover,#ov-kpis [aria-pressed=true] {border-color:#2964df;box-shadow:0 0 0 1px #2964df}
+#ov-kpis strong {display:flex;gap:12px;font-size:clamp(15px,1.4vw,21px);letter-spacing:-.4px;line-height:1.25}
+#ov-kpis small {font-size:11px;letter-spacing:0}
+#ov-kpis svg {width:100%;height:38px;stroke-width:1.5}
+.pulse-panels {display:grid;grid-template-columns:minmax(0,1.75fr) minmax(360px,1fr);gap:12px}
+#ov-readout {font-variant-numeric:tabular-nums;font-size:12px;color:#4a6080}
+#ov-readout strong {margin-left:14px}
+#ov-plot {height:clamp(184px,25vh,265px);color:#526a8a;cursor:crosshair;touch-action:pan-y}
+#ov-plot svg {width:100%;height:100%;stroke-width:2;fill:currentColor;font-size:12px}
+#ov-shifts {flex:1;display:flex;flex-direction:column;gap:5px}
+#ov-shifts>div {display:grid;grid-template-columns:48px 1fr 1fr 48px;align-items:center;gap:2px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px;flex:1}
+#ov-shifts>div:first-child {color:#516684;font-size:11px;flex:none}
+#ov-shifts>div>:first-child,#ov-shifts>div>:nth-child(3) {text-align:left}
+#ov-shifts span:nth-child(2),#ov-shifts span:nth-child(3) {padding:0 8px}
+#ov-shifts button {background:#f4f7fc;border:0;text-align:right;position:relative;align-self:stretch;min-height:23px;padding:0 9px;color:#a51c42;border-radius:4px;overflow:hidden}
+#ov-shifts button:hover {outline:1px solid currentColor}
+#ov-shifts button.gained {color:#00654e}
+#ov-shifts i {position:absolute;right:0;inset-block:0;background:#ffcbd6}
+#ov-shifts .gained i {left:0;background:#91ebd1}
+#ov-shifts b {position:relative}
+#ov-shifts p {margin:6px 0 0;font-size:12px;color:#516684;line-height:1.5}
+@media(max-width:1160px){
+  #ov-kpis {grid-template-columns:repeat(3,1fr)}
+  #ov-kpis svg {height:26px}
+}
+@media(max-width:920px){
+  .pulse-panels {grid-template-columns:1fr}
+  #ov-kpis {grid-template-columns:repeat(2,1fr)}
+}

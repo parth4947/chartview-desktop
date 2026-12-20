@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Replay a fixed page of charts or study one stock in Focus with saved pivots, developing AVWAPs and temporary drawing tools. Switch between Candles, HA and Line in replay and Radar.
+- Explore a year of market breadth, open stocks that regained or lost an EMA and compare Journal decisions using forward returns. Record observations from the Matrix, Setups and replay.
+
 - Preview price charts in the Rotation rankings and scan the strongest stocks across both rows of the Market Matrix.
 
 - Switch between India and the US from one desktop launcher. Review a screened Nasdaq and NYSE universe with lower-cap highlights, active sectors and industries, overlapping stock themes and CSV or Excel watchlist imports.

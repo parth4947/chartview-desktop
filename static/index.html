@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/markets.css">
 <link rel="stylesheet" href="/static/matrix.css">
 <link rel="stylesheet" href="/static/refine.css">
+<link rel="stylesheet" href="/static/pulse.css">
 </head>
 <body>
 <div id="app">
@@ -24,7 +25,7 @@
         <button data-tab="chartview" class="on" title="Multi-timeframe ChartView grid">Charts</button>
         <button data-tab="radar" title="Cross-screen discovery and comparisons">Radar</button>
         <button data-tab="markets" title="Performance, stock matrix and leadership">Markets</button>
-        <button data-tab="overview" title="Market Pulse, Breadth, Leading Sectors & Setup Counts">Overview</button>
+        <button data-tab="overview" title="Breadth history, participation shifts and setup counts">Overview</button>
         <button data-tab="rrg" title="Julius de Kempenaer Relative Rotation Graph (RRG) for Sectors & Industries">Rotation</button>
         <button data-tab="setups" title="Swing Setup Screens: Rising Cup + AVWAP, Weekly/Monthly/Quarterly HA Coils, Darvas, VCP, Cup & Handle, Flags, Blue Sky, Bonde 4%">
           Setups
@@ -135,6 +136,7 @@
           <option value="tr:1">Tight: ADR5/ADR20 low to high</option>
         </select>
 
+        <button class="btn" id="b-replay" title="Replay this page with the symbols fixed">▶ Replay</button>
         <button class="btn pocket-btn" id="grid-pockets" title="Sector and industry strength in this result">Strength</button>
         <button class="btn" id="b-filter" title="Open slide-over Filter & Scanner drawer">
           Filter <span class="badge-pill" id="flt-badge" style="display:none">0</span>
@@ -189,6 +191,25 @@
     </div>
   </section>
 
+  <dialog id="grid-replay" aria-label="Chart replay">
+    <div class="replay-bar">
+      <b id="rp-title">Replay</b>
+      <button class="btn" id="rp-grid" hidden>Back to grid</button>
+      <div class="seg" id="rp-type" aria-label="Replay chart type"></div>
+      <div class="seg" id="rp-tf" aria-label="Replay timeframe"></div>
+      <button class="btn" id="rp-draw" aria-pressed="false" title="Choose a bar to draw an AVWAP or pivot (P or Alt+click)">Draw</button>
+      <input type="date" id="rp-date" aria-label="Replay through date">
+      <button class="btn" id="rp-prev" title="Previous session (Left)">←</button>
+      <button class="btn btn-primary" id="rp-play" title="Play or pause (Space)">Play</button>
+      <button class="btn" id="rp-next" title="Next session (Right)">→</button>
+      <input type="range" id="rp-seek" min="0" aria-label="Replay session">
+      <button id="rp-end" class="btn">Latest</button>
+      <button id="rp-exit" class="btn">Exit replay · Esc</button>
+    </div>
+    <div id="replay-stage"></div>
+    <div class="replay-foot"><span id="rp-tip"></span><span id="rp-status" role="status"></span></div>
+  </dialog>
+  <dialog id="rp-tools" aria-label="Replay drawings"></dialog>
   <!-- TAB 2: OVERVIEW / MARKET PULSE -->
   <section id="tab-overview" class="tab-pane page-scroll">
     <div class="container">
@@ -198,21 +219,28 @@
           <p class="muted" id="ov-sub">Loading market breadth...</p>
         </div>
         <div class="sec-actions">
-          <button class="btn btn-primary" id="b-ov-open-charts">Open export in Charts</button>
+          <button class="btn" id="ov-guide" aria-expanded="false">How to read</button>
+          <button class="btn btn-primary" id="b-ov-open-charts">Open universe in Charts</button>
         </div>
       </div>
 
-      <div class="kpi-grid" id="ov-kpis"></div>
-
-      <div class="two-col">
-        <div class="panel">
-          <div class="panel-head">
-            <h3 id="ov-sec-title">Top Rotating Sectors &amp; Industries (RRG)</h3>
-            <button class="btn btn-sm" id="b-ov-to-rrg">Rotation &rarr;</button>
-          </div>
-          <div id="ov-sectors"></div>
-        </div>
-
+      <div id="ov-help" hidden>
+        <b>Above EMA</b> shows the share of priced stocks closing above their own exponential moving average. 10D and 20D are separate daily measures. A stock can count in both. At 40%, four in ten are above that line. 10W includes the week in progress.<br>
+        <b>History</b> uses today’s universe and the stocks priced each day. Short histories count in the total but need a full EMA period to count above. Advances and declines compare closes with the previous session. Highs and lows include touches within 0.1% of the 252-session extreme after at least 200 sessions.
+      </div>
+      <div id="ov-kpis"></div>
+      <div class="pulse-panels">
+        <section class="panel">
+          <div class="panel-head"><h3 id="ov-title">Participation over time</h3><div class="seg" id="ov-spans"></div></div>
+          <div id="ov-readout"></div>
+          <div id="ov-plot" tabindex="0" role="slider" aria-label="Breadth by trading session"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h3>Breadth shifts</h3><span class="muted" id="ov-window"></span></div>
+          <div id="ov-shifts"></div>
+        </section>
+      </div>
+      <div>
         <div class="panel">
           <div class="panel-head">
             <h3>Setup activity</h3>
@@ -578,6 +606,7 @@
 <dialog id="alert-history" class="cv-sheet" aria-labelledby="log-heading"></dialog>
 <dialog id="company" class="cv-sheet" aria-labelledby="co-heading"></dialog>
 <script src="/static/refine.js"></script>
+<script src="/static/pulse.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

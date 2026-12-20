@@ -153,13 +153,16 @@ const MarketMatrix = (() => {
         el.dataset.tf=tf;
         el.dataset.end=el.dataset.periodStart?rotationEnd(el.dataset.periodStart,tf,end):end;
         traces.delete(el);
-        if(!el.dataset.periodStart)el.textContent='…';
-        observer.observe(el);
+        if(previews.has([el.dataset.trace,tf,el.dataset.end].join('|')))load(el);
+        else {
+          if(!el.dataset.periodStart)el.textContent='…';
+          observer.observe(el);
+        }
       }
     }
     return {show,clear};
   }
-  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,stockLabel}){
+  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,stockLabel,stockMenu,stockMark}){
     const expanded=new Set(),windows=new Map(),groupCharts=chartStrip();
     let cfg, groups=[], visible=[], members, bench, start, end, family, revision=0, wait, restore=0;
     let target, timer, loading=false, previewId=0;
@@ -170,6 +173,50 @@ const MarketMatrix = (() => {
       miniObserver?.disconnect();
       miniEpoch++;
     }
+    const miniKey=(day,tf,tv,avwap)=>[day,tf,tv,avwap].join('|');
+    async function fetchMinis(symbols,tf,day,avwap){
+      const res=await fetch('/api/matrix/lines',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({symbols,tf,end:day,avwap})});
+      if(!res.ok)throw Error('Mini charts unavailable');
+      const data=await res.json();
+      for(const tv of symbols){
+        const line=data[tv];
+        if(miniCache.size>=1800)miniCache.delete(miniCache.keys().next().value);
+        miniCache.set(miniKey(day,tf,tv,avwap),sparkline(line?.closes??line,line?.avwap));
+      }
+    }
+    // Keep the current matrix intact while preparing the next visible rows.
+    // Use the same rank order as paint, including rows that just moved up.
+    async function warmVisible(viz){
+      const rows=[...viz.querySelectorAll('.mx-row')];
+      const top=viz.getBoundingClientRect().top, bottom=top+viz.clientHeight;
+      const first=rows.findIndex(row=>row.getBoundingClientRect().bottom>top);
+      if(first<0)return;
+      const count=rows.slice(first).findIndex(row=>row.getBoundingClientRect().top>=bottom);
+      const symbols=new Set(), jobs=[], day=end, tf=cfg.preview;
+      const q=cfg.q.trim().toLowerCase();
+      let index=0;
+      for(const group of groups){
+        let names=members.members[group.tv]||[];
+        const filtered=q && !(group.name+' '+(group.link||'')).toLowerCase().includes(q);
+        if(filtered){
+          names=names.filter(tv=>ticker(tv).toLowerCase().includes(q));
+          if(!names.length)continue;
+        }
+        if(index++<first)continue;
+        jobs.push(readPreview(group.tv,tf,day));
+        const sorted=constituents(names,members.prices,cfg.rank==='relative',bench);
+        const tiles=filtered||expanded.has(group.tv)?sorted:sample(sorted,2*cols);
+        for(const row of tiles){
+          if(row?.local && !miniCache.has(miniKey(day,tf,row.tv,miniAvwap)))symbols.add(row.tv);
+          if(symbols.size>=128)break;
+        }
+        if(index>=first+(count<0?rows.length-first:count) || symbols.size>=128)break;
+      }
+      const missing=[...symbols];
+      while(missing.length)jobs.push(fetchMinis(missing.splice(0,64),tf,day,miniAvwap));
+      await Promise.allSettled(jobs);
+    }
     // Load the visible rows first, with one extra screenful for smooth scrolling.
     function loadMinis(stockOnly=false){
       cancelMinis(stockOnly);
@@ -177,26 +224,16 @@ const MarketMatrix = (() => {
       const viz=$('market-viz'),epoch=miniEpoch,tf=cfg.preview,day=end;
       if(!stockOnly)groupCharts.show(viz,tf,day,false);
       const avwap=miniAvwap;
-      const queue=new Map(),key=tv=>[day,tf,tv,avwap].join('|');
+      const queue=new Map(),key=tv=>miniKey(day,tf,tv,avwap);
       let busy=false;
       async function drain(){
         if(busy||!queue.size||epoch!==miniEpoch)return;
         busy=true;
         const symbols=[...queue.keys()].slice(0,64);
-        let result;
-        try{
-          const res=await fetch('/api/matrix/lines',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({symbols,tf,end:day,avwap})});
-          if(res.ok)result=await res.json();
-        }catch{/* A subsequent view change will retry failed batches. */}
+        try{await fetchMinis(symbols,tf,day,avwap);}catch{/* Retry when the view changes. */}
         if(epoch!==miniEpoch)return;
         for(const tv of symbols){
-          const line=result?.[tv];
-          const html=result?sparkline(line?.closes??line,line?.avwap):'Unavailable';
-          if(result){
-            if(miniCache.size>=1800)miniCache.delete(miniCache.keys().next().value);
-            miniCache.set(key(tv),html);
-          }
+          const html=miniCache.get(key(tv))||'Unavailable';
           for(const el of queue.get(tv)||[])el.innerHTML=html;
           queue.delete(tv);
         }
@@ -271,7 +308,7 @@ const MarketMatrix = (() => {
         '<option value="'+id+'" '+(cfg.matrixSort===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
         '<span>'+esc(reference)+' <b class="'+hue(bench)+'">'+signed(bench)+'</b></span>'+
         '<span class="mx-key">−'+limit+unit()+' <i>'+palette.map(c=>'<i style="background:'+c+'"></i>').join('')+'</i> +'+limit+unit()+'</span>'+
-        '<span class="lab-spacer"></span><span class="mx-hint">Hover to preview</span>'+
+        '<span class="lab-spacer"></span><span class="mx-hint">Right-click to flag, save or record</span>'+
         '<div class="seg"><button data-minis="0" class="'+(!cfg.minis?'on':'')+'">Tiles</button>'+
         '<button data-minis="1" class="'+(cfg.minis?'on':'')+'">Mini charts</button></div>'+
         (cfg.minis?'<button class="trace-key" data-mini-avwap title="Toggle AVWAP on stock mini charts">AVWAP</button>':'')+
@@ -282,6 +319,7 @@ const MarketMatrix = (() => {
       $('mx-sort').onchange=e=>{cfg.matrixSort=e.target.value;stop();$('market-viz').scrollTop=0;draw();};
     }
     function render(config,sorted,reference,benchmark,from,to){
+      const switching=cfg?.minis && end && end!==to && family===config.group;
       hide();
       cfg=config;groups=sorted;bench=benchmark;start=from;end=to;
       if(family!==cfg.group){
@@ -290,7 +328,7 @@ const MarketMatrix = (() => {
       const viz=$('market-viz'), ticket=revision;
       toolbar(reference);
       const key=[family,start,end].join('|');
-      if(windows.has(key)){
+      if(windows.has(key) && !switching){
         members=windows.get(key);
         paint();
         return;
@@ -303,13 +341,18 @@ const MarketMatrix = (() => {
       viz.classList.add('mx-loading');
       wait=setTimeout(async()=>{
         try{
-          const res=await chartRequest('/api/matrix?'+new URLSearchParams({group:family,start,end}));
-          if(!res.ok)throw Error(res.status===404?'Restart the local Chartview server to enable Matrix.':'Could not read the matrix.');
-          const payload=await res.json();
-          if(ticket!==revision)return;
-          if(windows.size>=8)windows.delete(windows.keys().next().value);
-          windows.set(key,payload);
+          let payload=windows.get(key);
+          if(!payload){
+            const res=await chartRequest('/api/matrix?'+new URLSearchParams({group:family,start,end}));
+            if(!res.ok)throw Error(res.status===404?'Restart the local Chartview server to enable Matrix.':'Could not read the matrix.');
+            payload=await res.json();
+            if(ticket!==revision)return;
+            if(windows.size>=8)windows.delete(windows.keys().next().value);
+            windows.set(key,payload);
+          }
           members=payload;
+          if(switching)await warmVisible(viz);
+          if(ticket!==revision)return;
           paint();
         }catch(err){
           if(ticket===revision){
@@ -326,7 +369,7 @@ const MarketMatrix = (() => {
       },45);
     }
     const observer=new ResizeObserver(()=>{
-      if(active() && columns()!==cols){dismiss();paint();}
+      if(active() && !loading && columns()!==cols){dismiss();paint();}
     });
     let cols=0;
     function columns(){
@@ -398,7 +441,8 @@ const MarketMatrix = (() => {
       const label=esc(r.name)+' '+signed(r.value,unit());
       const body='<span '+color(r.value,cfg.span)+'><b>'+stockLabel(r.tv,r.name)+'</b><span>'+number(r.value)+'</span></span>'+
         (cfg.minis?'<i class="mx-spark">'+(r.local?'…':'No local chart')+'</i>':'');
-      return r.local?'<button class="mx-tile" data-instrument="'+esc(r.tv)+'" aria-label="'+label+'">'+body+'</button>':
+      return r.local?'<div class="mx-stock"><button class="mx-tile" data-instrument="'+esc(r.tv)+'" aria-label="'+label+'">'+body+'</button>'+
+        '<button class="mx-save" aria-label="Flag or watchlist '+esc(r.name)+'" title="Flag, watchlist or Journal">'+stockMark(r.tv)+'</button></div>':
         '<span class="mx-tile" title="'+esc(r.tv)+' · No local chart">'+body+'</span>';
     }
     function timeframe(tf){
@@ -411,8 +455,21 @@ const MarketMatrix = (() => {
       }
       if(target)preview(target);
     }
+    function saveStock(e,el){
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();stop();
+      const tile=el.closest('.mx-stock').querySelector('.mx-tile');
+      stockMenu(tile, tile.dataset.instrument,end);
+    }
+    root.addEventListener('contextmenu',e=>{
+      const el=e.target.closest('.mx-stock');
+      if(active() && el)saveStock(e,el);
+    });
     root.addEventListener('click',e=>{
       if(!active())return;
+      const menu=e.target.closest('.mx-save');
+      if(menu)return saveStock(e,menu);
       const el=e.target.closest('button');
       if(!el)return;
       const d=el.dataset;
@@ -467,7 +524,7 @@ const MarketMatrix = (() => {
       return true;
     }
     root.addEventListener('pointerover',e=>{
-      if(!active()||loading||e.pointerType==='touch')return;
+      if(!active()||loading||e.pointerType==='touch'||$('wlp').style.display==='block')return;
       const el=e.target.closest('[data-instrument]');
       if(el!==target){dismiss();if(el)preview(el);}
     });

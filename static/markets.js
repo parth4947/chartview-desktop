@@ -130,7 +130,7 @@ window.createMarkets = function createMarkets(host) {
   }
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
-  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,stockLabel:host.stockLabel,
+  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
@@ -332,6 +332,8 @@ window.createMarkets = function createMarkets(host) {
     clearTimeout(memberTimer);
 
     if(!g){side.innerHTML='';return;}
+    const previous=ownerTv===g.tv && $('member-grid')?.querySelector('table');
+    const oldScroll=previous?$('member-grid').scrollTop:0;
     if(ownerTv!==g.tv){ownerTv=g.tv;memberTv='';side.scrollTop=0;}
     const i=j-cfg.span, start=data.dates[i], end=data.dates[j], relative=cfg.rank==='relative';
     const unit=relative?' pp':'%', bench=spanPct(data.reference,i,j);
@@ -348,6 +350,12 @@ window.createMarkets = function createMarkets(host) {
     $('local-members').disabled=$('series-rrg').disabled=$('series-scan').disabled=!g.covered;
     const grid=$('member-grid'),ticket=token;
     if(!g.n){grid.textContent='No constituents in this group.';return;}
+    if(previous){
+      previous.inert=true;
+      grid.replaceChildren(previous);
+      grid.scrollTop=oldScroll;
+      $('member-count').textContent='Updating returns…';
+    }
     const key=[g.tv,start,end].join('|');
     function paint(m){
       if(!root.contains(grid) || token!==ticket)return;

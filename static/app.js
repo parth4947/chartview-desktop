@@ -119,7 +119,10 @@ function chartRequest(url,options={}){
   const fpct = x => (x == null ? '-' : (x >= 0 ? '+' : '') + Number(x).toFixed(2) + '%');
   const shortDate = s => { const p = String(s).split('-'); return p.length === 3 ? p[2] + ' ' + MON[+p[1] - 1] : s; };
   const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()); };
-  const tfOf = c => (state.focus ? FOCUS_TF[c.i] : state.tf);
+  let replay = null;
+  const focusTv = () => replay ? replay.focus : state.focus;
+  const tfOf = c => focusTv() ? FOCUS_TF[c.i] : (replay?.tf ?? state.tf);
+  const chartType = () => replay?.type ?? state.type;
 
   function toast(msg) {
     const t = $('toast');
@@ -634,16 +637,20 @@ function chartRequest(url,options={}){
       let idx = -1;
       if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
       paintRow(c, idx < 0 ? c.bars.length - 1 : idx);
-      if (state.focus && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);
+      if (focusTv() && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);
     });
     cell.addEventListener('dblclick', e => {
       if (e.altKey || !c.sym || e.target.closest('.cell-head')) return;
+      if (replay) return replayFocus(c.sym.tv);
       if (state.focus) exitFocus(); else enterFocus(c.sym.tv);
     });
     chart.subscribeClick(p => {
-      if (!p || !p.time || !p.sourceEvent || !p.sourceEvent.altKey) return;
+      if (!p?.time || !(p.sourceEvent?.altKey || replay?.drawing)) return;
       const t = fmtTime(p.time), k = c.bars.findIndex(r => r[0] === t);
-      if (k >= 0) openPivotMenu(c, k);
+      if (k >= 0) {
+        if (replay) openReplayTools(c,k);
+        else openPivotMenu(c,k);
+      }
     });
     new ResizeObserver(() => requestAnimationFrame(() => applyRange(c))).observe(el);
     cells.push(c);
@@ -729,7 +736,7 @@ function chartRequest(url,options={}){
   }
 
   function applyLayout() {
-    const L = state.focus ? [2, 2] : (LAYOUTS[state.layout] || LAYOUTS['2x2']);
+    const L = focusTv() ? [2, 2] : (LAYOUTS[state.layout] || LAYOUTS['2x2']);
     PER = L[0] * L[1];
     gridEl.style.gridTemplateColumns = 'repeat(' + L[0] + ',1fr)';
     gridEl.style.gridTemplateRows = 'repeat(' + L[1] + ',1fr)';
@@ -782,6 +789,12 @@ function chartRequest(url,options={}){
     const s = c.sym;
     if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const tf = tfOf(c);
+    if (replay) {
+      const record = s.k==='idx' || (replay.focus && c.i!==0) ? '' :
+        '<span class="actions"><button class="act-icon cv-note" data-cell="'+c.i+'" title="Record this replay date (K)" aria-label="Record '+esc(s.s)+'">'+icon('book')+'</button></span>';
+      c.h1.innerHTML = '<b>'+esc(s.s)+'</b><span class="tf-tag">'+TFNAME[tf]+'</span><span class="meta">'+esc(s.last_day)+'</span><span class="hv"></span>'+record;
+      return;
+    }
     const url = 'https://in.tradingview.com/chart/' + (TV_LAYOUT ? TV_LAYOUT + '/' : '') + '?symbol=' + encodeURIComponent(s.tv) + '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[tf];
     const fl = flags[s.tv], il = inLists(s.tv), ix = s.k === 'idx';
     const un = evOf(s.tv).filter(e => !e.seen), wait = alOf(s.tv).filter(a => !isDone(a));
@@ -859,7 +872,7 @@ function chartRequest(url,options={}){
     if (!b || !state.vals) { c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const cls = b[4] >= b[1] ? 'up' : 'down';
     let h = '<div class="row2 ' + cls + '"><span class="k">' + shortDate(b[0]) + ' ' + b[0].slice(2,4) + '</span>' +
-      (state.type === 'ha' ? '<b title="Heiken Ashi OHLC">HA</b>' : '') +
+      (chartType() === 'ha' ? '<b title="Heiken Ashi OHLC">HA</b>' : '') +
       '<span><span class="k">O</span>' + priceText(b[1]) + '</span><span><span class="k">H</span>' + priceText(b[2]) + '</span>' +
       '<span><span class="k">L</span>' + priceText(b[3]) + '</span><span><span class="k">C</span>' + priceText(b[4]) + '</span></div>';
     const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
@@ -886,7 +899,7 @@ function chartRequest(url,options={}){
   function sliceSeries(s, tf) {
     const N = NTF[tf] || 52;
     const x = s[tf];
-    const key = state.type === 'ha' ? 'h' : 'c';
+    const key = chartType() === 'ha' ? 'h' : 'c';
     const rc = x.c.map(q => q[4]);
     const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));
     const e = {};
@@ -898,7 +911,7 @@ function chartRequest(url,options={}){
       rl: (x.rail || []).slice(-N),
       pc: pcAll.slice(-N),
       ad: x.a.slice(-N),
-      ib: (x[state.type === 'ha' ? 'ibh' : 'ib'] || '').slice(-N),
+      ib: (x[chartType() === 'ha' ? 'ibh' : 'ib'] || '').slice(-N),
       vs: (x.vs[state.vl] || x.vs['20'] || []).slice(-N),
       hd: x.hd.slice(-N),
       hs: x.hs.slice(-N),
@@ -914,7 +927,7 @@ function chartRequest(url,options={}){
   function setOverlay(series, points) {
     if (points.length) populated.add(series);
     else if (!populated.delete(series)) return;
-    series.setData(points);
+    replaySeries(series,points,!!replay);
   }
 
   function drawPivotsAndAvwap(c, s) {
@@ -930,9 +943,10 @@ function chartRequest(url,options={}){
     }
     const lc = s.D.c[s.D.c.length - 1][4];
     const rows = [];
-    pvOf(s.tv).forEach(p => {
+    const marks = replay?.marks[s.tv];
+    (marks ? marks.pivots.filter(p => pivotAvailable(p,s)) : pvOf(s.tv)).forEach(p => {
       c.pvl.push(p.lv);
-      const e = pvEnd(p.tf, p.d);
+      const e = p.until || pvEnd(p.tf, p.d);
       let k = -1;
       for (let j = c.bars.length - 1; j >= 0; j--) if (c.bars[j][0] <= e) { k = j; break; }
       rows.push({ lv: p.lv, k, color: lc > p.lv ? PV_UP : PV_WAIT });
@@ -942,25 +956,34 @@ function chartRequest(url,options={}){
       c.pvl.push(s.ath);
       c.pls.push(c.candle.createPriceLine({ price: s.ath, color: ATH_COL, lineWidth: ATH_WIDTH, lineStyle: ATH_STYLE, axisLabelVisible: false, title: '' }));
     }
-    const list = state.av ? avOf(s.tv).slice(0, AV_MAX) : [];
+    const list = marks ? marks.av : state.av ? avOf(s.tv).slice(0, AV_MAX) : [];
     const tf = tfOf(c), have = new Set(c.bars.map(b => b[0]));
     c.avS.forEach((ser, k) => {
       const a = list[k], key = a ? a.tv + '|' + a.d : '';
-      if (a && s.av && s.av[a.d] && !avc[key]) avc[key] = s.av[a.d];
-      const avRows = a ? avc[key] : null;
-      if (a && !avRows && !avPend.has(key)) {
+      // Replay series must never read or populate the live chart cache.
+      if (!marks && a && s.av?.[a.d] && !avc[key]) avc[key] = s.av[a.d];
+      const avRows = a && (marks ? s.av?.[a.d] : avc[key]);
+      if (!marks && a && !avRows && !avPend.has(key)) {
         avPend.add(key);
         fetchAv(a.tv, 'D', a.d, 'day').then(() => renderVisible()).catch(() => {}).finally(() => avPend.delete(key));
       }
       const pts = avRows ? (avRows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] })) : [];
+      // Show even a single developing bar. Use purple for practice anchors.
+      const style = (a?.local ? 'practice' : 'saved') + (pts.length === 1 ? '-point' : '');
+      c.avStyles ??= [];
+      if (c.avStyles[k] !== style) {
+        ser.applyOptions({color:a?.local ? '#8336be' : AV_COL, lineWidth:a?.local ? 2 : AV_WIDTH,
+          pointMarkersVisible:pts.length===1, pointMarkersRadius:2.5});
+        c.avStyles[k] = style;
+      }
       setOverlay(ser, pts);
       pts.forEach(p => c.pvl.push(p.value));
     });
 
     // Automatic dashed Swing-High AVWAP preview (skip if AVWAP toggle is off OR saved AVWAP already exists on same anchor day)
-    const alreadySavedAv = s.preview_av && list.some(a => a.d === s.preview_av.d);
-    if (state.av && s.preview_av && s.preview_av.rows && !alreadySavedAv) {
-      const pPts = (s.preview_av.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
+    const preview = marks ? {d:marks.preview,rows:s.av?.[marks.preview]} : s.preview_av;
+    if (state.av && preview?.rows && !list.some(a => a.d === preview.d)) {
+      const pPts = (preview.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
       setOverlay(c.prevAvS, pPts);
       pPts.forEach(p => c.pvl.push(p.value));
     } else {
@@ -1028,7 +1051,7 @@ function chartRequest(url,options={}){
     const tf = tfOf(c);
     const d = sliceSeries(s, tf);
     c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
-    const last = d.b.length - 1, isLn = state.type === 'l';
+    const last = d.b.length - 1, isLn = chartType() === 'l';
     const precision = s.last > 0 && s.last < 1 ? 4 : 2;
     if (c.precision !== precision) {
       const priceFormat = {type: 'price', precision, minMove: 10 ** -precision};
@@ -1036,7 +1059,7 @@ function chartRequest(url,options={}){
       c.precision = precision;
     }
 
-    c.candle.setData(d.b.map((r, k) => {
+    setOverlay(c.candle, d.b.map((r, k) => {
       const p = { time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] };
       if (isLn) { p.color = CLEAR; p.borderColor = CLEAR; p.wickColor = CLEAR; return p; }
       if (state.ib && d.ib[k] === '1') {
@@ -1052,7 +1075,7 @@ function chartRequest(url,options={}){
       c.lineMode = isLn;
     }
 
-    c.vol.setData(d.b.map((r, k) => {
+    setOverlay(c.vol, d.b.map((r, k) => {
       const v = d.v[k], m = d.vs[k], up = r[4] >= r[1];
       let col = up ? UPV : DOWNV;
       if (m && state.vc) {
@@ -1065,7 +1088,7 @@ function chartRequest(url,options={}){
     EMAS.forEach((n, k) => setOverlay(c.emaS[k], state.ema[n] ? d.b.map((r, j) => (d.e[n][j] == null ? { time: r[0] } : { time: r[0], value: d.e[n][j] })) : []));
 
     if (c.rs) {
-      c.rs.line.setData(d.b.map((row, j) => {
+      setOverlay(c.rs.line, d.b.map((row, j) => {
         const v = d.r[j]; if (v == null) return { time: row[0] };
         const ref = d.r[j + 1] == null ? v : d.r[j + 1];
         return { time: row[0], value: v, color: ref > 0 ? LIME : RSIRED };
@@ -1073,9 +1096,9 @@ function chartRequest(url,options={}){
       setOverlay(c.rs.rail, d.rl.length ? d.b.map((row, j) => ({ time: row[0], value: 1, color: RAILC[d.rl[j]] })) : []);
     }
     if (c.hd) {
-      c.hd.line.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
-      c.hd.sma.setData(d.b.map((r, j) => (d.hs[j] == null ? { time: r[0] } : { time: r[0], value: d.hs[j] })));
-      c.hd.zero.setData(d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: 0, color: d.hd[j] > 0 ? HD_ZERO_UP : HD_ZERO_DN })));
+      setOverlay(c.hd.line, d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: d.hd[j] })));
+      setOverlay(c.hd.sma, d.b.map((r, j) => (d.hs[j] == null ? { time: r[0] } : { time: r[0], value: d.hs[j] })));
+      setOverlay(c.hd.zero, d.b.map((r, j) => (d.hd[j] == null ? { time: r[0] } : { time: r[0], value: 0, color: d.hd[j] > 0 ? HD_ZERO_UP : HD_ZERO_DN })));
       if (c.hd.prim) c.hd.prim.setRows(d.b.map((r, j) => ({ t: r[0], a: d.hd[j], b: d.hs[j] })).filter(q => q.a != null && q.b != null));
     }
 
@@ -1174,7 +1197,314 @@ function chartRequest(url,options={}){
   // Holding an arrow can move faster than a cold SQLite read. Allow a single
   // visible-page job and drop superseded destinations before issuing more.
   let foreground = null;
+  // Historical charts live only inside this dialog. The saved query and page
+  // stay untouched even if none of these names would pass on the chosen day.
+  const rpDialog = $('grid-replay');
+  $('rp-type').innerHTML = $('g-type').innerHTML;
+  $('rp-tf').innerHTML = $('g-tf').innerHTML;
+  function replayDisplay() {
+    $('rp-tf').hidden = !!replay.focus;
+    for (const key of ['type','tf']) {
+      for (const button of $('rp-'+key).children) {
+        const on = button.dataset[key] === replay[key];
+        button.classList.toggle('on',on);
+        button.setAttribute('aria-pressed',on);
+      }
+    }
+  }
+  function changeReplayDisplay(key, value) {
+    if (!value || replay[key]===value || (key==='tf' && replay.focus)) return;
+    replay[key]=value;
+    replayDisplay();
+    if (replay.frame) paintReplay();
+  }
+  $('rp-type').onclick = e => changeReplayDisplay('type',e.target.dataset.type);
+  $('rp-tf').onclick = e => changeReplayDisplay('tf',e.target.dataset.tf);
+  function replayAnchors(r) {
+    return Object.fromEntries(r.symbols.map(tv=>{
+      const {av,preview}=r.marks[tv];
+      return [tv,[...new Set([...av.map(a=>a.d),preview].filter(Boolean))]];
+    }));
+  }
+  function pivotAvailable(p,s) {
+    if (p.until) return p.until<=s.last_day;
+    if (p.d>s.last_day) return false;
+    // A W/M/Q pivot is stored against the first day of its candle. Keep
+    // the closing price hidden while that candle is still developing.
+    const bar=s[p.tf];
+    return !bar.f || bar.c.at(-1)[0]!==p.d || p.created<=s.last_day;
+  }
+  function replayHint() {
+    $('rp-tip').textContent = replay.drawing ? 'Click a bar for AVWAP or pivot · Draw again to cancel' :
+      'Fixed selection · P or Alt+click to draw' + (replay.focus ? ' · D / W / M / Q' : ' · Double-click for Focus');
+  }
+  function setDrawing(on) {
+    replay.drawing=on;
+    $('rp-draw').setAttribute('aria-pressed',on);
+    replayHint();
+  }
+  $('rp-draw').onclick=()=>{
+    if (!replay.frame || replay.busy) return;
+    pauseReplay();
+    setDrawing(!replay.drawing);
+  };
+  function openReplayTools(c,index) {
+    const r=replay, s=c.sym, tf=tfOf(c), bar=c.bars[index], tools=$('rp-tools');
+    if (!s || !bar || !r.frame || r.busy || tools.open) return;
+    pauseReplay();
+    setDrawing(false);
+    const d=bar[0], price=s[tf].c.find(row=>row[0]===d)?.[4], marks=r.marks[s.tv];
+    if (!Number.isFinite(price))return;
+    const rows=(arr,kind)=>arr.map((m,i)=>{
+      const pivot=kind==='pivots';
+      if (pivot ? !pivotAvailable(m,s) : m.d>s.last_day) return '';
+      const title=pivot ? 'Pivot · '+TFNAME[m.tf]+' · '+m.d+' · '+priceText(m.lv) :
+        'AVWAP · '+m.d+' · '+(s.av?.[m.d]?.D?.at(-1)?.[1] != null ? priceText(s.av[m.d].D.at(-1)[1]) : 'No volume');
+      return '<div class="rp-mark"><span>'+esc(title)+'</span><button class="btn btn-sm" data-kind="'+kind+'" data-index="'+i+'">'+(m.local?'Remove':'Hide')+'</button></div>';
+    }).join('');
+    const addAv = s.k==='idx' ? '' : tf==='D' ?
+      '<button class="btn btn-primary" data-anchor="day">AVWAP from this day</button>' :
+      '<button class="btn btn-primary" data-anchor="hi">AVWAP from high day</button><button class="btn" data-anchor="lo">From low day</button>';
+    tools.innerHTML='<div class="rp-mark"><b>'+esc(s.s)+' · '+TFNAME[tf]+' · '+d+'</b><button class="btn btn-sm" data-close>Close</button></div>'+
+      '<p>Through '+s.last_day+' · Changes last until you exit replay.</p>'+
+      '<div class="rp-choices">'+addAv+'<button class="btn" data-pivot>Pivot at real close '+priceText(price)+'</button></div>'+
+      rows(marks.av,'av')+rows(marks.pivots,'pivots')+
+      '<div class="rp-mark"><span id="rp-error" role="status"></span><button class="btn btn-sm" data-reset>Restore saved lines</button></div>';
+    tools.showModal();
+    const error=$('rp-error');
+    const finish=()=>{
+      tools.close();
+      r.cache.clear();
+      paintReplay();
+    };
+    tools.onclick=async e=>{
+      const button=e.target.closest('button');
+      if (!button)return;
+      const action=button.dataset;
+      if ('close' in action) return tools.close();
+      if ('reset' in action){
+        marks.av=avOf(s.tv);
+        marks.pivots=pvOf(s.tv);
+        tools.close();r.cache.clear();
+        seekReplay(r.index);
+        return;
+      }
+      if (action.kind) {
+        marks[action.kind].splice(+action.index,1);
+        return finish();
+      }
+      if ('pivot' in action) {
+        if(marks.pivots.some(p=>p.tf===tf && p.d===d && p.lv===price))return error.textContent='Pivot already placed.';
+        if(marks.pivots.length>=3)return error.textContent='Three pivots in use. Hide one first.';
+        const until=d===s[tf].c.at(-1)[0]?s.last_day:null;
+        marks.pivots.push({d,tf,lv:price,until,local:true});
+        return finish();
+      }
+      if(!action.anchor)return;
+      if(marks.av.length>=AV_MAX)return error.textContent='Three AVWAPs in use. Hide one first.';
+      tools.querySelectorAll('button:not([data-close])').forEach(b=>b.disabled=true);
+      error.textContent='Calculating…';
+      try {
+        const url=new URLSearchParams({tv:s.tv,tf,d,how:action.anchor,through:s.last_day});
+        const response=await fetch('/api/avwap?'+url);
+        if(!response.ok)throw Error('No anchor on this bar.');
+        const anchor=await response.json();
+        if(!tools.open || !button.isConnected || r!==replay)return;
+        if(!anchor.rows.D?.length)throw Error('No trading volume since that anchor.');
+        if(marks.av.some(a=>a.d===anchor.d))throw Error('AVWAP already placed.');
+        // Freeze the resolved day, even when the rest of the week changes.
+        marks.av.push({d:anchor.d,local:true});
+        s.av ??= {};
+        s.av[anchor.d]=anchor.rows;
+        finish();
+      } catch(err) {
+        if(button.isConnected){
+          error.textContent=err.message;
+          tools.querySelectorAll('button').forEach(b=>b.disabled=false);
+        }
+      }
+    };
+  }
+  function replayNote(stock) {
+    if (!stock || stock.k==='idx' || replay.busy) return;
+    pauseReplay();
+    lab.note(stock,{replay:true});
+  }
+  function paintReplay() {
+    const r = replay;
+    if (r.layoutFocus !== r.focus) {
+      r.layoutFocus = r.focus;
+      applyLayout();
+      replayDisplay();
+    }
+    for (let i = 0; i < MAXC; ++i) {
+      const tv = i < PER && (r.focus || r.symbols[i]);
+      const chart = tv && r.frame.charts[tv], c = cells[i];
+      if (tv && !chart) c.cell.dataset.unpriced = tv + ' · No prices by this date';
+      else delete c.cell.dataset.unpriced;
+      if (i < PER) renderCell(c, chart || null);
+    }
+    $('rp-title').textContent = r.focus ? 'Focus replay' : 'Grid replay';
+    $('rp-grid').hidden = !r.focus || !!state.focus;
+    replayHint();
+    $('rp-status').textContent = r.frame.day + ' · ' + (r.days.length - 1 - r.days.indexOf(r.frame.day)) + ' sessions to latest';
+    $('replay-stage').classList.remove('initial');
+  }
+  function replayFocus(tv) {
+    if (!replay.frame || state.focus || replay.busy) return;
+    replay.focus = replay.focus ? null : tv;
+    paintReplay();
+  }
+  function pauseReplay() {
+    clearTimeout(replay.timer);
+    replay.playing = false;
+    $('rp-play').textContent = 'Play';
+  }
+  // Fetch one frame ahead during playback. A cancelled step may populate
+  // the bounded cache, but only the active request can change the screen.
+  function replayFrame(r,day) {
+    if (r.cache.has(day)) return r.cache.get(day);
+    const job = chartRequest('/api/grid-replay', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({symbols:r.symbols,day,anchors:replayAnchors(r)})
+    }).then(async response => {
+      const frame = await response.json();
+      if (!response.ok) throw Error(frame.error || 'Replay unavailable');
+      return frame;
+    });
+    if (day) {
+      r.cache.set(day,job);
+      if (r.cache.size > 8) r.cache.delete(r.cache.keys().next().value);
+      job.catch(() => { if (r.cache.get(day)===job) r.cache.delete(day); });
+    }
+    return job;
+  }
+  function scheduleStep() {
+    const r = replay;
+    if (!r.playing || r.busy) return;
+    if (r.index >= r.days.length - 1) return pauseReplay();
+    replayFrame(r,r.days[r.index+1]);
+    r.timer = setTimeout(() => seekReplay(r.index + 1, true), 450);
+  }
+  function playReplay() {
+    if (replay.playing) return pauseReplay();
+    setDrawing(false);
+    replay.playing = true;
+    $('rp-play').textContent = 'Pause';
+    scheduleStep();
+  }
+  function seekReplay(index, automatic = false, debounce = false) {
+    const r = replay;
+    if (!automatic) pauseReplay();
+    clearTimeout(r.debounce);
+    index = Math.max(0, Math.min(r.days.length - 1, index));
+    r.index = index;
+    if (!automatic) {
+      $('rp-seek').value = index;
+      $('rp-date').value = r.days[index] || '';
+    }
+    $('rp-prev').disabled = !index;
+    $('rp-next').disabled = $('rp-end').disabled = $('rp-play').disabled = index >= r.days.length - 1;
+    if (!automatic) {
+      $('rp-status').textContent = r.frame ? 'Showing '+r.frame.day+' · Loading '+r.days[index] : 'Loading session…';
+    }
+    r.busy = true;
+    const ticket = ++r.ticket;
+    r.debounce = setTimeout(async () => {
+      const day = r.days[index];
+      try {
+        const frame = await replayFrame(r,day);
+        if (r !== replay || ticket !== r.ticket) return;
+        if (!r.days.length) {
+          r.days = frame.dates;
+          $('rp-seek').max = r.days.length-1;
+          $('rp-date').min = r.days[0];
+          $('rp-date').max = r.days.at(-1);
+          $('rp-date').disabled = $('rp-seek').disabled = false;
+          r.cache.set(frame.day, frame);
+          return seekReplay(r.days.indexOf(frame.day));
+        }
+        r.frame = frame;
+        $('rp-seek').value = r.index;
+        $('rp-date').value = frame.day;
+        paintReplay();
+        r.busy = false;
+        scheduleStep();
+      } catch (error) {
+        if (r !== replay || ticket !== r.ticket) return;
+        pauseReplay();
+        r.busy = false;
+        if (r.frame) {
+          r.index = r.days.indexOf(r.frame.day);
+          $('rp-date').value = r.frame.day;
+          $('rp-seek').value = r.index;
+          $('rp-prev').disabled = !r.index;
+          $('rp-next').disabled = $('rp-end').disabled = $('rp-play').disabled = r.index===r.days.length-1;
+        }
+        $('rp-status').textContent = 'Could not load this date. ' + error.message;
+      }
+    }, debounce ? 95 : 0);
+  }
+  $('b-replay').onclick = () => {
+    if (gridBusy() || $('sync-dot').classList.contains('busy')) return toast('Let Chartview finish loading first.');
+    const symbols = state.focus ? [state.focus] : curSyms.slice(state.page*PER,(state.page+1)*PER);
+    if (!symbols.length) return toast('Open a page of charts first.');
+    closePops();
+    const marks = Object.fromEntries(symbols.map(tv=>[tv,{
+      av:avOf(tv), pivots:pvOf(tv),
+      preview:state.av ? chartCache.get(chartCacheKey(tv))?.preview_av?.d : null
+    }]));
+    replay = {symbols, marks, focus:state.focus, type:state.type, tf:state.tf, days:[], ticket:0, cache:new Map()};
+    $('rp-draw').setAttribute('aria-pressed','false');
+    replayDisplay();
+    $('replay-stage').classList.add('initial');
+    $('rp-date').disabled = $('rp-seek').disabled = true;
+    $('rp-date').value = '';
+    $('rp-grid').hidden = true;
+    $('rp-title').textContent = 'Replay';
+    $('rp-tip').textContent = '';
+    $('replay-stage').append(gridEl);
+    rpDialog.showModal();
+    $('rp-exit').focus();
+    seekReplay(0);
+  };
+  $('rp-grid').onclick = () => replayFocus(null);
+  $('rp-prev').onclick = () => seekReplay(replay.index - 1);
+  $('rp-next').onclick = () => seekReplay(replay.index + 1);
+  $('rp-play').onclick = playReplay;
+  $('rp-end').onclick = () => seekReplay(replay.days.length-1);
+  $('rp-seek').oninput = e => seekReplay(+e.target.value, false, true);
+  $('rp-date').onchange = e => {
+    if (e.target.value) seekReplay(replay.days.findLastIndex(d => d <= e.target.value));
+  };
+  $('rp-exit').onclick = () => rpDialog.close();
+  rpDialog.onclose = () => {
+    pauseReplay();
+    clearTimeout(replay.debounce);
+    replay = null;
+    cells.forEach(c => delete c.cell.dataset.unpriced);
+    $('wrap').prepend(gridEl);
+    renderVisible();
+  };
+  function replayKeys(e) {
+    if ($('rp-tools').open) return;
+    if (!replay.frame || e.target === $('rp-date') || $('write-note').open || e.ctrlKey || e.altKey || e.metaKey) return;
+    const key=e.key.toLowerCase();
+    if (key==='p') return hov?.sym ? openReplayTools(hov,hov.hi) : $('rp-draw').click();
+    if (key==='k') return replayNote((replay.focus ? cells[0] : hov)?.sym);
+    if (['d','w','m','q'].includes(key)) return changeReplayDisplay('tf',key.toUpperCase());
+    if (['c','h','l'].includes(key)) return changeReplayDisplay('type',key==='h'?'ha':key);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      seekReplay(replay.index + (e.key === 'ArrowRight' ? 1 : -1), false, e.repeat);
+    } else if (e.key === ' ') {
+      e.preventDefault();
+      if (!e.repeat) playReplay();
+    }
+  }
+
   async function renderVisible() {
+    if (replay) return;
     ++prefetchSeq;
     const seq = ++renderSeq;
     applyLayout();
@@ -1234,6 +1564,7 @@ function chartRequest(url,options={}){
   }
 
   async function runQuery(keepPage = false) {
+    if (replay) return;
     const seq = ++querySeq, setup = setupKey();
     ++renderSeq; ++prefetchSeq;
     loadingPage = false; loadingQuery = true; showLoading();
@@ -1291,46 +1622,29 @@ function chartRequest(url,options={}){
   // =========================================================================
   // TAB 2: OVERVIEW / MARKET PULSE
   // =========================================================================
+  const pulse = window.createPulse($, (symbols, title) => lab.charts(symbols.map(tv=>({tv})),null,title));
+  let overviewSeq = 0;
   async function loadOverview() {
-    $('ov-sub').textContent = 'Updating breadth and rotation...';
+    const seq = ++overviewSeq;
+    $('ov-sub').textContent = 'Updating market breadth…';
     const r = await chartRequest('/api/overview');
-    if (!r.ok) return;
+    if (seq !== overviewSeq || !r.ok) return;
     const d = await r.json();
+    if (seq !== overviewSeq) return;
     if (!d.total) {
       $('ov-sub').textContent = 'No cached stocks yet. Run Sync EOD.';
       return;
     }
-    const b = d.breadth;
-    $('ov-sub').textContent = d.total.toLocaleString('en-US') + ' stocks  /  ' + (d.source || 'Cached universe') + '  /  ' + (d.asof || '-');
-
-    const splitBar = (up, down) => up + down ? '<div class="kpi-bar split"><div style="width:' + (100*up/(up+down)) + '%"></div></div>' : '';
-    const kpiCard = (label, val, sub, pctBar = null) =>
-      '<div class="kpi-card"><div class="kpi-label">' + label + '</div><div class="kpi-val">' + val + '</div>' +
-      '<div class="kpi-sub">' + sub + '</div>' +
-      (typeof pctBar === 'string' ? pctBar : pctBar != null ? '<div class="kpi-bar"><div style="width:' + Math.min(100, Math.max(0, pctBar)) + '%"></div></div>' : '') + '</div>';
-
-    $('ov-kpis').innerHTML =
-      kpiCard('Above 10D / 20D EMA', b.e10 + '% / ' + b.e20 + '%', 'Short term (bar shows 20D)', b.e20) +
-      kpiCard('Above 50D EMA', b.e50 + '%', 'Intermediate trend breadth', b.e50) +
-      kpiCard('Above 200D EMA', b.e200 + '%', 'Long-term trend', b.e200) +
-      kpiCard('Above 10W EMA', b.w10 + '%', 'Weekly trend', b.w10) +
-      kpiCard('Advance / Decline', '<span class="up">' + b.adv + '</span> / <span class="down">' + b.dec + '</span>', 'Latest session', splitBar(b.adv,b.dec)) +
-      kpiCard('52-Week Highs / Lows', '<span class="up">' + b.hi52 + '</span> / <span class="down">' + b.lo52 + '</span>', '252 trading days', splitBar(b.hi52,b.lo52));
-
-    // Top rotating sectors
-    if (d.rrg_bench_label) $('ov-sec-title').textContent = 'Leading & improving · Weekly vs ' + d.rrg_bench_label;
-    const secs = d.top_sectors || [];
-    $('ov-sectors').innerHTML = secs.length
-      ? '<table class="data-table"><thead><tr><th>Group</th><th>Quadrant</th><th>1W %</th><th>1M %</th><th>&gt;10W</th><th>Charts</th></tr></thead><tbody>' +
-        secs.map(s =>
-          '<tr><td><button class="stock-link" data-spotlight="'+esc(s.tv)+'" title="Spotlight this group in weekly Rotation">' + esc(s.name) + '</button> <span class="muted">(' + s.n + ') · '+groupSource(s.g)+'</span></td>' +
-          '<td><span class="q-badge q-' + s.quad + '">' + s.quad + '</span></td>' +
-          '<td class="' + ((s.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(s.p1w) + '</td>' +
-          '<td class="' + ((s.p1m || 0) >= 0 ? 'up' : 'down') + '">' + fpct(s.p1m) + '</td>' +
-          '<td>' + fraction(...s.br) + '</td>' +
-          '<td><button class="btn btn-sm" title="View members in weekly Rotation" data-open-rrg="' + esc(s.tv) + '">RRG</button> <button class="btn btn-sm btn-primary" data-open-group="' + esc(s.tv) + '" data-gtype="' + esc(s.g) + '" data-glist="' + esc(s.list) + '">Charts</button></td></tr>'
-        ).join('') + '</tbody></table>'
-      : '<div class="muted">Add IDX lists in data/lists or industries.xlsx in data/ to track sector rotation.</div>';
+    $('ov-sub').textContent = d.total.toLocaleString('en-US') + ' stocks in the current universe · ' + (d.asof || '');
+    pulse.start(d.breadth, d.priced);
+    chartRequest('/api/breadth').then(r => {
+      if (!r.ok) throw Error();
+      return r.json();
+    }).then(data => {
+      if (seq === overviewSeq) pulse.show(data);
+    }).catch(() => {
+      if (seq === overviewSeq) pulse.error();
+    });
 
     // Setup summary cards
     const cards = d.setups || [];
@@ -1352,29 +1666,8 @@ function chartRequest(url,options={}){
 
 
   $('b-ov-open-charts').onclick = () => { state.focus = null; state.view = 'list'; switchTab('chartview'); runQuery(false); };
-  // Overview ranks the weekly custom universe, independent of the last Rotation tab.
   const groupSource=g=>g==='idx'?'My IDX':g==='ind'?'Industry':'Market';
-  function overviewRotation(tv='') {
-    state.rrgGroup='all';
-    state.rrgTf='W';
-    state.rrgParent='';
-    state.rrgQuad='all';
-    state.rrgBench='auto';
-    $('rrg-search').value='';
-    rrgFocus.clear();
-    if(tv)rrgFocus.add(tv);
-    switchTab('rrg');
-  }
-  $('b-ov-to-rrg').onclick = () => overviewRotation();
   $('b-ov-to-setups').onclick = () => switchTab('setups');
-  $('ov-sectors').addEventListener('click', e => {
-    const group=e.target.closest('[data-spotlight]');
-    if(group){overviewRotation(group.dataset.spotlight);return;}
-    const rb = e.target.closest('[data-open-rrg]');
-    if (rb) { state.rrgTf='W';state.rrgGroup='all';openParentInRrg(rb.dataset.openRrg);return; }
-    const b = e.target.closest('[data-open-group]'); if (!b) return;
-    openGroupInChartView(b.dataset.openGroup, b.dataset.gtype, b.dataset.glist);
-  });
   $('ov-setups').addEventListener('click', e => {
     const c = e.target.closest('[data-goto-setup]'); if (!c) return;
     if (!c.querySelector('.setup-name:enabled')) return;
@@ -2426,6 +2719,7 @@ function chartRequest(url,options={}){
         '<td class="' + ((r.dist || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.dist) + '</td>' +
         '<td class="muted">' + esc(r.note) + '</td>' +
         '<td>' +
+          '<button class="btn btn-sm sc-note" data-sc-note="'+esc(r.tv)+'" title="Record in Journal (K)" aria-label="Record '+esc(r.s)+' in Journal">'+icon('book')+'</button> '+
           '<button class="btn btn-sm" data-sc-flag="' + esc(r.tv) + '" title="Toggle Flag">' + (fl ? cap(fl) : 'Flag') + '</button> ' +
           (r.dismissed
             ? '<button class="btn btn-sm" data-sc-restore="' + esc(r.tv) + '">Restore</button>'
@@ -2502,6 +2796,8 @@ function chartRequest(url,options={}){
       else await openResults(ch.dataset.scChart);
       return;
     }
+    const note = e.target.closest('[data-sc-note]');
+    if (note) return lab.note({tv:note.dataset.scNote},{asOf:META.asof});
     const fl = e.target.closest('[data-sc-flag]');
     if (fl) {
       const tv = fl.dataset.scFlag;
@@ -3061,29 +3357,65 @@ function chartRequest(url,options={}){
     const baskets=rows(true);
     return rows(false)+(baskets?'<details><summary>Custom index lists ('+wls.filter(isBasket).length+')</summary>'+baskets+'</details>':'');
   }
-  function openWlPop(anchor, cellIdx) {
-    const c = cells[cellIdx]; if (!c || !c.sym) return;
-    const tv = c.sym.tv;
+  function stockMark(tv) {
+    return flags[tv] ? flagSvg(flags[tv]) : '';
+  }
+  function refreshStock(tv) {
+    cells.forEach(c => { if (c.sym?.tv === tv) paintHead(c); });
+    document.querySelectorAll('.mx-stock .mx-tile').forEach(el => {
+      if (el.dataset.instrument === tv) el.nextElementSibling.innerHTML = stockMark(tv);
+    });
+    updateToolbarUI();
+  }
+  function stockMenu(anchor,tv,day) {
+    closePops();
+    openWlPop(anchor,null,tv);
+    const record = document.createElement('button');
+    record.className='btn btn-sm';
+    record.textContent='Record in Journal · '+day;
+    record.onclick=()=>{
+      closePops();
+      lab.note({tv},{asOf:day,replay:day<META.asof});
+    };
+    $('wlp').querySelector('.mx-palette').after(record);
+  }
+  function openWlPop(anchor, cellIdx, matrixTv) {
+    const tv = matrixTv || cells[cellIdx]?.sym?.tv;
+    if (!tv) return;
     togglePop(anchor, 'wlp', p => {
-      p.dataset.cell = cellIdx;
-      p.innerHTML = '<div class="pop-h">' + esc(c.sym.s) + ' in watchlists</div>' +
+      p.dataset.tv = tv;
+      p.dataset.matrix = matrixTv ? '1' : '';
+      const palette = matrixTv ? '<div class="mx-palette pop-pal">' +
+        FC.map(color=>'<button class="swatch" data-color="'+color+'" aria-label="Flag '+color+'" title="'+cap(color)+'" style="background:'+FHEX[color]+'">'+(flags[tv]===color?'✓':'')+'</button>').join('')+
+        '<button class="btn btn-sm" data-color="">Clear flag</button></div><hr>' : '';
+      p.innerHTML = '<div class="pop-h">' + esc(tv.split(':').at(-1)) + (matrixTv ? ' · Flag or watchlist' : ' in watchlists') + '</div>' + palette +
         watchChoices(tv) +
         '<hr><div class="pop-item" data-new="1" style="color:var(--accent);font-weight:600">+ New watchlist with this stock</div>';
     });
   }
   $('wlp').addEventListener('click', e => {
     e.stopPropagation();
-    const c = cells[+$('wlp').dataset.cell]; if (!c || !c.sym) return;
-    const tv = c.sym.tv;
+    const {tv,matrix} = $('wlp').dataset;
+    if (!tv) return;
+    const name = tv.split(':').at(-1);
+    const swatch = e.target.closest('[data-color]');
+    if (swatch && matrix) {
+      const color = swatch.dataset.color;
+      if (color) { flags[tv] = color; state.dc = color; saveState(); }
+      else delete flags[tv];
+      saveFlags();refreshStock(tv);closePops();
+      toast(name + (color ? ' flagged ' + color : ' unflagged'));
+      return;
+    }
     if (e.target.closest('[data-new]')) {
       closePops();
       openModal({
-        title: 'New Watchlist', desc: 'Adds ' + c.sym.s + ' to the new watchlist.', okText: 'Create',
+        title: 'New Watchlist', desc: 'Adds ' + name + ' to the new watchlist.', okText: 'Create',
         onOk: name => {
           const clean = name.trim().slice(0, 40);
           if (!clean || wls.some(l => l.name.toLowerCase() === clean.toLowerCase())) { toast('Invalid or duplicate name'); return; }
-          wls.push({ name: clean, symbols: [tv] }); saveWls(); paintHead(c); updateToolbarUI();
-          toast(c.sym.s + ' added to "' + clean + '"');
+          wls.push({ name: clean, symbols: [tv] }); saveWls(); refreshStock(tv);
+          toast(tv.split(':').at(-1) + ' added to "' + clean + '"');
         }
       });
       return;
@@ -3092,8 +3424,8 @@ function chartRequest(url,options={}){
     const l = wls[+cb.dataset.k], at = l.symbols.indexOf(tv);
     if (cb.checked && at < 0) l.symbols.push(tv);
     else if (!cb.checked && at >= 0) l.symbols.splice(at, 1);
-    saveWls(); paintHead(c); updateToolbarUI();
-    if (state.view === 'wl' && l.name === state.wl && !cb.checked) { closePops(); runQuery(true); }
+    saveWls(); refreshStock(tv);
+    if (!matrix && state.view === 'wl' && l.name === state.wl && !cb.checked) { closePops(); runQuery(true); }
   });
 
   // Alerts Popover
@@ -3275,7 +3607,12 @@ function chartRequest(url,options={}){
   // Grid Click & Contextmenu
   gridEl.addEventListener('click', async e => {
     const note = e.target.closest('.cv-note');
-    if (note) { if (!gridBusy()) lab.note(cells[+note.dataset.cell].sym); return; }
+    if (note) {
+      const stock = cells[+note.dataset.cell].sym;
+      if (replay) replayNote(stock);
+      else if (!gridBusy()) lab.note(stock);
+      return;
+    }
     const dx = e.target.closest('[data-cv-dis]');
     if (dx) {
       e.stopPropagation();
@@ -3548,6 +3885,8 @@ function chartRequest(url,options={}){
 
   // Keyboard Shortcuts (all v11.1 shortcuts preserved)
   document.addEventListener('keydown', e => {
+    if (replay) return replayKeys(e);
+    if ($('wlp').style.display === 'block' && e.key==='Escape') { closePops();return; }
     if($('watch-import').open)return;
     if ($('company').open || $('alert-history').open || $('pockets').open || $('study').open || $('write-note').open || $('shortcuts').open || $('modal-bg').style.display !== 'none') return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -3564,6 +3903,11 @@ function chartRequest(url,options={}){
         e.preventDefault();
         const i=rows.findIndex(r=>r.dataset.setupTv===setupCursor),d=k==='ArrowDown'?1:-1;
         markSetup(rows[i<0?(d>0?0:rows.length-1):Math.max(0,Math.min(rows.length-1,i+d))],true);
+        return;
+      }
+      if(k.toLowerCase()==='k'){
+        const row=e.target.closest('[data-setup-tv]') || body.querySelector('tr:hover');
+        if(row){e.preventDefault();row.querySelector('[data-sc-note]').click();}
         return;
       }
       if(k==='Enter' && e.target.matches('tr[data-setup-tv]')){
@@ -3818,7 +4162,7 @@ function chartRequest(url,options={}){
 
   let gridBase=[], queue = {symbols:[], patterns:{}};
   const markets=window.createMarkets({
-    stockLabel,
+    stockLabel,stockMenu,stockMark,
     $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
     context:()=>({meta:META,tab:state.tab,setupMiniTf:state.setupMiniTf}),
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},

@@ -46,9 +46,39 @@ Every eligible stock keeps its [TradingView sector and industry](https://www.tra
 
 The US screen uses the TradingView scanner. Stock and US index history use Yahoo Finance. External endpoints, coverage and availability can change. Check prices and corporate actions independently. Alerts run on price checks only.
 
+## Replaying a page of charts
+
+Use **Charts → Replay** on a grid or in Focus. Replay starts about three trading months back. Choose a date or drag the slider, then use **Play**, **Space** or the arrow keys. Non-trading dates use the preceding available session. Double-click a grid chart to follow it on daily, weekly, monthly and quarterly panels. **Esc** restores the original page.
+
+Use **C** for candles, **H** for Heikin Ashi and **L** for a closing-price line. Grid replay also supports **D**, **W**, **M** and **Q**. Changing these controls keeps the replay date and leaves your usual chart settings alone.
+
+The selection stays fixed. Each frame uses stored prices through the selected session, including the developing week, month and quarter. Names with no history yet keep an empty slot. Earlier dates do not rerun filters or establish whether a stock qualified for a setup back then.
+
+Saved pivots and AVWAPs follow the stock into replay. Use **Draw** and click a candle, **Alt+click** it, or hover and press **P**. Set a pivot at the real close or anchor VWAP to a day. On W/M/Q, choose the high or low day within the selected bar through the replay date. This fixes the anchor date even if a later session makes a new extreme. Each AVWAP uses daily OHLC4 weighted by volume through the displayed session.
+
+Practice AVWAPs are purple. **Hide** affects only this replay, **Restore saved lines** resets the stock's drawings, and exiting discards practice edits. Rewinding before an anchor hides its line. A saved pivot on a developing bar waits until its close is known. Today's selection and manually chosen levels can reflect hindsight.
+
+In **Radar**, use the chart type selector beside D/W/M/Q to choose Candles, HA or Line. The choice is remembered separately for each market.
+
+## Learning from Journal
+
+During a scan, choose one stock you would prioritise and one you would pass on. Press **K** over a chart or a Setup row, use **Record** in Radar, or right-click a Matrix stock. **Insert prompts** helps you describe what would confirm or invalidate your idea. A note belongs to one stock and session. Opening it again lets you edit it.
+
+For example, mark a tight weekly base **Priority** and a similar but extended stock **Passed**. Write down why before looking ahead. After more sessions arrive, open **Journal → Compare decisions**. Look at the 5, 10 and 20-session median returns, positive counts and sample sizes. Use the same setup search for both groups. Revisit surprises with **Replay** and append lessons to the original notes. Changing the decision changes the comparison.
+
+The comparison separates live review and replay. It uses closing prices, without entries, exits or costs. Each observation needs enough subsequent sessions for the relevant horizon. A replay record on a date already saved opens the existing note and keeps its original source.
+
+## Reading Overview
+
+Pick a card, choose **1M** through **1Y**, then hover over the plot or use the left and right arrow keys. The cards follow the selected trading day. Each percentage is the share of priced stocks above their own EMA. A stock can be above its 10-day EMA and below its 20-day EMA. The history tracks members of today's universe with a price on each date, so it cannot reconstruct past membership.
+
+**Breadth shifts** compares the latest close with five sessions earlier for stocks with enough history on both dates. Regained counts stocks that ended above the EMA after starting at or below it. Lost counts moves the other way. Click either count to open those stocks. The shifts and setup activity always reflect the latest data.
+
 ## Reading the market matrix
 
 Open **Markets → Matrix → Sectors** or **Themes**. Try **1M** and **Emerging first**. Each row shows the group's rank, movement over five sessions, returns over several windows and the stocks behind the selected window. Click a return column to change the window. **Up / priced** counts stocks with positive price returns among those with both closes, even when comparing against a benchmark.
+
+Right-click a local stock tile or mini chart, or use its **•••** menu, to set a coloured flag, manage watchlists or record a Journal observation. Only flags appear on the tile. Flags and watchlist changes apply to your current lists. Journal uses the last available stock close through the Matrix date.
 
 **Strongest** orders groups by return. **Leaders first** prioritizes positive top-five groups beating the benchmark. **Emerging first** prioritizes positive outperformers that gained at least three places and improved their lead over the benchmark. **New top 5 first** highlights groups that crossed into the top five, even during a decline. **Most ranks gained** orders by rank change alone. Search and Pinned preserve the full category ranks.
 

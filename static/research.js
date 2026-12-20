@@ -1,4 +1,29 @@
 /* Chartview research tools. Loaded once, with no price queries until opened. */
+// Preserve each chart and its canvas. Replace only the forming point when
+// earlier points match. A rolling window or a revised indicator needs setData.
+window.replaySeries = (() => {
+  const previous = new WeakMap();
+  function same(a,b) {
+    for (const k in a) if (a[k]!==b[k]) return false;
+    for (const k in b) if (a[k]!==b[k]) return false;
+    return true;
+  }
+  return (series, points, replaying=true) => {
+    const old=previous.get(series);
+    if (replaying) previous.set(series,points);
+    else previous.delete(series);
+    if (replaying && old?.length && points.length) {
+      const n=points.length-1;
+      if ((old.length===n || (old.length===n+1 && old[n].time===points[n].time)) &&
+          old[0].time===points[0].time && old.every((p,i)=>i===n || same(p,points[i]))) {
+        if (!old[n] || !same(old[n],points[n])) series.update(points[n]);
+        return;
+      }
+    }
+    series.setData(points);
+  };
+})();
+
 window.createResearch = function createResearch(host) {
   'use strict';
   const { $, esc, priceText: px, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, context, charts } = host;
@@ -36,7 +61,9 @@ window.createResearch = function createResearch(host) {
   const empty = () => ({scope:'all',lens:'matches',closed:false,rs:'',delta:'',tight:'',adr:'',
     rsi:'',ha:'',stage:'',min:'',hide:false,ids:[],mode:'any',q:'',sort:'rs',direction:-1});
   let filters, previous, source=[], rows=[], current='', offset=0, seq=0, selected=[], view='', peek=0, detailTF='D';
-  let detailPlot, slider, studyPlots=[], replayData, dialogSeq=0, journalRows=[], status='Active', origin='';
+  let detailType='h';
+  const radarTypes=[['c','Candles'],['h','HA'],['l','Line']];
+  let detailPlot, slider, studyPlots=[], replayData, dialogSeq=0, journalRows=[], status='All', origin='';
   const limit=75;
   // Starting points for exploration. All rules remain editable in Filters.
   const examples=[
@@ -123,7 +150,11 @@ window.createResearch = function createResearch(host) {
   }
   async function loadRadar(rebuild=true) {
     const token=++seq;
-    if (!filters) {filters={...empty(),...read('lastRadar',{})}; selected=read('compare',[]);}
+    if (!filters) {
+      filters={...empty(),...read('lastRadar',{})}; selected=read('compare',[]);
+      const type=read('radarType','h');
+      if(radarTypes.some(([v])=>v===type))detailType=type;
+    }
     if (rebuild) {
       disposeDetail();
       radar.innerHTML=controls();
@@ -252,42 +283,75 @@ window.createResearch = function createResearch(host) {
     });
   }
   function candles(el,chart,tf,pivot,type='h') {
-    const plot=newPlot(el), data=chart[tf], precision=chart.last<1?4:2;
-    const candle=plot.addSeries(LW.CandlestickSeries,{upColor:'#07957e',downColor:'#e44f66',
-      wickUpColor:'#058271',wickDownColor:'#d83a56',borderVisible:false,priceLineVisible:false,
-      lastValueVisible:false,priceFormat:{type:'price',precision,minMove:10**-precision}});
-    const bars=data[type].map(([time,open,high,low,close])=>({time,open,high,low,close}));
-    candle.setData(bars);
-    const ema=plot.addSeries(LW.LineSeries,{color:'#356ddc',lineWidth:1,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false});
-    ema.setData(bars.map(({time},i)=>data.e['20'][i]==null?{time}:{time,value:data.e['20'][i]}));
-    const volume=plot.addSeries(LW.HistogramSeries,{priceScaleId:'vol',priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false});
-    volume.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}});
-    volume.setData(data.c.map(([time,o,,,c],i)=>({time,value:data.v[i],color:c>=o?'#addfd5':'#f5bec9'})));
-    candle.createPriceLine({price:chart.last,color:'#354b65',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:''});
-    if(pivot>0) candle.createPriceLine({price:pivot,color:'#b86904',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Pivot'});
-    if(chart.study_av?.[tf]?.length){
-      const av=plot.addSeries(LW.LineSeries,{color:'#9b3fbe',lineWidth:2,priceLineVisible:false,lastValueVisible:false,pointMarkersVisible:true,pointMarkersRadius:1.5});
-      av.setData(chart.study_av[tf].map(([time,value])=>({time,value})));
-    }
+    const plot=newPlot(el);
     const pane=el.id.startsWith('rep-') && $('rep-ind').value;
-    if (pane) {
-      const opts={priceLineVisible:false,lastValueVisible:false,lineWidth:2,color:'#1962bc'};
-      const line=plot.addSeries(LW.LineSeries,opts,1);
+    const base={lastValueVisible:false,priceLineVisible:false};
+    const candle=plot.addSeries(LW.CandlestickSeries,{...base,upColor:'#07957e',downColor:'#e44f66',
+      wickUpColor:'#058271',wickDownColor:'#d83a56',borderVisible:false});
+    const price=plot.addSeries(LW.LineSeries,{...base,color:'#174b83',lineWidth:2});
+    const ema=plot.addSeries(LW.LineSeries,{...base,color:'#356ddc',lineWidth:1,crosshairMarkerVisible:false});
+    const volume=plot.addSeries(LW.HistogramSeries,{...base,priceScaleId:'vol',priceFormat:{type:'volume'}});
+    volume.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}});
+    let lastLine,pivotLine,owner;
+    function priceLines(series,last){
+      if(owner!==series){
+        if(lastLine)owner.removePriceLine(lastLine);
+        if(pivotLine)owner.removePriceLine(pivotLine);
+        owner=series;
+        lastLine=series.createPriceLine({price:last,color:'#354b65',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:''});
+        if(pivot>0)pivotLine=series.createPriceLine({price:pivot,color:'#b86904',lineWidth:1,lineStyle:2,axisLabelVisible:el.id!=='peek-chart',title:''});
+      }else lastLine.applyOptions({price:last});
+    }
+    let line,sma,rail,av,previousType,precision;
+    if(pane){
+      const opts={...base,lineWidth:2,color:'#1962bc'};
+      line=plot.addSeries(LW.LineSeries,opts,1);
       line.createPriceLine({price:0,color:'#a2b0be',lineWidth:1,lineStyle:2,axisLabelVisible:false});
-      const numbers=k=>bars.map(({time},i)=>data[k][i]==null?{time}:{time,value:data[k][i],
-        ...(k==='r'?{color:(data[k][i+1]??data[k][i])>0?'#009477':'#d8455c'}:{})});
-      line.setData(numbers(pane));
-      if(pane==='hd') plot.addSeries(LW.LineSeries,{...opts,color:'#da850b',lineWidth:1},1).setData(numbers('hs'));
-      if(pane==='r' && data.rail.length){
+      if(pane==='hd') sma=plot.addSeries(LW.LineSeries,{...opts,color:'#da850b',lineWidth:1},1);
+      if(pane==='r' && (tf==='D'||tf==='W')){
         line.priceScale().applyOptions({scaleMargins:{top:.1,bottom:.2}});
-        const rail=plot.addSeries(LW.HistogramSeries,{priceScaleId:'htf',priceLineVisible:false,lastValueVisible:false},1);
+        rail=plot.addSeries(LW.HistogramSeries,{...base,priceScaleId:'htf'},1);
         rail.priceScale().applyOptions({scaleMargins:{top:.9,bottom:0}});
-        rail.setData(bars.map(({time},i)=>({time,value:1,color:data.rail[i]>0?'#5dc8b8':data.rail[i]<0?'#ef7989':'#cad4e1'})));
       }
       plot.panes()[0].setStretchFactor(73);plot.panes()[1].setStretchFactor(27);
     }
+    function update(c,mode){
+      const data=c[tf], bars=data[mode==='h'?'h':'c'];
+      const digits=c.last<1?4:2;
+      if(precision!==digits){
+        precision=digits;
+        const priceFormat={type:'price',precision,minMove:10**-precision};
+        candle.applyOptions({priceFormat});price.applyOptions({priceFormat});
+      }
+      if(mode!==previousType){
+        if(mode==='l')replaySeries(candle,[]);
+        else if(previousType==='l')replaySeries(price,[]);
+        candle.applyOptions({visible:mode!=='l'});
+        price.applyOptions({visible:mode==='l'});
+        previousType=mode;
+      }
+      if(mode==='l'){
+        replaySeries(price,bars.map(([time,,,,value])=>({time,value})));
+      }else{
+        replaySeries(candle,bars.map(([time,open,high,low,close])=>({time,open,high,low,close})));
+      }
+      priceLines(mode==='l'?price:candle,c.last);
+      replaySeries(ema,bars.map(([time],i)=>data.e['20'][i]==null?{time}:{time,value:data.e['20'][i]}));
+      replaySeries(volume,data.c.map(([time,o,,,close],i)=>({time,value:data.v[i],color:close>=o?'#addfd5':'#f5bec9'})));
+      const anchored=c.study_av?.[tf]||[];
+      if(anchored.length && !av)av=plot.addSeries(LW.LineSeries,{...base,color:'#9b3fbe',lineWidth:2,pointMarkersVisible:true,pointMarkersRadius:1.5});
+      if(av)replaySeries(av,anchored.map(([time,value])=>({time,value})));
+      if(line){
+        const numbers=k=>bars.map(([time],i)=>data[k][i]==null?{time}:{time,value:data[k][i],
+          ...(k==='r'?{color:(data[k][i+1]??data[k][i])>0?'#009477':'#d8455c'}:{})});
+        replaySeries(line,numbers(pane));
+        if(sma)replaySeries(sma,numbers('hs'));
+        if(rail)replaySeries(rail,data.rail.length?bars.map(([time],i)=>({time,value:1,color:data.rail[i]>0?'#5dc8b8':data.rail[i]<0?'#ef7989':'#cad4e1'})):[]);
+      }
+    }
+    update(chart,type);
     plot.timeScale().fitContent();
-    return plot;
+    return {remove:()=>plot.remove(),update};
   }
   function disposeDetail(){++peek; if(detailPlot) detailPlot.remove(); detailPlot=null;}
   function hitList(list) {
@@ -305,11 +369,18 @@ window.createResearch = function createResearch(host) {
     const pivot=h?.pivot;
     el.innerHTML='<div class="detail-top"><div><h3><button class="stock-link" title="View memberships" data-company="'+esc(r.tv)+'">'+esc(r.s)+' &#8964;</button></h3><span>'+esc(r.group || r.tv)+' / '+esc(r.last_day)+'</span></div><div><h3>'+money(r.last)+'</h3><b class="'+color(r.chg)+'">'+fpct(r.chg)+'</b></div></div>'+
       '<div class="detail-actions">'+btn('rad-focus','Focus','btn-primary','Enter')+btn('rad-replay','Replay','','B')+btn('rad-note',icon('book')+' Record','','K')+'</div>'+
-      '<div class="detail-chart-head"><div class="seg">'+tfs.map(tf=>'<button data-preview="'+tf+'" class="'+(tf===detailTF?'on':'')+'">'+tf+'</button>').join('')+'</div><span>HA &nbsp; <b class="ema-line">EMA 20</b> &nbsp; Real close</span></div>'+
+      '<div class="detail-chart-head"><div class="seg">'+tfs.map(tf=>'<button data-preview="'+tf+'" class="'+(tf===detailTF?'on':'')+'">'+tf+'</button>').join('')+'</div>'+
+      '<select id="rad-type" aria-label="Radar chart type">'+options(radarTypes,detailType)+'</select>'+
+      '<span><b class="ema-line">EMA 20</b> &nbsp; '+(pivot>0?'<b class="pivot-key">Pivot '+money(pivot)+'</b>':'Real close')+'</span></div>'+
       '<div id="peek-chart"></div><div class="lab-stats">'+stat('ADR 20',r.adr20==null?'-':fmt(r.adr20)+'%')+stat('vs 52W high',fpct(r.pct_52wh))+
       stat('To pivot',pivot && r.adr20>0?fmt((pivot/r.last-1)*100/r.adr20)+' ADR':'-')+'</div>'+
       (pivot>=r.last ? '<div id="rad-alert-row">'+btn('rad-alert','Alert on daily close above '+money(pivot),'','Create a one-time price crossing alert for this pivot')+'</div>' : '')+
       '<div class="detail-body"><div class="eyebrow">Active setups &nbsp; / &nbsp; '+r.count+'</div>'+hitList(h?[h,...r.all.filter(x=>x!==h)]:r.all)+'</div>';
+    $('rad-type').onchange=e=>{
+      detailType=e.target.value;
+      write('radarType',detailType);
+      if(detailPlot)detailPlot.update(previews.get(r.tv),detailType);
+    };
     el.scrollTop=0;
     try {
       await new Promise(done=>setTimeout(done,65));
@@ -321,7 +392,7 @@ window.createResearch = function createResearch(host) {
         previews.set(r.tv,d.charts[r.tv]);
         if(previews.size>32) previews.delete(previews.keys().next().value);
       }
-      detailPlot=candles($('peek-chart'),previews.get(r.tv),detailTF,pivot);
+      detailPlot=candles($('peek-chart'),previews.get(r.tv),detailTF,pivot,detailType);
     } catch(e) { if(token===peek) $('peek-chart').textContent=e.message; }
   }
   function saveScan() {
@@ -464,7 +535,7 @@ window.createResearch = function createResearch(host) {
       '<select id="rep-step" class="sel"><option value="1">1 session</option><option value="5">5 sessions</option><option value="21">21 sessions</option></select>'+
       '<input id="rep-track" type="range" min="0" aria-label="Session"><span id="rep-position"></span>'+
       '<select id="rep-ind" aria-label="Momentum pane"><option value="r">RSI spread</option><option value="hd">haDelta</option><option value="">Price only</option></select>'+
-      btn('rep-anchor','Anchor','','Start daily OHLC4 AVWAP and measure change from the current real close')+btn('rep-type','HA','on')+btn('rep-note','Record','btn-primary')+'</div>'+
+      btn('rep-anchor','Anchor','','Start daily OHLC4 AVWAP and measure change from the current real close')+'<select id="rep-type" aria-label="Chart type"><option value="h">HA</option><option value="c">Candles</option><option value="l">Line</option></select>'+btn('rep-note','Record','btn-primary')+'</div>'+
       '<div id="rep-grid"></div><div id="rep-footer"></div>';
     const grid=$('rep-grid'), track=$('rep-track'), calendar=$('rep-date');
     const state={tv,idx:0,anchor:null,playing:false,type:'h',loading:false,dates:[],chart:null,request:0};
@@ -472,12 +543,16 @@ window.createResearch = function createResearch(host) {
     function stop() {state.playing=false;clearTimeout(slider);$('rep-play').textContent='Play';}
     function draw() {
       const c=state.chart;
-      studyPlots.forEach(p=>p.remove());studyPlots=[];
-      grid.innerHTML=tfs.map(tf=>{
+      if(state.pane!==$('rep-ind').value){
+        state.pane=$('rep-ind').value;
+        studyPlots.forEach(p=>p.remove());
+        grid.innerHTML=tfs.map(tf=>'<section><header></header><div id="rep-'+tf+'"></div></section>').join('');
+        studyPlots=tfs.map(tf=>candles($('rep-'+tf),c,tf,null,state.type));
+      }else studyPlots.forEach(p=>p.update(c,state.type));
+      tfs.forEach((tf,i)=>{
         const d=c[tf],rs=d.r.at(-1),hd=d.hd.at(-1);
-        return '<section><header><b>'+({D:'Daily',W:'Weekly',M:'Monthly',Q:'Quarterly'})[tf]+(d.f?' *':'')+'</b><span>RSI spread <b class="'+color(rs)+'">'+fmt(rs)+'</b></span><span>haDelta <b class="'+color(hd)+'">'+fmt(hd)+'</b></span></header><div id="rep-'+tf+'"></div></section>';
-      }).join('');
-      for(const tf of tfs) studyPlots.push(candles($('rep-'+tf),c,tf,null,state.type));
+        grid.children[i].firstChild.innerHTML='<b>'+({D:'Daily',W:'Weekly',M:'Monthly',Q:'Quarterly'})[tf]+(d.f?' *':'')+'</b><span>RSI spread <b class="'+color(rs)+'">'+fmt(rs)+'</b></span><span>haDelta <b class="'+color(hd)+'">'+fmt(hd)+'</b></span>';
+      });
       $('rep-footer').innerHTML='<b>'+esc(c.last_day)+' &nbsp; Real '+px(c.last)+'</b><b class="'+color(c.chg)+'">'+fpct(c.chg)+'</b><span class="ema-line">EMA 20</span><span>ADR '+fmt(c.D.a.at(-1))+'%</span>'+
         (state.anchor?'<b style="color:#9037ad">Anchor '+state.anchor+' / '+(c.since==null?'ahead':fpct(c.since)+' / AVWAP '+money(c.study_av.D.at(-1)?.[1]))+'</b>':'')+
         (Object.entries(state.hits).map(([sid,h])=>'<span class="rep-hit" title="'+esc(h.note)+'">'+esc(label(sid))+' / '+esc(cap(h.stage))+'</span>').join('') || '<span>No setups</span>');
@@ -486,10 +561,13 @@ window.createResearch = function createResearch(host) {
       const ticket=++state.request;
       state.loading=true;
       $('rep-note').disabled=true;
-      grid.classList.add('pending');
-      $('rep-position').textContent='Loading...';
+      if(!state.chart)$('rep-position').textContent='Loading…';
       try{
-        const res=await api('replay',{tv,day:d,anchor:state.anchor,step:!!state.dates.length});
+        const key=d+'|'+state.anchor;
+        state.cache ??= new Map();
+        const res=state.cache.get(key) || await api('replay',{tv,day:d,anchor:state.anchor,step:!!state.dates.length});
+        state.cache.set(res.chart.last_day+'|'+state.anchor,res);
+        if(state.cache.size>16)state.cache.delete(state.cache.keys().next().value);
         if(replayData!==state || ticket!==state.request) return;
         if(res.dates) state.dates=res.dates;
         state.chart=res.chart;state.hits=res.hits;
@@ -507,7 +585,6 @@ window.createResearch = function createResearch(host) {
       }finally{
         if(replayData===state && ticket===state.request) {
           state.loading=false;
-          grid.classList.remove('pending');
           $('rep-back').disabled=state.idx<=0;
           $('rep-next').disabled=$('rep-play').disabled=state.idx>=state.dates.length-1;
           if(state.playing) slider=setTimeout(()=>step(1),700);
@@ -530,7 +607,7 @@ window.createResearch = function createResearch(host) {
       e.currentTarget.textContent=state.anchor?'Clear anchor':'Anchor';
       load(state.chart.last_day);
     };
-    $('rep-type').onclick=e=>{state.type=state.type==='h'?'c':'h'; e.currentTarget.textContent=state.type==='h'?'HA':'Real';if(state.chart)draw();};
+    $('rep-type').onchange=e=>{state.type=e.target.value;if(state.chart)draw();};
     $('rep-note').onclick=()=>{ stop(); note(state.chart); };
     calendar.onchange=()=>{stop();if(calendar.value && calendar.validity.valid) load(calendar.value);};
     track.onchange=()=>{stop();load(state.dates[+track.value]);};
@@ -547,18 +624,28 @@ window.createResearch = function createResearch(host) {
   // Dated observations, including optional retrospective notes from replay.
   const states=['Watching','Priority','Passed','Archived'];
   let editSeq=0;
-  async function note(stock) {
+  async function note(stock, optionsForNote={}) {
     if(!stock?.tv) return;
-    const tv=stock.tv, day=stock.day || stock.last_day, token=++editSeq;
+    const tv=stock.tv, token=++editSeq;
+    const {asOf,replay:historical=false}=optionsForNote;
+    const isReplay=historical || !!replayData;
     writer.innerHTML=hint('Checking saved notes...'); writer.showModal();
     try{
+      if(asOf){
+        const response=await chartRequest('/api/preview?'+new URLSearchParams({tv,tf:'D',end:asOf}));
+        const data=response.ok && await response.json();
+        if(!data?.bars?.length || !data.last) throw Error('No closing price available for this date.');
+        stock={tv,last_day:data.last,last:data.bars.at(-1)[4]};
+      }
+      const day=stock.day || stock.last_day;
       const item=stock.id ? stock : (await api('journal',{notesOnly:true})).rows.find(o=>o.tv===tv && o.day===day);
       if(token!==editSeq || !writer.open) return;
-      writer.innerHTML='<form class="lab-form"><div class="study-head"><div><small>JOURNAL &nbsp; / &nbsp; '+esc(day)+'</small><h2>'+esc(tv)+' &nbsp; '+money(item?.price??stock.last)+'</h2></div><div class="lab-spacer"></div><button type="button" class="btn" id="note-close">Close</button></div>'+
+      writer.innerHTML='<form class="lab-form"><div class="study-head"><div><small>JOURNAL &nbsp; / &nbsp; '+esc(day)+' &nbsp; / &nbsp; '+esc(item?.source || (isReplay?'Replay':'Live review'))+'</small><h2>'+esc(tv)+' &nbsp; '+money(item?.price??stock.last)+'</h2></div><div class="lab-spacer"></div><button type="button" class="btn" id="note-close">Close</button></div>'+
         '<label>Decision<select class="sel" name="status">'+options(states.map(s=>[s,s]),item?.status)+'</select></label>'+
-        '<label>Observation<textarea name="note" maxlength="3000" rows="6" placeholder="What do you see? What would confirm or invalidate it?">'+esc(item?.note||'')+'</textarea></label>'+
+        '<div class="note-prompt"><b>Observation</b><button type="button" class="btn btn-sm" id="note-template">Insert prompts</button></div>'+
+        '<textarea aria-label="Observation" name="note" maxlength="3000" rows="6" placeholder="Example — Tight weekly base in a leading sector. I want a close above the range. A close below last week’s low would invalidate the idea.">'+esc(item?.note||'')+'</textarea>'+
         '<p>Local to this market. Forward returns start after the close on '+esc(day)+'.</p><div class="note-actions">'+
-        (dialog.open?'':'<button type="button" class="btn" id="note-replay">Replay history</button>')+
+        (dialog.open || historical?'':'<button type="button" class="btn" id="note-replay">Replay history</button>')+
         '<div class="lab-spacer"></div><button class="btn btn-primary" id="note-submit">'+(item?'Save changes':'Save observation')+'</button></div><span class="dn" id="note-error"></span></form>';
       $('note-close').onclick=()=>writer.close();
       if($('note-replay')) $('note-replay').onclick=()=>{
@@ -568,19 +655,30 @@ window.createResearch = function createResearch(host) {
         writer.close(); replay(tv,stock.id?day:undefined);
       };
       const form=writer.querySelector('form');
-      form.elements.note.focus();
+      const field=form.elements.note;
+      field.focus();
+      $('note-template').onclick=()=>{
+        const prefix=field.value ? '\n\n' : '';
+        const prompts='What I see — \nConfirmation — \nInvalidation — \nWhy I chose this — ';
+        if(field.value.length+prefix.length+prompts.length>field.maxLength)return;
+        field.value+=prefix+prompts;
+        const at=field.value.lastIndexOf(prompts)+prompts.indexOf('\n');
+        field.focus();field.setSelectionRange(at,at);
+        $('note-template').disabled=true;
+      };
       form.onsubmit=async e=>{
         e.preventDefault();$('note-submit').disabled=true;
         try{
-          await api('record',{tv,day,replay:!!replayData,id:item?.id,version:item?.version,status:form.elements.status.value,note:form.elements.note.value});
+          await api('record',{tv,day,replay:isReplay,id:item?.id,version:item?.version,status:form.elements.status.value,note:form.elements.note.value});
           if(token!==editSeq) return;
           writer.close();
           if(view==='journal') {status='All';origin='';loadJournal();}
-          if(!dialog.open) toast('Saved in Journal.');
+          if($('grid-replay').open) $('rp-status').textContent=tv+' · '+day+' · Saved in Journal';
+          else if(!dialog.open) toast('Saved in Journal.');
           else if($('rep-note')) $('rep-note').textContent='Saved';
         }catch(err){if(token===editSeq){$('note-error').textContent=err.message;$('note-submit').disabled=false;}}
       };
-    }catch(err){writer.innerHTML=hint(err.message)+btn('note-fail','Close');$('note-fail').onclick=()=>writer.close();}
+    }catch(err){if(!writer.open||token!==editSeq)return;writer.innerHTML=hint(err.message)+btn('note-fail','Close');$('note-fail').onclick=()=>writer.close();}
   }
   function exportJournal() {
     const fields=['Symbol','Session','Source','Decision','Recorded close','Recorded RS','Setups','Sessions since','5D %','10D %','20D %','High %','Low %','Latest %','Through','Observation'];
@@ -591,6 +689,29 @@ window.createResearch = function createResearch(host) {
     const data=journalRows.map(r=>[r.tv,r.day,r.source,r.status,r.price,r.rs,Object.keys(r.setups).map(label).join(' / '),r.age,...(r.forward||[null,null,null]),r.high,r.low,r.change,r.until,r.note]);
     downloadTxt('Journal_'+context().meta.asof+'.csv',[fields,...data].map(row=>row.map(cell).join(',')).join('\r\n'));
   }
+  function outcomes(rows,i){
+    const values=rows.map(r=>r.forward?.[i]).filter(Number.isFinite).sort((a,b)=>a-b);
+    const n=values.length;
+    return {n,median:n?(values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2:null,
+      positive:values.filter(v=>v>0).length};
+  }
+  function compareDecisions(rows){
+    const lines=[];
+    for(const source of ['Review','Replay']){
+      for(const choice of ['Priority','Watching','Passed']){
+        const group=rows.filter(r=>r.status===choice && r.source===source);
+        if(!group.length)continue;
+        lines.push('<tr><td>'+ (source==='Review'?'Live review':'Replay')+'</td><td><b>'+choice+'</b> · '+group.length+'</td>'+
+          [0,1,2].map(i=>{
+            const {n,median,positive}=outcomes(group,i);
+            return '<td>'+(n?'<b class="'+color(median)+'">'+fpct(median)+'</b> · '+positive+'/'+n+' positive':'Awaiting data')+'</td>';
+          }).join('')+'</tr>');
+      }
+    }
+    if(!lines.length)return '<p>No decisions to compare yet. Record a Priority and a Passed idea during your next scan.</p>';
+    return '<table class="matrix"><thead><tr><th>Source</th><th>Decision</th><th>5D median</th><th>10D median</th><th>20D median</th></tr></thead><tbody>'+
+      lines.join('')+'</tbody></table><p>All current decisions matching your search and source, excluding Archived. Each horizon uses only completed observations. Small samples can be misleading.</p>';
+  }
   async function loadJournal() {
     const token=++seq;
     journal.innerHTML=hint('Measuring subsequent sessions...');
@@ -598,12 +719,24 @@ window.createResearch = function createResearch(host) {
       const d=await api('journal');
       if(token!==seq) return;
       journalRows=d.rows;
-      journal.innerHTML='<div class="lab-title"><div><h2>Observation journal</h2><span>Real prices from the recorded close, through each stock\'s last session</span></div><div class="lab-spacer"></div>'+btn('jr-export','Export all CSV')+btn('jr-grid','Open charts','btn-primary')+'</div>'+
+      journal.innerHTML='<div class="lab-title"><div><h2>Observation journal</h2><span>Real prices from the recorded close, through each stock\'s last session</span></div><div class="lab-spacer"></div>'+btn('jr-guide','How to use')+btn('jr-compare','Compare decisions')+btn('jr-export','Export all CSV')+btn('jr-grid','Open charts','btn-primary')+'</div>'+
+        '<div id="jr-help" hidden><b>1 · Choose a pair</b><span>Pick a stock you prioritised and one you passed on from the same scan. Use K on a chart or right-click a Matrix stock.</span>'+
+        '<b>2 · Write before looking ahead</b><span>Choose Priority, Watching or Passed. Note the pattern, what would confirm it and what would prove you wrong.</span>'+
+        '<b>3 · Review after 5, 10 and 20 sessions</b><span>Compare decisions, then use Replay to revisit a surprise. Keep your original decision and append what you learned.</span></div>'+
         '<div class="lab-tools"><div class="seg" id="jr-status">'+['Active',...states,'All'].map(s=>'<button data-status="'+s+'">'+s+'</button>').join('')+'</div>'+
         '<select aria-label="Observation source" id="jr-origin">'+options([['','All sources'],['Review','Live review'],['Replay','Replay']],origin)+'</select>'+
         '<label class="find">'+icon('search')+'<input id="jr-find" placeholder="Symbol, setup or note"></label><div class="lab-spacer"></div><span id="jr-count"></span></div>'+
-        '<div id="jr-summary"></div><div class="table-scroll"><table class="matrix entries"><thead><tr>'+['Stock','As of','Decision','Observations','RS','Days','+5D','+10D','+20D','High','Low','Latest',''].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody id="jr-body"></tbody></table><div id="jr-empty"></div></div>'+
+        '<div id="jr-compare-table" hidden></div><div id="jr-summary"></div><div class="table-scroll"><table class="matrix entries"><thead><tr>'+['Stock','As of','Decision','Observations','RS','Days','+5D','+10D','+20D','High','Low','Latest',''].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody id="jr-body"></tbody></table><div id="jr-empty"></div></div>'+
         '<div class="lab-foot">Days count subsequent sessions. High and low exclude the recorded day. A dash means insufficient data. Returns are observations, before costs.</div>';
+      $('jr-help').hidden=!!journalRows.length;
+      $('jr-guide').onclick=()=>{ $('jr-help').hidden=!$('jr-help').hidden; };
+      $('jr-compare').onclick=()=>{
+        const table=$('jr-compare-table');
+        table.hidden=!table.hidden;
+        $('jr-compare').classList.toggle('btn-primary',!table.hidden);
+        if(!table.hidden)$('jr-help').hidden=true;
+        drawJournal();
+      };
       $('jr-export').disabled=!journalRows.length;
       $('jr-export').onclick=exportJournal;
       $('jr-origin').onchange=e=>{origin=e.target.value;drawJournal();};
@@ -614,14 +747,18 @@ window.createResearch = function createResearch(host) {
   }
   function drawJournal() {
     const q=$('jr-find').value.toLowerCase().trim();
-    const active=journalRows.filter(r=>(!origin || r.source===origin) && (status==='All'||(status==='Active'?states.slice(0,2).includes(r.status):r.status===status))
-      && (r.tv+' '+r.note+' '+Object.keys(r.setups).map(label).join(' ')).toLowerCase().includes(q));
+    const matching=journalRows.filter(r=>(!origin || r.source===origin) &&
+      (r.tv+' '+r.note+' '+Object.keys(r.setups).map(label).join(' ')).toLowerCase().includes(q));
+    const active=matching.filter(r=>status==='All'||(status==='Active'?states.slice(0,2).includes(r.status):r.status===status));
+    const compare=$('jr-compare-table');
+    if(!compare.hidden) compare.innerHTML=compareDecisions(matching);
+    $('jr-summary').hidden=!compare.hidden||!active.length;
+    journal.querySelector('.entries').hidden=!active.length;
     journal.querySelectorAll('[data-status]').forEach(el=>el.classList.toggle('on',el.dataset.status===status));
     $('jr-count').textContent=active.length+(active.length===1?' record':' records');
     $('jr-summary').innerHTML=[5,10,20].map((n,i)=>{
-      const values=active.map(r=>r.forward?.[i]).filter(v=>v!=null).sort((a,b)=>a-b);
-      const m=values.length, median=m?(values[Math.floor((m-1)/2)]+values[Math.floor(m/2)])/2:null;
-      return '<div><small>'+n+' sessions &nbsp; / &nbsp; Median</small><strong class="'+color(median)+'">'+fpct(median)+'</strong><span>'+values.filter(v=>v>0).length+' of '+m+' positive</span></div>';
+      const {n:m,median,positive}=outcomes(active,i);
+      return '<div><small>'+n+' sessions &nbsp; / &nbsp; Median</small><strong class="'+color(median)+'">'+fpct(median)+'</strong><span>'+positive+' of '+m+' positive</span></div>';
     }).join('');
     $('jr-grid').disabled=!active.length;
     $('jr-grid').onclick=()=>charts([...new Set(active.map(r=>r.tv))].map(tv=>({tv})),null,'Journal / '+status);
