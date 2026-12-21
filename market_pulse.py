@@ -1,12 +1,14 @@
 """Historical participation for the current universe and read-only grid replay."""
+from bisect import bisect_left
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
 import sqlite3
 from threading import Lock
 
 import numpy as np
 
-from indicators import HI_LEN, _px_decimals, compute_symbol, ema_array, period_rows
+from indicators import (HI_LEN, _px_decimals, avwap_rows, compute_symbol, ema_array,
+                        period_rows, rs_ranks, weighted_rs)
 
 
 EMA_KEYS = ("e10", "e20", "e50", "e200", "w10")
@@ -131,6 +133,55 @@ class BreadthHistory:
             return result
 
 
+class TrackerRanks:
+    """One bounded price window shared by all group families and Major views."""
+    def __init__(self):
+        self.lock = Lock()
+        self.key = None
+
+    def get(self, eng, day):
+        with eng.lock:
+            stocks = {tv: s for tv, s in eng.summaries.items() if not tv.startswith(("IDX:", "BENCH:"))}
+            if day == eng.market_asof:
+                return {tv: (s.get("rs"), s.get("rs3m"), s.get("rs1m")) for tv, s in stocks.items()}
+            key = (eng.chart_generation, tuple(stocks))
+        with self.lock:
+            if key != self.key or not self.first <= day <= self.last:
+                # Amortize database reads across adjacent replay steps. The extra
+                # calendar days bound the maximum additional daily observations.
+                center = date.fromisoformat(day)
+                first = (center - timedelta(days=35)).isoformat()
+                last = (center + timedelta(days=70)).isoformat()
+                prices = {}
+                adj, auto = eng.read_adjustments(), eng.auto_adjust_on()
+                with closing(eng.open_db()) as db:
+                    for tv in stocks:
+                        if auto or tv in adj or tv in eng.verified_prices or tv in eng.extra_symbols:
+                            frame, _ = eng.load_prices_df(db, tv, adj, auto)
+                            if frame is None:
+                                continue
+                            frame = frame.loc[:last].tail(253 + 105)
+                            prices[tv] = (frame.index.strftime("%Y-%m-%d").tolist(), frame.c.tolist())
+                        else:
+                            rows = db.execute("SELECT d,c FROM daily WHERE sym=? AND d<=? "
+                                              "ORDER BY d DESC LIMIT ?", (tv, last, 253 + 105)).fetchall()
+                            if rows:
+                                prices[tv] = tuple(zip(*reversed(rows)))
+                self.prices, self.first, self.last, self.key = prices, first, last, key
+            annual, quarter, month = {}, {}, {}
+            for tv, (dates, closes) in self.prices.items():
+                i = bisect_left(dates, day)
+                if i == len(dates) or dates[i] != day or i < 21:
+                    continue
+                # Match the precision of the live summary's perf[1] and rs3m_raw.
+                month[tv] = round((closes[i] / closes[i-21] - 1) * 100, 2)
+                if i >= 63:
+                    quarter[tv] = round(closes[i] / closes[i-63] - 1, 5)
+                    annual[tv] = weighted_rs(closes, i)
+            ranks = [rs_ranks(scores) for scores in (annual, quarter, month)]
+            return {tv: tuple(r.get(tv) for r in ranks) for tv in month}
+
+
 def grid_frame(eng, body):
     """Use a fixed page and its requested daily anchors without running a scan."""
     symbols = body.get("symbols")
@@ -165,10 +216,13 @@ def grid_frame(eng, body):
             dates = sorted(sessions)
             if not dates:
                 raise ValueError("No sessions available.")
-            day = date.fromisoformat(dates[max(0, len(dates)-64)])
+            day = date.fromisoformat(dates[-1])
         adj, auto = eng.read_adjustments(), eng.auto_adjust_on()
         for tv in symbols:
-            frame, _ = eng.load_prices_df(db, tv, adj, auto, through=day.isoformat())
+            # Corrections can depend on a later corporate action. Apply those
+            # on the chart basis, then cut before calculating any indicators.
+            through = None if auto or tv in adj else day.isoformat()
+            frame, _ = eng.load_prices_df(db, tv, adj, auto, through=through)
             if frame is None:
                 continue
             frame = frame.loc[:day.isoformat()]
@@ -181,6 +235,10 @@ def grid_frame(eng, body):
                          if d <= day.isoformat() and d in frame.index]
             chart, _ = compute_symbol(frame, tv, "", day, idx_meta=group,
                                       av_anchors=requested, cached_setups={})
+            if body.get("swing_preview") is True and not group:
+                peak = eng.library.swing_anchor(frame)
+                if peak is not None:
+                    chart["preview_av"] = dict(d=frame.index[peak].date().isoformat(), rows=avwap_rows(frame, peak))
             for key in ("br", "mem", "setups"):
                 chart.pop(key, None)
             charts[tv] = chart

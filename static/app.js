@@ -651,6 +651,7 @@ function chartRequest(url,options={}){
       if (state.focus) exitFocus(); else enterFocus(c.sym.tv);
     });
     chart.subscribeClick(p => {
+      if (c.tracker?.replaying) return;
       if (!p?.time || !(p.sourceEvent?.altKey || c.tracker?.drawing || replay?.drawing)) return;
       const t = fmtTime(p.time), k = c.bars.findIndex(r => r[0] === t);
       if (k >= 0) {
@@ -963,7 +964,7 @@ function chartRequest(url,options={}){
     }
     const lc = s.D.c[s.D.c.length - 1][4];
     const rows = [];
-    const marks = replay?.marks[s.tv];
+    const marks = c.tracker?.replaying ? {pivots:pvOf(s.tv), av:avOf(s.tv).slice(0,AV_MAX)} : replay?.marks[s.tv];
     (marks ? marks.pivots.filter(p => pivotAvailable(p,s)) : pvOf(s.tv)).forEach(p => {
       c.pvl.push(p.lv);
       const e = p.until || pvEnd(p.tf, p.d);
@@ -1001,7 +1002,7 @@ function chartRequest(url,options={}){
     });
 
     // Automatic dashed Swing-High AVWAP preview (skip if AVWAP toggle is off OR saved AVWAP already exists on same anchor day)
-    const preview = marks ? {d:marks.preview,rows:s.av?.[marks.preview]} : s.preview_av;
+    const preview = marks && !c.tracker ? {d:marks.preview,rows:s.av?.[marks.preview]} : s.preview_av;
     if ((c.tracker ? c.tracker.auto : state.av) && preview?.rows && !list.some(a => a.d === preview.d)) {
       const pPts = (preview.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
       setOverlay(c.prevAvS, pPts);
@@ -1443,7 +1444,7 @@ function chartRequest(url,options={}){
           $('rp-date').max = r.days.at(-1);
           $('rp-date').disabled = $('rp-seek').disabled = false;
           r.cache.set(frame.day, frame);
-          return seekReplay(r.days.indexOf(frame.day));
+          return seekReplay(r.days.length-1);
         }
         r.frame = frame;
         $('rp-seek').value = r.index;
@@ -4162,6 +4163,7 @@ function chartRequest(url,options={}){
     if (e.detail && e.target.closest('button') === document.activeElement) document.activeElement.blur();
   }, true);
   const shortcuts = {
+    'Tracker': [['Left / Right','Move through groups'],['Up / Down','Move through stocks'],['Shift + ← / →','Step through replay'],['F','Expand or restore the chart'],['X','Toggle flag'],['Esc','Restore chart or exit replay']],
     'Markets': [['Up / Down','Move through groups or members'],['Enter','Go to members / open chart'],['Esc','Return to groups or unlock'],['Hover','Isolate a bar'],['Click','Lock or release'],['Left / Right','Step one session'],['Esc','Release selection']],
     'Rotation': [['Up / Down','Spotlight a group'],['Left / Right','Step through history'],['Space','Play / pause']],
     'Research': [['Up / Down','Move through Setups'],['Enter','Chart selected setup'],['K','Record a chart in Journal'],['B','Replay a stock'],['Up / Down','Select in Radar'],['Enter','Focus Radar selection'],['Space','Compare Radar selection'],['Left / Right','Step through replay']],
@@ -4208,6 +4210,16 @@ function chartRequest(url,options={}){
     trackerPlot, anyPopOpen,
     trackerPeek:tv=>chartCache.get(chartCacheKey(tv,'swing')),
     trackerLoad:syms=>loadPageFromLocal(syms,'swing'),
+    async trackerFrame(tv,day,signal){
+      const anchors = {[tv]:avOf(tv).slice(0,AV_MAX).map(a=>a.d)};
+      const response = await chartRequest('/api/grid-replay',{
+        method:'POST',signal,headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({symbols:[tv],day,anchors,swing_preview:true})
+      });
+      if(!response.ok)throw Error('Replay unavailable');
+      const frame=await response.json();
+      return frame.charts[tv];
+    },
     trackerFlag(tv){
       if (flags[tv]) delete flags[tv]; else flags[tv] = state.dc;
       saveFlags(); refreshStock(tv);

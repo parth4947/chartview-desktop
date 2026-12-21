@@ -4,7 +4,16 @@
 .tracker,.tr-right,.tr-list{display:flex;flex-direction:column;min-height:0;min-width:0}
 .tracker{flex:1;background:white;font-variant-numeric:tabular-nums}
 .tr-bar,.tr-tools,.tr-title,#tr-foot{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--border)}
-.tr-bar{background:#f6f9fd}
+.tr-bar{background:#f6f9fd;white-space:nowrap}
+.tr-bar>button,#tr-time button,#tr-rank,#tr-date{font:600 12px "Segoe UI",sans-serif;cursor:pointer;border:1px solid #cad9ed;border-radius:5px;background:white;padding:4px 8px;color:#244e83}
+#tr-rank{font-size:11px;padding:3px 2px;flex-shrink:0}
+.tr-bar>button:hover,#tr-time button:enabled:hover,.tr-replay .tr-bar>button{color:var(--accent);border-color:#8db6f4;background:#edf5ff}
+.tr-bar button:disabled{opacity:.45;cursor:default}
+.tr-replay .tr-keys,.tr-replay [data-tr="draw"]{display:none}
+#tr-time:not([hidden]){display:flex;align-items:center;gap:4px}
+#tr-time [data-tr="play"]{width:52px;background:var(--accent);color:white}
+#tr-date{padding:3px 4px}
+#tr-seek{width:clamp(90px,15vw,320px);accent-color:var(--accent);cursor:pointer}
 .tr-bar .seg button{padding:4px 10px}
 #tr-index{font-weight:600;padding-left:10px}
 .tr-summary,.tr-keys,#tr-foot,.tr-empty{color:var(--muted);font-size:11.5px}
@@ -27,7 +36,7 @@
 .tr-list tbody tr:hover{background:#f4f8ff}
 .tr-list tr.picked,.tr-list tr.picked:hover{background:#e6f1ff}
 .tr-list tr.picked td:first-child{box-shadow:inset 3px 0 var(--accent);color:#104fa8}
-.tr-list th:last-child,#tr-stocks th:nth-child(3){width:68px}
+.tr-list th:last-child,.tr-list th:nth-child(3){width:68px}
 .tr-list td:not(:first-child){padding-inline:4px}
 #tr-groups td:first-child{white-space:normal;line-height:14px;padding-block:3px;overflow-wrap:anywhere}
 #tr-groups th:nth-child(2){width:70px}
@@ -56,16 +65,18 @@
 .tr-anchor{padding:2px 6px;border-radius:4px}
 .tr-full .tr-grid{grid-template-columns:1fr}
 .tr-full .tr-list{display:none}
-.tracker:not(.tr-full) .tr-grid:has(#tr-stocks th:nth-child(4)){grid-template-columns:clamp(244px,20vw,335px) clamp(284px,22vw,380px) minmax(0,1fr)}
+.tracker:not(.tr-full) .tr-grid:has(.tr-list th:nth-child(4)){grid-template-columns:clamp(298px,24vw,390px) clamp(284px,22vw,380px) minmax(0,1fr)}
 @media(max-width:1200px){
  .tr-tools{gap:3px;padding-inline:4px}
  .tr-tools [data-tr="auto"].on:before{display:none}
  .tr-tools .seg button,.tr-tools>button{padding-inline:5px}
  .tr-keys{font-size:11px}
+ .tr-replay .tr-summary{display:none}
 }
 @media(max-width:990px){
  .tr-keys{display:none}
- .tracker:not(.tr-full) .tr-grid,.tracker:not(.tr-full) .tr-grid:has(#tr-stocks th:nth-child(4)){grid-template-columns:40% 60%;grid-template-rows:35% 65%}
+ .tr-bar{flex-wrap:wrap}
+ .tracker:not(.tr-full) .tr-grid,.tracker:not(.tr-full) .tr-grid:has(.tr-list th:nth-child(4)){grid-template-columns:50% 50%;grid-template-rows:35% 65%}
  .tr-right{grid-column:1/-1;border-top:1px solid var(--border)}
  .tr-tools{padding:3px}
 }

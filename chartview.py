@@ -43,7 +43,7 @@ import pandas as pd
 
 from chart_cache import ChartCache
 from research import Research
-from market_pulse import BreadthHistory, grid_frame
+from market_pulse import BreadthHistory, TrackerRanks, grid_frame
 from market_library import MarketLibrary, in_set
 from markets import india, us as usa, us_groups
 from market_sources import us_components, store as store_book
@@ -67,6 +67,7 @@ from indicators import (
     pivot_level,
     prepare_prices,
     resample_ohlcv,
+    rs_ranks,
     rsi_spread,
 )
 
@@ -441,6 +442,7 @@ class ChartviewEngine:
         self._init_db()
         self.research = Research(self, ROOT)
         self.breadth_history = BreadthHistory()
+        self.tracker_ranks = TrackerRanks()
         self.library = MarketLibrary(self)
         self.supplement = None
         self.extra_symbols = set()
@@ -1268,43 +1270,17 @@ class ChartviewEngine:
                     self._log("Backup FAILED: %s" % e, console)
 
     def _compute_universe_rs_ratings(self):
-        """Assign 1-99 percentile 12M Weighted RS, 3M Short-Term RS, and 1M RS Rank delta across universe."""
+        """Compare stocks priced on the same session, before any group or Major filter."""
         with self.lock:
-            real_items = [
-                (tv, s) for tv, s in self.summaries.items()
-                if not tv.startswith(("IDX:", "BENCH:")) and s.get("rs_raw") is not None
-            ]
-            if len(real_items) < 2:
-                return
-            real_items.sort(key=lambda x: x[1]["rs_raw"])
-            n = len(real_items)
-            now_ranks = {}
-            for idx, (tv, s) in enumerate(real_items):
-                rk = max(1, min(99, int(round(1.0 + 98.0 * idx / (n - 1)))))
-                s["rs"] = rk
-                now_ranks[tv] = rk
-
-            prev_items = [
-                (tv, s["rs_raw_prev"]) for tv, s in real_items
-                if s.get("rs_raw_prev") is not None
-            ]
-            if len(prev_items) >= 2:
-                prev_items.sort(key=lambda x: x[1])
-                np_len = len(prev_items)
-                for idx, (tv, _) in enumerate(prev_items):
-                    prev_rk = max(1, min(99, int(round(1.0 + 98.0 * idx / (np_len - 1)))))
-                    self.summaries[tv]["rs_chg"] = now_ranks[tv] - prev_rk
-
-            # 3-month short-term RS percentile (catches emerging turnarounds before 12M RS catches up)
-            m3_items = [
-                (tv, s["rs3m_raw"]) for tv, s in self.summaries.items()
-                if not tv.startswith(("IDX:", "BENCH:")) and s.get("rs3m_raw") is not None
-            ]
-            if len(m3_items) >= 2:
-                m3_items.sort(key=lambda x: x[1])
-                n3 = len(m3_items)
-                for idx, (tv, _) in enumerate(m3_items):
-                    self.summaries[tv]["rs3m"] = max(1, min(99, int(round(1.0 + 98.0 * idx / (n3 - 1)))))
+            stocks = {tv: s for tv, s in self.summaries.items() if not tv.startswith(("IDX:", "BENCH:"))}
+            current = {tv: s for tv, s in stocks.items() if not self.market_asof or s.get("last_day") == self.market_asof}
+            annual = rs_ranks({tv: s.get("rs_raw") for tv, s in current.items()})
+            previous = rs_ranks({tv: s.get("rs_raw_prev") for tv, s in current.items()})
+            quarter = rs_ranks({tv: s.get("rs3m_raw") for tv, s in current.items()})
+            month = rs_ranks({tv: s["perf"][1] for tv, s in current.items() if s.get("perf")})
+            for tv, s in stocks.items():
+                delta = annual[tv] - previous[tv] if tv in annual and tv in previous else None
+                s.update(rs=annual.get(tv), rs3m=quarter.get(tv), rs1m=month.get(tv), rs_chg=delta)
 
     def _print_console_report(self, issues: list[dict]):
         bad = [i for i in issues if i["kind"] not in ("note", "check")]
@@ -2866,7 +2842,12 @@ class Handler(BaseHTTPRequestHandler):
                 except (KeyError, ValueError):
                     return self._send_json(400, {"error": "Invalid window"})
                 if matrix:
-                    return self._send_json(200, eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat()))
+                    result = eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat())
+                    if qs.get("tracker") == "1":
+                        # Rank the full market even when eng is a filtered request view.
+                        ranks = ENGINE.tracker_ranks.get(ENGINE, end.isoformat())
+                        result["ranks"] = {tv: ranks[tv] for tv in result["prices"] if tv in ranks}
+                    return self._send_json(200, result)
                 return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat()))
             return self._send_json(200,eng.library.members(tv))
 

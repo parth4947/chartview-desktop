@@ -1205,6 +1205,36 @@ def detect_setups(
 # ----------------------------------------------------------------------------
 # Master Single-Symbol Computation
 # ----------------------------------------------------------------------------
+def weighted_rs(closes, end):
+    """Weighted trailing returns, shared by cached summaries and historical ranks."""
+    if end < 63:
+        return None
+    last = float(closes[end])
+    returns = [last / float(closes[end - lag]) - 1 for lag in (63, 126, 189, 252) if end >= lag]
+    returns.extend([returns[-1]] * (4 - len(returns)))
+    a, b, c, d = returns
+    return round(.40*a + .20*b + .20*c + .20*d, 5)
+
+
+def rs_ranks(scores):
+    """Map eligible scores to 1–99. Equal scores share the midpoint of their ranks."""
+    items = sorted((score, tv) for tv, score in scores.items() if score is not None)
+    n = len(items)
+    ranks = {}
+    if n < 2:
+        return ranks
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and items[j][0] == items[i][0]:
+            j += 1
+        rank = round(1 + 49 * (i + j - 1) / (n - 1))
+        for k in range(i, j):
+            ranks[items[k][1]] = rank
+        i = j
+    return ranks
+
+
 def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_anchors=None, idx_meta=None, need_chart: bool = True, cached_setups=None):
     ex, name = tv.split(":", 1)
     c_daily = df["c"].to_numpy(dtype=np.float64)
@@ -1223,18 +1253,8 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
     dath = round((float(c_daily[-1]) / ath - 1.0) * 100.0, 2)
     last_day = df.index[-1].strftime("%Y-%m-%d")
 
-    def _rs_raw_at(end_idx: int):
-        if end_idx < 63:
-            return None
-        c0 = c_daily[end_idx]
-        r3 = (c0 / c_daily[end_idx - 63] - 1.0) if end_idx >= 63 else 0.0
-        r6 = (c0 / c_daily[end_idx - 126] - 1.0) if end_idx >= 126 else r3
-        r9 = (c0 / c_daily[end_idx - 189] - 1.0) if end_idx >= 189 else r6
-        r12 = (c0 / c_daily[end_idx - 252] - 1.0) if end_idx >= 252 else r9
-        return round(0.40 * r3 + 0.20 * r6 + 0.20 * r9 + 0.20 * r12, 5)
-
-    rs_raw = _rs_raw_at(n_d - 1)
-    rs_raw_prev = _rs_raw_at(n_d - 22)
+    rs_raw = weighted_rs(c_daily, n_d - 1)
+    rs_raw_prev = weighted_rs(c_daily, n_d - 22)
     rs3m_raw = round(float(c_daily[-1] / c_daily[-64] - 1.0), 5) if n_d > 63 else None
 
     ad_d = daily_adr(df, ADR_LEN)

@@ -1,13 +1,15 @@
 import sqlite3
 import unittest
 from types import SimpleNamespace
+from threading import RLock
 from unittest.mock import Mock
 
 import numpy as np
 import pandas as pd
 
-from indicators import compute_symbol
-from market_pulse import aggregate, grid_frame, participation
+from indicators import compute_symbol, rs_ranks, weighted_rs
+from market_pulse import TrackerRanks, aggregate, grid_frame, participation
+from market_library import MarketLibrary
 
 
 def prices(closes):
@@ -46,6 +48,53 @@ class ParticipationTests(unittest.TestCase):
         self.assertEqual(result["history"][-1]["total"], 3)
         self.assertEqual(result["shifts"]["e10"], {"gained":["up"], "lost":["down"], "compared":2})
         self.assertEqual(result["shifts"]["e50"]["compared"], 0)
+
+
+class RankTests(unittest.TestCase):
+    def test_trailing_weights_and_short_history(self):
+        closes = [100.] * 253
+        closes[0], closes[63], closes[126], closes[189], closes[252] = 25, 50, 80, 125, 100
+        self.assertAlmostEqual(weighted_rs(closes, 252), .4*(-.2) + .2*(.25+1+3))
+        self.assertEqual(weighted_rs(closes, 63), 1)
+        self.assertIsNone(weighted_rs(closes, 62))
+
+    def test_ties_stale_prices_and_independent_short_ranks(self):
+        from chartview import ChartviewEngine
+        self.assertEqual(rs_ranks({"A": .1, "B": .1, "C": None}), {"A": 50, "B": 50})
+        self.assertEqual(rs_ranks({"A": .1}), {})
+        stocks = {tv: dict(rs_raw=a, rs_raw_prev=-a, rs3m_raw=b, perf=[None,c], last_day="2026-01-05")
+                  for tv,a,b,c in [("A",3,1,2),("B",2,2,1),("C",1,3,3),("IDX:X",4,4,4)]}
+        stocks["old"] = dict(stocks["A"], last_day="2026-01-02", rs=99)
+        eng = SimpleNamespace(summaries=stocks, lock=RLock(), market_asof="2026-01-05")
+        ChartviewEngine._compute_universe_rs_ratings(eng)
+        self.assertEqual([stocks["A"][k] for k in ("rs","rs3m","rs1m","rs_chg")], [99,1,50,98])
+        self.assertIsNone(stocks["old"]["rs"])
+        self.assertNotIn("rs", stocks["IDX:X"])
+
+    def test_replay_adjusts_prices_before_ranking_and_never_uses_future_closes(self):
+        dates = pd.bdate_range("2024-01-01", periods=301).strftime("%Y-%m-%d").tolist()
+        def db():
+            conn = sqlite3.connect(":memory:")
+            conn.execute("CREATE TABLE daily(sym TEXT, d TEXT, c REAL, PRIMARY KEY(sym,d))")
+            for tv, last, future in [("A",110,5), ("B",100,200), ("old",900,10)]:
+                series = [100]*299 + [last,future]
+                conn.executemany("INSERT INTO daily VALUES (?,?,?)",
+                                 [(tv,d,v) for d,v in zip(dates,series) if tv!="old" or d!=dates[-2]])
+            return conn
+        adjusted = prices([50]*299+[60,45])
+        eng = SimpleNamespace(summaries={t:{"rs":77} for t in ("A","B","C","old","IDX:X")},
+            market_asof=dates[-1], chart_generation=0, lock=RLock(), open_db=db,
+            read_adjustments=lambda:{}, auto_adjust_on=lambda:False, extra_symbols=set(),
+            verified_prices={"C":True}, load_prices_df=Mock(return_value=(adjusted,[])))
+        cache = TrackerRanks()
+        self.assertEqual(cache.get(eng,dates[-1])["A"][0],77)
+        ranks = cache.get(eng,dates[-2])
+        self.assertEqual(ranks, {"C":(99,99,99), "A":(50,50,50), "B":(1,1,1)})
+        self.assertEqual(cache.get(eng,dates[-3])["A"],(50,50,50))
+        eng.load_prices_df.assert_called_once()
+        eng.chart_generation += 1
+        self.assertEqual(cache.get(eng,dates[-2]),ranks)
+        self.assertEqual(eng.load_prices_df.call_count,2)
 
 
 class GridTests(unittest.TestCase):
@@ -114,6 +163,21 @@ class GridTests(unittest.TestCase):
     def test_initial_calendar_and_validation(self):
         result = grid_frame(self.engine, {"symbols":["IDX:TEST"]})
         self.assertEqual(result["dates"], self.frame.index.strftime("%Y-%m-%d").tolist())
+        self.assertEqual(result["day"],result["dates"][-1])
+        self.assertEqual(result["charts"]["IDX:TEST"]["D"]["c"][-1][4],1000)
         for symbols in ([],["NSE:X"]*10,["NSE:UNKNOWN"]):
             with self.assertRaises(ValueError):
                 grid_frame(self.engine, {"symbols":symbols})
+
+    def test_tracker_swing_preview_uses_only_visible_history(self):
+        frame = prices(list(range(1,371)))
+        frame.iloc[320,1] = 500
+        frame.iloc[350,1] = 900
+        self.engine.library = MarketLibrary
+        self.engine.load_prices_df.return_value = frame, []
+        day = frame.index[349].date().isoformat()
+        result = grid_frame(self.engine, {"symbols":["NSE:X"],"day":day,"swing_preview":True})
+        preview = result["charts"]["NSE:X"]["preview_av"]
+        self.assertEqual(preview["d"],frame.index[320].date().isoformat())
+        self.assertEqual(preview["rows"]["D"][-1][0],day)
+        self.assertEqual(preview["rows"]["W"][-1][1],preview["rows"]["D"][-1][1])

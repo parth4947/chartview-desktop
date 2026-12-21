@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {build,compare}=require('../static/tracker.js');
+const {build,compare,sessionIndex}=require('../static/tracker.js');
 
 test('rank by period and keep daily changes, flats and unpriced members separate',()=>{
   const data={groups:[{tv:'sector',name:'Sector',values:[100,120,110]}]};
@@ -10,6 +10,7 @@ test('rank by period and keep daily changes, flats and unpriced members separate
   const period={prices:{A:[100,99],B:[100,110],C:[10,10],D:[null,8]}};
   const [g]=build(data,daily,period,2);
   assert.equal(g.move.toFixed(1),'10.0');
+  assert.equal(g.today.toFixed(1),'-8.3');
   assert.deepEqual([g.up,g.down,g.valid,g.breadth],[1,1,3,1/3]);
   assert.equal(g.stocks.length,5);
   assert.equal(g.stocks[0].rs,91);
@@ -18,6 +19,28 @@ test('rank by period and keep daily changes, flats and unpriced members separate
   assert.equal(g.stocks.sort(compare(['move',-1]))[0].tv,'B');
   assert.equal(g.stocks.sort(compare(['today',-1]))[0].tv,'A');
   assert.equal(g.stocks.sort(compare(['move',1]))[0].tv,'A');
+});
+
+test('replay uses the same cut-off for group moves and dated ranks, never the live rating',()=>{
+  const data={groups:[{tv:'A',name:'First',values:[100,110,105,900]},
+                      {tv:'B',name:'Second',values:[100,90,99,50]}]};
+  const daily={members:{A:['X'],B:['Y']},prices:{X:[12,10,90],Y:[9,10,95]},ranks:{X:[45,73,86]}};
+  const window={prices:{X:[8,10],Y:[10,10]}};
+  const groups=build(data,daily,window,2,2);
+  assert.equal(groups[0].move.toFixed(1),'5.0');
+  assert.equal(groups[0].today.toFixed(1),'-4.5');
+  assert.deepEqual(groups[0].stocks[0].ranks,[45,73,86]);
+  assert.equal(groups[0].stocks[0].rs,45);
+  assert.equal(groups[1].stocks[0].rs,undefined);
+  assert.equal(groups.sort(compare(['today',-1]))[0].tv,'B');
+  assert.equal(groups.sort(compare(['move',-1]))[0].tv,'A');
+});
+
+test('tracker opens on latest and uses prior session for weekends, with a daily baseline',()=>{
+  const dates=['2026-12-17','2026-12-18','2026-12-21'];
+  assert.equal(sessionIndex(dates),2);
+  assert.equal(sessionIndex(dates,'2026-12-20'),1);
+  assert.equal(sessionIndex(dates,'2026-12-16'),1);
 });
 
 test('a group with no eligible members keeps its own return',()=>{

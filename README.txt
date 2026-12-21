@@ -99,7 +99,17 @@ Radar
   the highest preceding close in that window. Relative change is in
   percentage points vs the stored market index or equal-weight fallback.
 
-Replay
+Charts and Tracker replay
+  Grid and Focus replay open at the latest session every time. Pick a
+  date or drag the slider back to start. The selection stays fixed.
+  Markets > Tracker also opens Replay at the latest session. Shift +
+  Left / Right steps by session. Play follows the selected stock as
+  groups and stocks reorder. Replay uses current membership and filters.
+  Today stays visible beside the selected period in both tables.
+  The RS menu switches between weighted 12M and simple 3M or 1M ranks
+  across the market as of the displayed session.
+
+Research replay
   By default, Replay starts 63 sessions back when available. Use a date,
   slider, Play or Left / Right with steps of 1, 5 or 21 sessions. A holiday
   resolves to the preceding available day. Each step reads the entire

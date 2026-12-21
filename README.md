@@ -68,7 +68,7 @@ The US screen uses the TradingView scanner. Stock and US index history use Yahoo
 
 ## Replaying a page of charts
 
-Use **Charts → Replay** on a grid or in Focus. Replay starts about three trading months back. Choose a date or drag the slider, then use **Play**, **Space** or the arrow keys. Non-trading dates use the preceding available session. Double-click a grid chart to follow it on daily, weekly, monthly and quarterly panels. **Esc** restores the original page.
+Use **Charts → Replay** on a grid or in Focus. Each replay opens at the latest available session for the selection. Choose an earlier date or drag the slider, then use **Play**, **Space** or the arrow keys. Non-trading dates use the preceding available session. Double-click a grid chart to follow it on daily, weekly, monthly and quarterly panels. **Esc** restores the original page.
 
 Use **C** for candles, **H** for Heikin Ashi and **L** for a closing-price line. Grid replay also supports **D**, **W**, **M** and **Q**. Changing these controls keeps the replay date and leaves your usual chart settings alone.
 
@@ -96,13 +96,27 @@ Pick a card, choose **1M** through **1Y**, then hover over the plot or use the l
 
 ## After the close
 
-Open **Markets → Tracker** in India or the US. Start with **Today** and **Sectors**. The left table ranks groups and counts rising and falling members. The middle table ranks their stocks. Click a heading to sort. Try **1M** to compare the monthly move against the **Today** column. These are real close-to-close returns using the latest benchmark session. Missing closes show a dash and stay out of the up/down counts. Tracker always uses the latest session, even when Matrix is on a replay date.
+Open **Markets → Tracker** in India or the US. Start with **Today** and **Sectors**. The left table ranks groups and counts rising and falling members. The middle table ranks their stocks. Click a heading to sort. Choosing **1W**, **1M**, **3M**, **6M** or **1Y** keeps **Today** in both tables and adds the selected return beside it. The periods use 5, 21, 63, 126 or 252 benchmark sessions. Up / Dn counts members over the selected period. Returns require real closes at both endpoints. Missing returns show a dash and stay out of the counts.
 
 Use **← →** for groups, **↑ ↓** for stocks, **D / W / M / Q** for timeframes and **F** for a larger chart. Press **X** to toggle a flag. Right-click a stock or use **Flag / List** to choose a color, save it to a watchlist or record it in the journal. **Open charts** sends the priced stocks in the middle table to the grid.
 
 **Auto AVWAP** previews the volume-weighted price from the daily high of the swing week used by Weekly Cup. It needs enough history and volume. A preview alone says nothing about setup qualification. **+ Draw** then click a bar, or Alt-click directly, to save a pivot or AVWAP. Saved lines are shared with Charts and stay visible with Auto off.
 
 **Major stocks** beside the market switch filters members and breadth while keeping the original group history and full-universe RS ranks. India uses known caps of at least ₹5,000 Cr, with no turnover rule. US uses at least $1B and estimated daily turnover of at least $25M. Orange labels mark smaller stocks with known caps. Each market remembers its setting.
+
+### Reading stock RS
+
+**RS 12M** is Chartview's default price-strength rank. The score combines trailing returns ending at the same real close, with 40% on 63 sessions and 20% each on 126, 189 and 252 sessions. These windows overlap. A large advance earlier in the year can keep the score high during a consolidation. Stocks need at least 63 sessions of returns. Until all four windows are available, the longest available window fills each missing longer one.
+
+Chartview ranks eligible stocks with a close on the same date across the full local market. The scale runs from 1 to 99, with ties sharing their average rank. An RS of 90 is roughly the top tenth of that market. It says nothing about the size of a stock's gain or its next move.
+
+In Tracker, use the **RS 12M** menu above the stocks to sort by **RS 3M** or **RS 1M**. These rank returns over 63 or 21 stock sessions respectively. Hover over an RS value to compare all three. For example, use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** elsewhere measures the change in the weighted rank over 21 sessions.
+
+### Replaying Tracker
+
+**Replay** opens at the latest benchmark session independently of Matrix. Choose a date, drag the slider or press **Shift + ← / →** to step through sessions. Weekends and holidays use the preceding available session. **Play** follows the selected stock as both lists reorder. **Today** refers to the displayed session. If there is too little benchmark history for the selected period, Tracker switches to **Today**. **Latest** jumps to the end and **Exit replay** or **Esc** returns to normal review.
+
+Prices, breadth, stock ranks, developing candles and swing AVWAP use data through the selected session. The first historical rank calculation may take a few seconds. Membership, size filters, flags and watchlists reflect the current market and your current choices. This can bias historical comparisons. Saved lines are read-only in Tracker replay. Flags and list changes still save, journal notes use the displayed session and **Open latest charts** opens full history.
 
 ## Reading the market matrix
 

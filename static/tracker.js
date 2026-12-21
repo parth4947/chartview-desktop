@@ -1,4 +1,4 @@
-/* Latest-session review. Prices always use the benchmark's exact session dates. */
+/* Session review. Prices always use the benchmark's exact session dates. */
 const MarketTracker = (() => {
   'use strict';
   const periods={1:'Today',5:'1W',21:'1M',63:'3M',126:'6M',252:'1Y'};
@@ -11,21 +11,27 @@ const MarketTracker = (() => {
       return dir*(typeof x==='string'?x.localeCompare(y):x-y) || a.name.localeCompare(b.name);
     };
   }
-  function build(data,daily,windowData,span){
+  const horizons=['12M','3M','1M'];
+  function sessionIndex(dates,day){
+    return day?Math.max(1,dates.findLastIndex(d=>d<=day)):dates.length-1;
+  }
+  function build(data,daily,windowData,span,index=data.groups[0]?.values.length-1){
     const rows=new Map();
     return data.groups.map(g=>{
       const stocks=(daily.members[g.tv]||[]).map(tv=>{
         if(!rows.has(tv)){
           const [prev,close,rs]=daily.prices[tv]||[];
           const [start,end]=windowData.prices[tv]||[];
-          rows.set(tv,{tv,name:ticker(tv),close,rs,today:change(prev,close),move:change(start,end)});
+          const ranks=daily.ranks ? daily.ranks[tv]||[] : [rs];
+          rows.set(tv,{tv,name:ticker(tv),close,ranks,rs:ranks[0],covered:!!daily.prices[tv],
+            today:change(prev,close),move:change(start,end)});
         }
         return rows.get(tv);
       });
       const up=stocks.filter(r=>r.move>0).length,down=stocks.filter(r=>r.move<0).length;
       const valid=stocks.filter(r=>r.move!=null).length;
       return {tv:g.tv,name:g.name,stocks,up,down,valid,breadth:valid?up/valid:null,
-        move:change(g.values.at(-1-span),g.values.at(-1))};
+        today:change(g.values[index-1],g.values[index]),move:change(g.values[index-span],g.values[index])};
     });
   }
 
@@ -34,13 +40,15 @@ const MarketTracker = (() => {
     const orders={groups:['move',-1],stocks:['move',-1]};
     let box,data,cfg,span=1,model,groups=[],stocks=[],group,stock,preferred;
     let controller,revision=0,selection=0,warm,chartTimer;
+    let index,day,playing=false,timer,debounce,shown,rank=0,keepStock,hasRanks;
     const windows=new Map();
+    const frames=new Map();
     const prefKey='chartview.tracker',resumeKey=prefKey+'.resume';
     let resume;
     function remember(){
       if(!box || !group)return;
       try{
-        sessionStorage.setItem(resumeKey,JSON.stringify({family:cfg.group,group:group.tv,stock:stock?.tv,span,orders}));
+        sessionStorage.setItem(resumeKey,JSON.stringify({family:cfg.group,group:group.tv,stock:stock?.tv,span,orders,day,rank}));
       }catch{}
     }
     const opts={tf:'D',type:'c',rsi:false,hd:false,auto:true,drawing:false,expand,disarm};
@@ -60,6 +68,15 @@ const MarketTracker = (() => {
           <div id="tr-index"></div>
           <span class="lab-spacer"></span>
           <span class="tr-keys"><b>← →</b> Groups &nbsp; <b>↑ ↓</b> Stocks &nbsp; <b>X</b> Flag &nbsp; <b>F</b> Expand</span>
+          <div id="tr-time" hidden>
+            <input id="tr-date" type="date" aria-label="Replay date">
+            <button data-tr="prev" title="Previous session (Shift + ←)">←</button>
+            <button data-tr="play">Play</button>
+            <button data-tr="next" title="Next session (Shift + →)">→</button>
+            <input id="tr-seek" type="range" min="1" aria-label="Replay session">
+            <button data-tr="latest">Latest</button>
+          </div>
+          <button data-tr="replay" title="Replay with current members and filters">Replay</button>
         </div>
         <div class="tr-grid">
           <section class="tr-list"><div class="tr-title" id="tr-gt"></div><div id="tr-groups"></div></section>
@@ -81,6 +98,18 @@ const MarketTracker = (() => {
           </section>
         </div>`;
       root.appendChild(box);
+      $('tr-date').onchange=e=>{
+        seek(sessionIndex(data.dates,e.target.value));
+        e.target.blur();
+      };
+      $('tr-seek').oninput=e=>seek(+e.target.value,false,true);
+      $('tr-seek').onchange=e=>e.target.blur();
+      box.onchange=e=>{
+        if(e.target.id!=='tr-rank')return;
+        rank=+e.target.value;
+        orders.stocks=['rs',-1];
+        stockTable();highlight('tr-stocks',stocks.indexOf(stock));
+      };
       box.onclick=click;
       box.oncontextmenu=e=>{
         const row=e.target.closest('[data-ts]');
@@ -94,32 +123,106 @@ const MarketTracker = (() => {
     function controls(){
       for(const b of box.querySelectorAll('[data-tr]')){
         const k=b.dataset.tr;
-        if(k==='expand'||k==='save')continue;
+        if(['expand','save','prev','next','latest','play','replay','retry'].includes(k))continue;
+        if(k==='span')b.disabled=+b.dataset.value>index;
         const on=k==='span'?+b.dataset.value===span:k==='draw'?opts.drawing:b.dataset.value?opts[k]===b.dataset.value:opts[k];
         b.classList.toggle('on',!!on);
         b.setAttribute('aria-pressed',String(!!on));
       }
     }
-    function hide(){
+    const button=k=>box.querySelector('[data-tr="'+k+'"]');
+    function timeline(){
+      opts.replaying=!!day;
+      box.classList.toggle('tr-replay',!!day);
+      $('tr-time').hidden=!day;
+      button('replay').textContent=day?'Exit replay':'Replay';
+      button('replay').setAttribute('aria-pressed',String(!!day));
+      $('perf-charts').textContent=day?'Open latest charts':'Open charts';
+      if(!day)return;
+      const last=data.dates.length-1;
+      Object.assign($('tr-date'),{min:data.dates[1],max:data.dates[last],value:day});
+      Object.assign($('tr-seek'),{max:last,value:index});
+      button('prev').disabled=index<=1;
+      button('play').disabled=button('next').disabled=button('latest').disabled=index>=last;
+      button('play').textContent=playing?'Pause':'Play';
+    }
+    function pause(){
+      clearTimeout(timer);
+      playing=false;
+      if(box)button('play').textContent='Play';
+    }
+    async function schedule(){
+      clearTimeout(timer);
+      if(!playing||!stock)return;
+      const ticket=selection,next=index+1,start=performance.now();
+      // Keep the current session visible until both lists and the chart are ready.
+      try{
+        await Promise.all([snapshot(1,next),snapshot(span,next),stock.covered&&loadFrame(stock.tv,data.dates[next])]);
+      }catch{
+        if(ticket===selection){pause();host.toast('Could not load the next session. Try Play again.');}
+        return;
+      }
+      if(playing&&ticket===selection)
+        timer=setTimeout(()=>seek(next,true),Math.max(0,500-(performance.now()-start)));
+    }
+    function seek(i,automatic=false,drag=false){
+      clearTimeout(debounce);
+      const last=data.dates.length-1;
+      if(!automatic||i>=last)pause();
+      index=i==null?last:Math.max(1,Math.min(last,i));
+      day=i==null?null:data.dates[index];
+      if(span>index)span=1;
+      keepStock=stock?.tv||keepStock;
+      model=null;
+      ++revision;
+      cancelChart();
+      opts.drawing=false;
+      timeline();
+      if(drag){
+        debounce=setTimeout(()=>render(data,cfg,preferred),95);
+      }else render(data,cfg,preferred);
+    }
+    function hide(preserveDay=false){
       if(!box)return;
       ++revision;
+      pause();
+      clearTimeout(debounce);
+      if(!preserveDay)day=null;
+      if($('perf-charts'))$('perf-charts').textContent='Open charts';
       cancelChart();
       controller.abort();
       windows.clear();
+      frames.clear();
+      keepStock=shown=null;
       box.remove();
       opts.drawing=false;
       box=data=model=group=stock=resume=null;
       groups=stocks=[];
     }
-    function snapshot(n){
-      if(!windows.has(n)){
-        const query=new URLSearchParams({group:cfg.group,start:data.dates.at(-1-n),end:data.dates.at(-1)});
-        windows.set(n,chartRequest('/api/matrix?'+query,{signal:controller.signal}).then(r=>{
+    function snapshot(n,at=index){
+      const key=at+':'+n;
+      if(!windows.has(key)){
+        const query=new URLSearchParams({group:cfg.group,start:data.dates[at-n],end:data.dates[at]});
+        if(n===1)query.set('tracker','1');
+        const job=chartRequest('/api/matrix?'+query,{signal:controller.signal}).then(r=>{
           if(!r.ok)throw Error('Could not read member prices');
           return r.json();
-        }));
+        });
+        windows.set(key,job);
+        job.catch(()=>{if(windows.get(key)===job)windows.delete(key);});
+        if(windows.size>12)windows.delete(windows.keys().next().value);
       }
-      return windows.get(n);
+      return windows.get(key);
+    }
+    async function loadFrame(tv,date){
+      const key=date+':'+tv,signal=controller.signal;
+      if(frames.has(key))return frames.get(key);
+      const chart=await host.trackerFrame(tv,date,signal);
+      if(!signal.aborted){
+        frames.set(key,chart);
+        if(frames.size>12)frames.delete(frames.keys().next().value);
+      }
+      return chart;
     }
     async function render(series,config,active){
       if(!box){
@@ -130,21 +233,26 @@ const MarketTracker = (() => {
           if(item?.family===config.group && periods[item.span]){
             resume=item;
             span=item.span;
+            day=item.day;
+            rank=item.rank||0;
             Object.assign(orders,item.orders);
           }
         }catch{}
       }
       data=series;cfg=config;preferred=resume?.group||active;
-      if(span>=data.dates.length)span=1;
+      index=sessionIndex(data.dates,day);
+      if(day)day=data.dates[index];
+      if(span>index)span=1;
+      timeline();
       const ticket=++revision,ref=data.reference,meta=host.context().meta;
-      const end=data.dates.at(-1),start=data.dates.at(-1-span);
-      $('perf-source').textContent='Latest session · '+end+'  /  '+periods[span]+' vs '+start+
+      const end=data.dates[index],start=data.dates[index-span];
+      $('perf-source').textContent=(day?'Replay · Current members · ':'Latest session · ')+end+'  /  '+periods[span]+' vs '+start+
         (meta.major_only?'  /  Major stocks · '+(meta.market==='us'?'$1B+ · $25M turnover':'₹5,000 Cr+'):'');
       $('perf-source').title='Member counts use the selected stock filter. Group returns and RS use the full group and market.';
       controls();
       if(!model){
         cancelChart();
-        $('tr-groups').scrollTop=0;
+        if(!day)$('tr-groups').scrollTop=0;
         group=stock=null;groups=stocks=[];
         $('tr-groups').textContent=$('tr-stocks').textContent='';
         $('tr-gt').textContent='Reading members…';
@@ -154,9 +262,16 @@ const MarketTracker = (() => {
         try{
           const [daily,windowData]=await Promise.all([snapshot(1),snapshot(span)]);
           if(ticket!==revision)return;
-          model=build(data,daily,windowData,span);
+          hasRanks=!!daily.ranks;
+          if(!hasRanks)rank=0;
+          if(day&&!hasRanks){
+            pause();
+            return message('Restart Chartview to enable Tracker replay.');
+          }
+          model=build(data,daily,windowData,span,index);
         }catch{
           if(ticket!==revision)return;
+          pause();
           windows.clear();
           $('tr-gt').textContent='Prices unavailable';
           return message('Could not load members. <button class="btn" data-tr="retry">Retry</button>');
@@ -168,10 +283,11 @@ const MarketTracker = (() => {
         const matches=g.stocks.filter(s=>(q.includes(':')?s.tv:s.name).includes(q));
         return matches.length?{...g,matches}:null;
       }).filter(Boolean);
-      $('tr-index').innerHTML=esc(ref.name)+' '+pct(change(ref.values.at(-1-span),ref.values.at(-1)))+
+      $('tr-index').innerHTML=esc(ref.name)+' '+pct(change(ref.values[index-span],ref.values[index]))+
         '<span class="tr-summary"> <span class="up">↑ '+groups.filter(g=>g.move>0).length+'</span> / <span class="dn">↓ '+groups.filter(g=>g.move<0).length+'</span> groups</span>';
       groupTable();
-      selectGroup(groups.find(g=>g.tv===preferred)||groups.find(g=>g.stocks.length)||groups[0],resume?.stock||stock?.tv);
+      selectGroup(groups.find(g=>g.tv===preferred)||groups.find(g=>g.stocks.length)||groups[0],resume?.stock||keepStock||stock?.tv);
+      keepStock=null;
       resume=null;
     }
     function table(kind,cols,body){
@@ -184,21 +300,26 @@ const MarketTracker = (() => {
     function groupTable(){
       groups.sort(compare(orders.groups));
       $('tr-gt').innerHTML=esc(host.groupTitles[cfg.group])+' <small>'+groups.length+'</small>';
-      table('groups',[['name','Group'],['breadth','Up / Dn','Sort by share rising over the selected period'],['move',periods[span]]],
+      const cols=[['name','Group'],['breadth','Up / Dn','Sort by share rising over the selected period'],[span===1?'move':'today','Today']];
+      if(span!==1)cols.push(['move',periods[span]]);
+      table('groups',cols,
         groups.map((g,i)=>'<tr data-tg="'+i+'"><td title="'+esc(g.name)+'">'+esc(shortName(g))+'</td>'+
         '<td title="'+g.up+' up, '+g.down+' down, '+(g.valid-g.up-g.down)+' flat, '+(g.stocks.length-g.valid)+' missing">'+
         (g.valid?'<span class="up">'+g.up+'</span> / <span class="dn">'+g.down+'</span><i style="--rise:'+100*g.breadth+'%;--fall:'+100*g.down/g.valid+'%"></i>':'—')+
-        '</td><td>'+pct(g.move)+'</td></tr>').join(''));
+        '</td><td>'+pct(g.today)+'</td>'+(span===1?'':'<td>'+pct(g.move)+'</td>')+'</tr>').join(''));
     }
     function stockTable(){
+      for(const r of stocks)r.rs=r.ranks[rank];
       stocks.sort(compare(orders.stocks));
       $('tr-st').innerHTML=group?'<span title="'+esc(group.name)+'">'+esc(group.name)+'</span><small>'+
         (group.matches?stocks.length+' / ':'')+group.stocks.length+(group.stocks.length===1?' stock':' stocks')+'</small>':'Stocks';
-      const cols=[['name','Symbol'],['rs','RS','12-month relative strength rank'],[span===1?'move':'today','Today']];
+      if(group&&hasRanks)$('tr-st').insertAdjacentHTML('beforeend','<select id="tr-rank" aria-label="Relative strength period" title="Rank across the full market. 12M weights trailing 3/6/9/12M returns 40/20/20/20. 3M and 1M rank the corresponding returns.">'+
+        horizons.map((h,i)=>'<option value="'+i+'"'+(rank===i?' selected':'')+'>RS '+h+'</option>').join('')+'</select>');
+      const cols=[['name','Symbol'],['rs','RS',horizons[rank]+' relative strength rank across the full market'],[span===1?'move':'today','Today']];
       if(span!==1)cols.push(['move',periods[span]]);
       table('stocks',cols,stocks.map((r,i)=>'<tr data-ts="'+i+'"><td title="'+esc(r.tv)+' · Right-click to flag or save">'+
         '<span data-tr-mark="'+esc(r.tv)+'">'+stockMark(r.tv)+'</span>'+stockLabel(r.tv,r.name)+'</td>'+
-        '<td class="'+(r.rs>=80?'tr-rs':'')+'">'+(r.rs??'—')+'</td>'+
+        '<td title="'+horizons.map((h,i)=>h+' RS '+(r.ranks[i]??'—')).join(' · ')+'" class="'+(r.rs>=80?'tr-rs':'')+'">'+(r.rs??'—')+'</td>'+
         '<td>'+pct(r.today)+'</td>'+(span===1?'':'<td>'+pct(r.move)+'</td>')+'</tr>').join(''));
     }
     function highlight(id,at){
@@ -224,7 +345,7 @@ const MarketTracker = (() => {
     }
     function cancelChart(){
       ++selection;
-      clearTimeout(chartTimer);clearTimeout(warm);
+      clearTimeout(chartTimer);clearTimeout(warm);clearTimeout(timer);
     }
     function message(html){
       $('tr-message').hidden=!html;
@@ -232,7 +353,7 @@ const MarketTracker = (() => {
       $('tr-plot').hidden=!!html;
       $('perf-charts').disabled=!stocks.some(r=>r.close!=null);
       box.querySelector('[data-tr="save"]').disabled=!stock;
-      box.querySelector('[data-tr="draw"]').disabled=!!html;
+      button('draw').disabled=!!html||!!day;
       if(html)$('tr-foot').textContent='';
     }
     function selectStock(row){
@@ -241,37 +362,51 @@ const MarketTracker = (() => {
       disarm();
       const i=stocks.indexOf(row);
       highlight('tr-stocks',i);
-      if(!row)return message('No matching stocks. Try another group or clear the filters.');
+      if(!row){pause();return message('No matching stocks. Try another group or clear the filters.');}
       const current=selection;
-      function plot(){
+      function plot(chart){
         if(current!==selection)return;
-        const chart=host.trackerPeek(row.tv);
-        if(!chart)return message('No local chart for '+esc(row.tv));
+        shown=chart;
+        if(!chart){
+          schedule();
+          return message('No local chart for '+esc(row.tv)+(day?' through '+day:''));
+        }
         message('');
         host.trackerPlot($('tr-plot'),opts,chart);
         footer();
+        if(day)return schedule();
         warm=setTimeout(()=>{
           const next=[i+1,i+2,i+3,i-1,i-2].map(j=>stocks[j]?.tv).filter(Boolean);
           if(next.length)host.trackerLoad(next).catch(()=>{});
         },45);
       }
-      if(host.trackerPeek(row.tv))return plot();
+      const key=day+':'+row.tv;
+      if(day&&frames.has(key))return plot(frames.get(key));
+      if(!day&&host.trackerPeek(row.tv))return plot(host.trackerPeek(row.tv));
+      if(day&&!row.covered)return plot(null);
       message('Loading '+esc(row.name)+'…');
       chartTimer=setTimeout(async()=>{
-        try{await host.trackerLoad([row.tv]);}
-        catch{if(current===selection)message('Could not load chart. <button data-tr="retry" class="btn">Retry</button>');return;}
-        plot();
+        try{
+          if(day)return plot(await loadFrame(row.tv,day));
+          await host.trackerLoad([row.tv]);
+          plot(host.trackerPeek(row.tv));
+        }catch{
+          if(current===selection){
+            pause();
+            message('Could not load chart. <button data-tr="retry" class="btn">Retry</button>');
+          }
+        }
       },30);
     }
     function footer(){
-      const chart=stock && host.trackerPeek(stock.tv);
+      const chart=stock && shown;
       if(!chart||!$('tr-message').hidden)return;
       const anchor=chart.preview_av?.d,info=host.info(stock.tv);
-      const label=chart.last_day!==data.dates.at(-1)?'Last bar '+chart.last_day:info.industry||info.sector||stock.tv;
+      const label=chart.last_day!==data.dates[index]?'Last bar '+chart.last_day:info.industry||info.sector||stock.tv;
       $('tr-foot').innerHTML=opts.drawing?'Click a bar for pivot or AVWAP · Esc to cancel':
         '<span>'+esc(label)+'</span>'+(opts.auto?'<span class="'+(anchor?'tr-anchor':'')+'">'+
         (anchor?'Swing AVWAP · '+esc(anchor):'No swing AVWAP')+'</span>':'')+
-        '<span class="lab-spacer"></span><span>Alt + click to draw</span>';
+        '<span class="lab-spacer"></span><span>'+(day?'Replay · Shift + ← → to step':'Alt + click to draw')+'</span>';
     }
     function disarm(){
       if(!opts.drawing)return;
@@ -285,7 +420,8 @@ const MarketTracker = (() => {
       btn.setAttribute('aria-label',btn.title);
     }
     function menu(anchor){
-      if(stock)host.stockMenu(anchor,stock.tv,data.dates.at(-1));
+      pause();
+      if(stock)host.stockMenu(anchor,stock.tv,data.dates[index]);
     }
     function open(){
       const rows=stocks.filter(r=>r.close!=null);
@@ -295,6 +431,13 @@ const MarketTracker = (() => {
       const el=e.target.closest('button,[data-tg],[data-ts]');
       if(!el)return;
       const {tg,ts,field,kind,tr,value}=el.dataset;
+      if(tr==='replay')return seek(day?null:data.dates.length-1);
+      if(tr==='prev'||tr==='next')return seek(index+(tr==='next'?1:-1));
+      if(tr==='latest')return seek(data.dates.length-1);
+      if(tr==='play'){
+        if(playing)return pause();
+        playing=true;timeline();schedule();return;
+      }
       if(tg!=null)return selectGroup(groups[+tg]);
       if(ts!=null)return selectStock(stocks[+ts]);
       if(field){
@@ -311,8 +454,11 @@ const MarketTracker = (() => {
         opts.drawing=!opts.drawing;controls();footer();return;
       }
       if(tr==='span'){
-        if(span===+value || +value>=data.dates.length)return;
-        span=+value;model=null;preferred='';orders.groups=['move',-1];orders.stocks=['move',-1];
+        if(span===+value || +value>index)return;
+        pause();
+        span=+value;model=null;keepStock=stock?.tv||keepStock;
+        orders.groups=['move',-1];
+        if(orders.stocks[0]!=='rs')orders.stocks=['move',-1];
         return render(data,cfg,preferred);
       }
       if(['tf','type','rsi','hd','auto'].includes(tr)){
@@ -328,6 +474,8 @@ const MarketTracker = (() => {
       const k=e.key.toLowerCase();
       if(k==='escape'&&opts.drawing)disarm();
       else if(k==='f'||(k==='escape'&&box.classList.contains('tr-full')))expand();
+      else if(day&&k==='escape')seek(null);
+      else if(day&&e.shiftKey&&['arrowleft','arrowright'].includes(k))seek(index+(k==='arrowright'?1:-1),false,e.repeat);
       else if(k==='x'&&stock){if(!e.repeat)host.trackerFlag(stock.tv);}
       else if(['arrowleft','arrowright'].includes(k)){
         const g=groups[groups.indexOf(group)+(k==='arrowright'?1:-1)];
@@ -342,6 +490,6 @@ const MarketTracker = (() => {
     }
     return {render,hide,key,open,remember};
   }
-  return {create,build,compare};
+  return {create,build,compare,sessionIndex};
 })();
 if(typeof module!=='undefined')module.exports=MarketTracker;

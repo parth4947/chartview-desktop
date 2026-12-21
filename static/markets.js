@@ -182,7 +182,7 @@ window.createMarkets = function createMarkets(host) {
   }
   async function fetchSeries(){
     matrix.hide();
-    tracker.hide();
+    tracker.hide(cfg.mode==='tracker');
     root.classList.remove('matrix-mode','tracker-mode');
     const ticket=++token;
     stop();
