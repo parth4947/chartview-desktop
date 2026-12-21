@@ -463,14 +463,20 @@ class ChartviewEngine:
     def auto_adjust_on(self) -> bool:
         return bool(load_config().get("auto_adjust")) and not self.market
 
+    def major_symbols(self):
+        if self.market == "us":
+            return {t for t in self.export_symbols if t in self.summaries
+                    and t in self.us_stocks and usa.major(self.us_stocks[t])}
+        return {t for t, (cap, _) in self.india_screen["stocks"].items()
+                if cap >= india.LOW_CAP and t in self.summaries}
+
     def major_view(self):
         """Read-only request view. Never change the engine used for sync, ranks or saves."""
         with self.lock:
             view = copy(self)
             view.major_only = True
-            view.export_symbols = [t for t in self.export_symbols if t in self.us_stocks
-                                   and t in self.summaries and usa.major(self.us_stocks[t])]
-            allowed = set(view.export_symbols)
+            allowed = self.major_symbols()
+            view.export_symbols = [t for t in self.export_symbols if t in allowed]
             view.summaries = {t: s for t, s in self.summaries.items() if t in allowed or t in self.idx_data}
             view.idx_data = {}
             for tv, g in self.idx_data.items():
@@ -1505,10 +1511,14 @@ class ChartviewEngine:
         # These are mutable and must never be baked into the disk cache.
         anchors = [a["d"] for a in self.read_avwaps()["avwaps"] if a["tv"] == tv]
         preview = extra_anchor_d if extra_anchor_d and DATE_RE.match(extra_anchor_d) else None
-        if anchors or preview:
+        if anchors or preview or extra_anchor_d == "swing":
             if df is None:
                 df, _ = self.load_prices_df(con, tv, adj)
             if df is not None:
+                if extra_anchor_d == "swing" and len(df):
+                    peak = MarketLibrary.swing_anchor(df)
+                    if peak is not None:
+                        preview = df.index[peak].date().isoformat()
                 for d in set(anchors + ([preview] if preview else [])):
                     i0 = avwap_anchor(df, "D", d, "day")
                     if i0 is None:
@@ -2773,7 +2783,7 @@ class Handler(BaseHTTPRequestHandler):
             other = "" if eng.market == "us" else "us"
             port = self.server.server_port + (1 if other else -1)
             return self._send_json(200, {"port": port, "ready": market_ready(port, other)})
-        if eng.market == "us" and self.headers.get("X-Major-Stocks") == "1" and path in (
+        if self.headers.get("X-Major-Stocks") == "1" and path in (
                 "/api/bootstrap", "/api/components", "/api/matrix", "/api/overview", "/api/rrg",
                 "/api/setups", "/api/performance", "/api/memberships", "/api/breadth"):
             eng = eng.major_view()
@@ -2791,7 +2801,7 @@ class Handler(BaseHTTPRequestHandler):
                 "meta": {
                     "market": eng.market,
                     "major_only": eng.major_only,
-                    "major_count": sum(usa.major(ENGINE.us_stocks[t]) for t in ENGINE.export_symbols if t in ENGINE.us_stocks),
+                    "major_count": len(ENGINE.major_symbols()),
                     "industry_day": eng.india_screen["day"],
                     "low_caps": india.low_caps(eng.india_screen) if eng.market != "us" else {
                         t: round(eng.us_stocks[t]["cap"] / 1e6, 1) for t in eng.export_symbols
@@ -2930,7 +2940,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(403, {"error": "Forbidden origin"})
         path, _ = self._query()
         eng = ENGINE
-        if eng.market == "us" and self.headers.get("X-Major-Stocks") == "1" and path in (
+        if self.headers.get("X-Major-Stocks") == "1" and path in (
                 "/api/pockets", "/api/query", "/api/study/radar", "/api/study/compare"):
             eng = eng.major_view()
         try:
@@ -3016,7 +3026,9 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 for tv in syms:
                     anchor_d = None
-                    if setup_id == "rising_cup" or tv in body.get("preview_symbols", []):
+                    if body.get("swing_preview") is True:
+                        anchor_d = "swing"
+                    elif setup_id == "rising_cup" or tv in body.get("preview_symbols", []):
                         hit = ((eng.summaries.get(tv) or {}).get("setups") or {}).get("rising_cup")
                         if hit:
                             anchor_d = hit.get("anchor_d")

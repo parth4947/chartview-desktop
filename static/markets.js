@@ -162,6 +162,7 @@ window.createMarkets = function createMarkets(host) {
   }
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
+  const tracker=MarketTracker.create(host,root,shortName,tv=>{active=tv;});
   const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,info:host.info,stockQuery,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
@@ -171,6 +172,7 @@ window.createMarkets = function createMarkets(host) {
   };
   function stop(){clearInterval(timer);timer=null;if($('perf-play'))$('perf-play').innerHTML=paused;}
   function show(tab){
+    tracker.hide();
     matrix.reset();
     clearTimeout(memberTimer);windows.clear();stop();token++;hover=pointer=lastDay="";
     if(tab!=='markets')return;
@@ -180,7 +182,8 @@ window.createMarkets = function createMarkets(host) {
   }
   async function fetchSeries(){
     matrix.hide();
-    root.classList.remove('matrix-mode');
+    tracker.hide();
+    root.classList.remove('matrix-mode','tracker-mode');
     const ticket=++token;
     stop();
     root.innerHTML='<div class="lab-empty">Reading local price history...</div>';
@@ -194,7 +197,7 @@ window.createMarkets = function createMarkets(host) {
       const last=result.groups.map(g=>g.last).sort().at(-1);
       if(last && !cfg.day && last<result.dates.at(-1)) cfg.day=last;
       root.innerHTML='<div class="lab-title"><div><h2>Market performance</h2><span id="perf-source"></span></div><div class="lab-spacer"></div>'+
-        tabs('mode',{bars:'Bars',table:'Table',matrix:'Matrix'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
+        tabs('mode',{bars:'Bars',table:'Table',matrix:'Matrix',tracker:'Tracker'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
         '<div class="m-families">'+['major','Broad','Sector','Theme','ind','ref','idx'].map(k=>'<button data-family="'+k+'" class="'+(cfg.group===k?'active':'')+'">'+types[k]+'</button>').join('')+familyHint()+
         '<span class="lab-spacer"></span>'+button('perf-favs','&#9733; Pinned',cfg.only?'on':'','Pinned series in this group')+
         '<input type="search" placeholder="Find name or ticker" value="'+esc(cfg.q)+'" id="perf-find"></div>'+
@@ -244,7 +247,19 @@ window.createMarkets = function createMarkets(host) {
     root.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('on',b.dataset.mode===cfg.mode));
     root.querySelectorAll('[data-measure]').forEach(b=>b.classList.toggle('on',b.dataset.measure===cfg.rank));
     $('perf-favs').classList.toggle('on',cfg.only);
-    const isMatrix=cfg.mode==='matrix';
+    const isMatrix=cfg.mode==='matrix', tracking=cfg.mode==='tracker';
+    root.classList.toggle('tracker-mode',tracking);
+    if(tracking){
+      root.classList.remove('matrix-mode');
+      matrix.hide();
+      clearTimeout(memberTimer);
+      $('perf-find').placeholder='Find group or stock';
+      $('perf-find').title='Search groups or symbols. Clear to restore all members.';
+      tracker.render(data,cfg,active);
+      save();
+      return;
+    }
+    tracker.hide();
     $('market-guide').textContent=marketRules+(isMatrix?
       ' Matrix uses current members, even in replay. Up / priced counts positive price returns among stocks with both closes. Gray dashes mean missing data. The color scale stretches with each column’s window. The legend applies to the selected window. Click +N for hidden stocks. Full charts open through the latest available date.':'');
     root.classList.toggle('matrix-mode',isMatrix);
@@ -280,6 +295,9 @@ window.createMarkets = function createMarkets(host) {
       }
       source.append(' · List '+context().meta.asof);
       source.title='Nasdaq and NYSE common shares above $10. Orange marks $500M to under $1B. Major stocks filters members and preserves the full group chart.';
+    }else if(context().meta.major_only){
+      $('perf-source').append(' · Major stocks ≥ ₹5,000 Cr');
+      $('perf-source').title='Only priced members with a known market cap of ₹5,000 Cr or higher. Group prices and RS ranks stay unchanged.';
     }else if(cfg.group==='ind' && context().meta.industry_day){
       const source=$('perf-source');
       source.append(' / Equal weight · ≥ ₹1,000 Cr · ');
@@ -499,11 +517,16 @@ window.createMarkets = function createMarkets(host) {
     if(el.id==='clear-focus'){clearFocus();return;}
     if(d.family){
       // Only a known stock follows the user across families.
-      const keep=cfg.mode==='matrix' && stockQuery(cfg.q);
+      const keep=['tracker','matrix'].includes(cfg.mode) && stockQuery(cfg.q);
       changeFamily(d.family,keep?cfg.q:'');return;
     }
     if(d.window){setSpan(+d.window);return;}
-    if(d.mode){hover='';if(d.mode==='matrix')locked='';cfg.mode=d.mode;draw();return;}
+    if(d.mode){
+      hover='';
+      if(d.mode==='tracker' && cfg.mode!=='tracker')active=locked||'';
+      if(d.mode==='matrix'||d.mode==='tracker')locked='';
+      cfg.mode=d.mode;draw();return;
+    }
     if(d.measure){cfg.rank=d.measure;draw();return;}
     if(d.order){cfg.dir=cfg.sort===d.order?-cfg.dir:d.order==='name'?1:-1;cfg.sort=d.order;draw();return;}
     if(d.series){
@@ -522,7 +545,7 @@ window.createMarkets = function createMarkets(host) {
       case 'perf-left': move(endIndex()-1);break;
       case 'perf-right': move(endIndex()+1);break;
       case 'perf-last':move(data.dates.length-1);break;
-      case 'perf-charts':chartRows((cfg.mode==='matrix'?matrix.visible():sorted).map(s=>s.tv),null,types[cfg.group]);break;
+      case 'perf-charts':if(cfg.mode==='tracker')return tracker.open();chartRows((cfg.mode==='matrix'?matrix.visible():sorted).map(s=>s.tv),null,types[cfg.group]);break;
       case 'perf-rotate':host.rotation(cfg.group);break;
       case 'perf-favs':cfg.only=!cfg.only;draw();break;
       case 'pin-series':cfg.favorites=cfg.favorites.includes(active)?cfg.favorites.filter(t=>t!==active):[...cfg.favorites,active];draw();break;
@@ -536,6 +559,7 @@ window.createMarkets = function createMarkets(host) {
   };
   function key(e){
     if(!data || !$('perf-slider') || e.target.tagName==='INPUT')return false;
+    if(cfg.mode==='tracker')return tracker.key(e);
     if(cfg.mode==='matrix' && matrix.key(e))return true;
     const side=$('market-detail'),viz=$('market-viz');
     const inSide=side.contains(e.target);
@@ -768,5 +792,5 @@ window.createMarkets = function createMarkets(host) {
     cfg.q=search;
     fetchSeries();
   }
-  return {show,key,strength,peers:industry=>changeFamily('ind',industry)};
+  return {show,key,strength,rememberTracker:tracker.remember,peers:industry=>changeFamily('ind',industry)};
 };

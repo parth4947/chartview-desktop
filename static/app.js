@@ -1,5 +1,6 @@
 /* Chartview v16_2 - Market Pulse, Julius de Kempenaer RRG, Swing Setup Screens & Fast ChartView */
 // Snapshot the switch once per page so open tabs do not change each other's view.
+// Each market has its own origin. Preserve existing US preferences.
 const majorKey='chartview.us.major';
 const majorMode=localStorage.getItem(majorKey)==='1';
 function chartRequest(url,options={}){
@@ -121,8 +122,8 @@ function chartRequest(url,options={}){
   const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()); };
   let replay = null;
   const focusTv = () => replay ? replay.focus : state.focus;
-  const tfOf = c => focusTv() ? FOCUS_TF[c.i] : (replay?.tf ?? state.tf);
-  const chartType = () => replay?.type ?? state.type;
+  const tfOf = c => c.tracker?.tf ?? (focusTv() ? FOCUS_TF[c.i] : (replay?.tf ?? state.tf));
+  const chartType = c => c.tracker?.type ?? replay?.type ?? state.type;
 
   function toast(msg) {
     const t = $('toast');
@@ -580,7 +581,9 @@ function chartRequest(url,options={}){
     r.priceRange.minValue = lo; r.priceRange.maxValue = hi; return r;
   }
 
-  for (let i = 0; i < MAXC; i++) {
+  let trackerCell = null;
+  function makeCell(i, container, tracker = null) {
+    let c;
     const cell = document.createElement('div'); cell.className = 'cell';
     const h1 = document.createElement('div'); h1.className = 'cell-head';
     const cwrap = document.createElement('div'); cwrap.className = 'chart-wrap';
@@ -588,7 +591,7 @@ function chartRequest(url,options={}){
     const h2 = document.createElement('div'); h2.className = 'hover-legend';
     cwrap.appendChild(el);
     cell.appendChild(h1); cell.appendChild(h2); cell.appendChild(cwrap);
-    gridEl.appendChild(cell);
+    container.appendChild(cell);
 
     const chart = LW.createChart(el, {
       autoSize: true,
@@ -598,12 +601,12 @@ function chartRequest(url,options={}){
       timeScale: { borderColor: '#e4e7ef', timeVisible: false, secondsVisible: false },
       crosshair: { mode: LW.CrosshairMode.Normal, vertLine: {color:'#8299b2'}, horzLine: {color:'#8299b2'} },
       localization: { locale: 'en-IN' },
-      handleScroll: false, handleScale: false
+      handleScroll: !!tracker, handleScale: !!tracker
     });
 
     const candle = chart.addSeries(LW.CandlestickSeries, {
       upColor: UP, downColor: DOWN, borderUpColor: UP, borderDownColor: DOWN, wickUpColor: UP, wickDownColor: DOWN,
-      autoscaleInfoProvider: orig => pivotScale(orig(), cells[i])
+      autoscaleInfoProvider: orig => pivotScale(orig(), c)
     });
     const ln = chart.addSeries(LW.LineSeries, {
       color: LN_COL, lineWidth: LN_WIDTH, priceLineVisible: false, lastValueVisible: false, crosshairMarkerRadius: 4
@@ -627,35 +630,45 @@ function chartRequest(url,options={}){
       color: ECOL[n], lineWidth: EW[n], priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
     }));
 
-    const c = {
-      i, cell, el, h1, h2, chart, candle, ln, avS, prevAvS, vol, vsma, emaS,
+    c = {
+      tracker, i, cell, el, h1, h2, chart, candle, ln, avS, prevAvS, vol, vsma, emaS,
       rs: null, hd: null, ind: '', sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hdv: [], hsv: [], tr: [],
       hi: null, pls: [], pvl: [], pvs: null
     };
 
-    cell.addEventListener('mouseenter', () => { hov = c; });
+    if (!tracker) cell.addEventListener('mouseenter', () => { hov = c; });
     cell.addEventListener('mouseleave', () => { if (hov === c) hov = null; });
     chart.subscribeCrosshairMove(p => {
       let idx = -1;
       if (p && p.time) { const t = fmtTime(p.time); idx = c.bars.findIndex(r => r[0] === t); }
       paintRow(c, idx < 0 ? c.bars.length - 1 : idx);
-      if (focusTv() && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);
+      if (!tracker && focusTv() && !focusSync.on) syncFocus(c, p && p.time ? fmtTime(p.time) : null);
     });
     cell.addEventListener('dblclick', e => {
       if (e.altKey || !c.sym || e.target.closest('.cell-head')) return;
+      if (tracker) return c.tracker.expand();
       if (replay) return replayFocus(c.sym.tv);
       if (state.focus) exitFocus(); else enterFocus(c.sym.tv);
     });
     chart.subscribeClick(p => {
-      if (!p?.time || !(p.sourceEvent?.altKey || replay?.drawing)) return;
+      if (!p?.time || !(p.sourceEvent?.altKey || c.tracker?.drawing || replay?.drawing)) return;
       const t = fmtTime(p.time), k = c.bars.findIndex(r => r[0] === t);
       if (k >= 0) {
-        if (replay) openReplayTools(c,k);
+        if (c.tracker) c.tracker.disarm();
+        if (replay && !c.tracker) openReplayTools(c,k);
         else openPivotMenu(c,k);
       }
     });
     new ResizeObserver(() => requestAnimationFrame(() => applyRange(c))).observe(el);
-    cells.push(c);
+    return c;
+  }
+  for (let i = 0; i < MAXC; i++) cells.push(makeCell(i, gridEl));
+
+  function trackerPlot(el, options, sym) {
+    if (!trackerCell) trackerCell = makeCell(-1, el, options);
+    if (trackerCell.cell.parentNode !== el) el.appendChild(trackerCell.cell);
+    trackerCell.tracker = options;
+    renderCell(trackerCell, sym);
   }
 
   // Panes & Height Slider
@@ -671,7 +684,8 @@ function chartRequest(url,options={}){
   }
 
   function ensurePanes(c) {
-    const sig = (state.rsi ? 'r' : '') + (state.hd ? 'h' : '');
+    const opts = c.tracker || state;
+    const sig = (opts.rsi ? 'r' : '') + (opts.hd ? 'h' : '');
     if (c.ind === sig) return;
     if (c.rs) { c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null; }
     if (c.hd) { c.chart.removeSeries(c.hd.line); c.chart.removeSeries(c.hd.sma); c.chart.removeSeries(c.hd.zero); c.hd = null; }
@@ -681,7 +695,7 @@ function chartRequest(url,options={}){
     }
     c.ind = sig;
     let pane = 1;
-    if (state.rsi) {
+    if (opts.rsi) {
       const line = c.chart.addSeries(LW.LineSeries, {
         color: LIME, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         priceFormat: { type: 'price', precision: 2, minMove: 0.01 }
@@ -696,7 +710,7 @@ function chartRequest(url,options={}){
       c.rs = { line, rail };
       pane++;
     }
-    if (state.hd) {
+    if (opts.hd) {
       const fmt2 = { type: 'custom', formatter: fmtD, minMove: 0.01 };
       const zero = c.chart.addSeries(LW.LineSeries, {
         lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: HD_ZERO_R,
@@ -723,9 +737,9 @@ function chartRequest(url,options={}){
   }
 
   function applyPaneHeights(c) {
-    const n = indN(); if (!n) return;
+    const n = c.tracker ? Number(!!c.rs) + Number(!!c.hd) : indN(); if (!n) return;
     const p = c.chart.panes(); if (p.length < 2) return;
-    const h = Math.min(state.rh, rhMax());
+    const h = c.tracker ? 17 : Math.min(state.rh, rhMax());
     p[0].setStretchFactor(100 - n * h);
     for (let k = 1; k < p.length; k++) p[k].setStretchFactor(h);
   }
@@ -733,7 +747,7 @@ function chartRequest(url,options={}){
   function applyRange(c) {
     const n = c.bars.length;
     if (!n) return;
-    const N = NTF[tfOf(c)] || 52;
+    const N = c.tracker ? Math.min(n, NTF[tfOf(c)] || 80) : NTF[tfOf(c)] || 52;
     c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + 2 });
   }
 
@@ -791,6 +805,10 @@ function chartRequest(url,options={}){
     const s = c.sym;
     if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const tf = tfOf(c);
+    if (c.tracker) {
+      c.h1.innerHTML = '<b>'+stockLabel(s.tv,s.s)+'</b><span class="tf-tag">'+TFNAME[tf]+'</span><span class="hv"></span><span class="meta">'+esc(s.last_day)+'</span>';
+      return;
+    }
     if (replay) {
       const record = s.k==='idx' || (replay.focus && c.i!==0) ? '' :
         '<span class="actions"><button class="act-icon cv-note" data-cell="'+c.i+'" title="Record this replay date (K)" aria-label="Record '+esc(s.s)+'">'+icon('book')+'</button></span>';
@@ -871,22 +889,22 @@ function chartRequest(url,options={}){
     if (!c.sym) return;
     c.hi = i; paintHv(c, i);
     const b = c.bars[i];
-    if (!b || !state.vals) { c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
+    if (!b || (!c.tracker && !state.vals)) { c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const cls = b[4] >= b[1] ? 'up' : 'down';
     let h = '<div class="row2 ' + cls + '"><span class="k">' + shortDate(b[0]) + ' ' + b[0].slice(2,4) + '</span>' +
-      (chartType() === 'ha' ? '<b title="Heiken Ashi OHLC">HA</b>' : '') +
+      (chartType(c) === 'ha' ? '<b title="Heiken Ashi OHLC">HA</b>' : '') +
       '<span><span class="k">O</span>' + priceText(b[1]) + '</span><span><span class="k">H</span>' + priceText(b[2]) + '</span>' +
       '<span><span class="k">L</span>' + priceText(b[3]) + '</span><span><span class="k">C</span>' + priceText(b[4]) + '</span></div>';
     const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
       .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
     if (ev) h += '<div class="row2">' + ev + '</div>';
     let indRow = '';
-    if (state.rsi && c.r[i] != null) {
+    if (c.rs && c.r[i] != null) {
       const rl = c.rl[i], nm = RAILNAME[tfOf(c)];
       indRow += '<span><span class="k">RSI spread</span><span class="' + (c.r[i] > 0 ? 'up' : 'down') + '">' + (c.r[i] > 0 ? '+' : '') + fmt(c.r[i]) + '</span>' +
         (nm && rl ? ' <span class="k">' + nm + '</span><span class="' + (rl > 0 ? 'up' : 'down') + '">' + (rl > 0 ? 'up' : 'down') + '</span>' : '') + '</span>';
     }
-    if (state.hd && c.hdv && c.hdv[i] != null) {
+    if (c.hd && c.hdv && c.hdv[i] != null) {
       const dv = c.hdv[i], sv = c.hsv[i];
       indRow += '<span><span class="k">haDelta</span><span class="' + (dv > 0 ? 'up' : 'down') + '">' + (dv > 0 ? '+' : '') + fmtD(dv) + '</span>' +
         (sv != null ? ' <span class="k">SMA3</span><span class="' + (sv > 0 ? 'up' : 'down') + '">' + (sv > 0 ? '+' : '') + fmtD(sv) + '</span>' : '') + '</span>';
@@ -898,10 +916,10 @@ function chartRequest(url,options={}){
     }
   }
 
-  function sliceSeries(s, tf) {
+  function sliceSeries(s, tf, c) {
     const N = NTF[tf] || 52;
     const x = s[tf];
-    const key = chartType() === 'ha' ? 'h' : 'c';
+    const key = chartType(c) === 'ha' ? 'h' : 'c';
     const rc = x.c.map(q => q[4]);
     const pcAll = rc.map((q, j) => (j > 0 && rc[j - 1] ? (q / rc[j - 1] - 1) * 100 : null));
     const e = {};
@@ -913,7 +931,7 @@ function chartRequest(url,options={}){
       rl: (x.rail || []).slice(-N),
       pc: pcAll.slice(-N),
       ad: x.a.slice(-N),
-      ib: (x[chartType() === 'ha' ? 'ibh' : 'ib'] || '').slice(-N),
+      ib: (x[chartType(c) === 'ha' ? 'ibh' : 'ib'] || '').slice(-N),
       vs: (x.vs[state.vl] || x.vs['20'] || []).slice(-N),
       hd: x.hd.slice(-N),
       hs: x.hs.slice(-N),
@@ -958,7 +976,7 @@ function chartRequest(url,options={}){
       c.pvl.push(s.ath);
       c.pls.push(c.candle.createPriceLine({ price: s.ath, color: ATH_COL, lineWidth: ATH_WIDTH, lineStyle: ATH_STYLE, axisLabelVisible: false, title: '' }));
     }
-    const list = marks ? marks.av : state.av ? avOf(s.tv).slice(0, AV_MAX) : [];
+    const list = marks ? marks.av : (c.tracker || state.av) ? avOf(s.tv).slice(0, AV_MAX) : [];
     const tf = tfOf(c), have = new Set(c.bars.map(b => b[0]));
     c.avS.forEach((ser, k) => {
       const a = list[k], key = a ? a.tv + '|' + a.d : '';
@@ -984,7 +1002,7 @@ function chartRequest(url,options={}){
 
     // Automatic dashed Swing-High AVWAP preview (skip if AVWAP toggle is off OR saved AVWAP already exists on same anchor day)
     const preview = marks ? {d:marks.preview,rows:s.av?.[marks.preview]} : s.preview_av;
-    if (state.av && preview?.rows && !list.some(a => a.d === preview.d)) {
+    if ((c.tracker ? c.tracker.auto : state.av) && preview?.rows && !list.some(a => a.d === preview.d)) {
       const pPts = (preview.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
       setOverlay(c.prevAvS, pPts);
       pPts.forEach(p => c.pvl.push(p.value));
@@ -992,6 +1010,7 @@ function chartRequest(url,options={}){
       setOverlay(c.prevAvS, []);
     }
 
+    if (c.tracker) return;
     // Minimal BananaPatterns-style Setup Shape Overlay
     if (!c.patOv) { c.patOv = new PatternOverlay(); try { c.candle.attachPrimitive(c.patOv); } catch (_) {} }
     drawPatternShape(c, s);
@@ -1051,9 +1070,9 @@ function chartRequest(url,options={}){
       return;
     }
     const tf = tfOf(c);
-    const d = sliceSeries(s, tf);
+    const d = sliceSeries(s, tf, c);
     c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
-    const last = d.b.length - 1, isLn = chartType() === 'l';
+    const last = d.b.length - 1, isLn = chartType(c) === 'l';
     const precision = s.last > 0 && s.last < 1 ? 4 : 2;
     if (c.precision !== precision) {
       const priceFormat = {type: 'price', precision, minMove: 10 ** -precision};
@@ -1117,7 +1136,7 @@ function chartRequest(url,options={}){
   let epoch = 0, renderSeq = 0, loadingPage = false, loadingQuery = false;
   const setupKey = () => state.view === 'setup' ? state.setupId : state.view === 'queue' ? queue.patterns : '';
   // Only the Rising Cup response adds an anchored VWAP preview.
-  const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'rising_cup' || setup?.[tv] === 'rising_cup' ? 'rising_cup' : '');
+  const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'swing' ? 'swing' : setup === 'rising_cup' || setup?.[tv] === 'rising_cup' ? 'rising_cup' : '');
   function clearCharts() {
     MarketMatrix.clearPreviews();
     epoch++; ++renderSeq; ++prefetchSeq; foreground = null; pending.clear(); chartCache.clear();
@@ -1139,11 +1158,11 @@ function chartRequest(url,options={}){
       const first = chartCache.keys().next().value;
       const item = chartCache.get(first);
       chartCache.delete(first);
-      if (cells.some(c => c.sym === item)) chartCache.set(first, item);
+      if (trackerCell?.sym === item || cells.some(c => c.sym === item)) chartCache.set(first, item);
     }
   }
-  async function loadPageFromLocal(syms) {
-    const setup = setupKey(), version = epoch;
+  async function loadPageFromLocal(syms, setup = setupKey()) {
+    const version = epoch;
     const missing = [], jobs = new Set();
     for (const tv of new Set(syms)) {
       const key = chartCacheKey(tv, setup);
@@ -1155,7 +1174,7 @@ function chartRequest(url,options={}){
     if (missing.length) {
       const job = fetch('/api/page', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({symbols: missing, setup_id: typeof setup === 'string' ? setup : '',
+        body: JSON.stringify({symbols: missing, swing_preview: setup === 'swing', setup_id: typeof setup === 'string' && setup !== 'swing' ? setup : '',
           preview_symbols: missing.filter(tv => setup?.[tv] === 'rising_cup')})
       }).then(r => {
         if (!r.ok) throw new Error('Page unavailable');
@@ -1507,6 +1526,8 @@ function chartRequest(url,options={}){
 
   async function renderVisible() {
     if (replay) return;
+    if (state.tab === 'markets' && trackerCell?.cell.isConnected && trackerCell.sym)
+      drawPivotsAndAvwap(trackerCell, trackerCell.sym);
     ++prefetchSeq;
     const seq = ++renderSeq;
     applyLayout();
@@ -3197,6 +3218,7 @@ function chartRequest(url,options={}){
 
   $('major-stocks').onclick=()=>{
     if(Object.values(busyPost).some(Boolean)){toast('Finishing your save. Try again in a moment.');return;}
+    markets.rememberTracker();
     localStorage.setItem(majorKey,META.major_only?'0':'1');
     location.reload();
   };
@@ -3365,6 +3387,9 @@ function chartRequest(url,options={}){
     return flags[tv] ? flagSvg(flags[tv]) : '';
   }
   function refreshStock(tv) {
+    document.querySelectorAll('[data-tr-mark]').forEach(el => {
+      if (el.dataset.trMark === tv) el.innerHTML = stockMark(tv);
+    });
     cells.forEach(c => { if (c.sym?.tv === tv) paintHead(c); });
     document.querySelectorAll('.mx-stock .mx-tile').forEach(el => {
       if (el.dataset.instrument === tv) el.nextElementSibling.innerHTML = stockMark(tv);
@@ -3507,8 +3532,12 @@ function chartRequest(url,options={}){
     return obj;
   }
 
+  function pivotSymbol(tv) {
+    if (state.tab === 'markets' && trackerCell?.sym?.tv === tv) return trackerCell.sym;
+    return chartCache.get(chartCacheKey(tv)) || chartCache.get(tv + '|');
+  }
   function paintPivotPop(p) {
-    const s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
+    const s = pivotSymbol(p.dataset.tv); if (!s) return;
     const tf = p.dataset.tf, d = p.dataset.d, lv = +p.dataset.lv;
     const mine = pvOf(s.tv), here = mine.find(x => x.tf === tf && x.d === d);
     const avMine = avOf(s.tv);
@@ -3559,7 +3588,7 @@ function chartRequest(url,options={}){
 
   $('pvp').addEventListener('click', async e => {
     e.stopPropagation();
-    const p = $('pvp'), s = chartCache.get(chartCacheKey(p.dataset.tv)) || chartCache.get(p.dataset.tv + '|'); if (!s) return;
+    const p = $('pvp'), s = pivotSymbol(p.dataset.tv); if (!s) return;
     const av = e.target.closest('[data-av]');
     if (av) {
       if (av.dataset.av === 'save_prev') {
@@ -4176,6 +4205,13 @@ function chartRequest(url,options={}){
 
   let gridBase=[], queue = {symbols:[], patterns:{}};
   const markets=window.createMarkets({
+    trackerPlot, anyPopOpen,
+    trackerPeek:tv=>chartCache.get(chartCacheKey(tv,'swing')),
+    trackerLoad:syms=>loadPageFromLocal(syms,'swing'),
+    trackerFlag(tv){
+      if (flags[tv]) delete flags[tv]; else flags[tv] = state.dc;
+      saveFlags(); refreshStock(tv);
+    },
     stockLabel,stockMenu,stockMark,info:tv=>refine.info(tv),groupTitles,
     $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
     context:()=>({meta:META,tab:state.tab,setupMiniTf:state.setupMiniTf}),
@@ -4279,9 +4315,9 @@ function chartRequest(url,options={}){
       if(['major','Theme','ref'].includes(btn.dataset.g))btn.textContent=groupTitles[btn.dataset.g];
     }
     const major=$('major-stocks');
-    major.hidden=META.market!=='us';
+    major.hidden=!META.major_count;
     major.setAttribute('aria-pressed',String(!!META.major_only));
-    major.title=(META.major_count||0)+' stocks · cap ≥ $1B and estimated daily turnover ≥ $25M (30-day average volume × price). Filters stock lists only. Group prices and RS ranks stay unchanged.';
+    major.title=META.market!=='us'?META.major_count+' priced stocks · cap ≥ ₹5,000 Cr. No turnover filter. Group prices and RS ranks stay unchanged.':(META.major_count||0)+' stocks · cap ≥ $1B and estimated daily turnover ≥ $25M (30-day average volume × price). Filters stock lists only. Group prices and RS ranks stay unchanged.';
     if(META.market==='us')document.querySelector('.drop-box').textContent='Import Excel, CSV or TXT into a US watchlist';
     SETUP_CATALOG = d.setup_catalog || [];
     GROUPS = d.groups || [];

@@ -252,15 +252,20 @@ class MarketLibrary:
         return records
 
     @staticmethod
-    def _swing_reference(frame, ends=None):
-        """Daily OHLC4 weighted from the peak week. Independent of scanner qualification."""
+    def swing_anchor(frame):
+        """Peak-week anchor independent of scanner qualification."""
         _, starts, _ = period_rows(frame.index, "W")
         highs = np.maximum.reduceat(frame["h"].to_numpy(), starts)
         peak = weekly_swing_high(highs)
         if peak is None:
-            return None, None
+            return None
         i0 = avwap_anchor(frame, "W", frame.index[starts[peak]], "hi")
-        if i0 is None or not (frame["v"].iloc[i0:] > 0).any():
+        return i0 if i0 is not None and (frame["v"].iloc[i0:] > 0).any() else None
+
+    @staticmethod
+    def _swing_reference(frame, ends=None):
+        i0 = MarketLibrary.swing_anchor(frame)
+        if i0 is None:
             return None, None
         av = avwap_daily(frame, i0)
         return frame.index[i0].date().isoformat(), av if ends is None else av[ends]

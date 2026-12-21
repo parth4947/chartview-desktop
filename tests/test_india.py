@@ -24,6 +24,27 @@ class IndiaIndustries(unittest.TestCase):
         self.assertEqual(set(sample["stocks"]), {"NSE:M_M", "BSE:B", "NSE:C"})
         self.assertEqual(india.low_caps(sample), {"NSE:M_M": 1000, "BSE:B": 4999})
 
+    def test_major_members_keep_index_and_require_priced_known_cap(self):
+        from threading import RLock
+        from types import SimpleNamespace
+        from chartview import ChartviewEngine
+        eng = ChartviewEngine.__new__(ChartviewEngine)
+        eng.lock = RLock()
+        eng.market = ""
+        eng.india_screen = parse(row("BIG", 1, india.LOW_CAP), row("SMALL", 2, india.LOW_CAP - 1),
+                                 row("MISSING", 3, india.LOW_CAP), row("EXTRA", 4, india.LOW_CAP))
+        eng.export_symbols = ["NSE:BIG", "NSE:SMALL", "NSE:UNKNOWN"]
+        members = eng.export_symbols + ["NSE:MISSING", "NSE:EXTRA"]
+        eng.summaries = {t: {"rs": 88} for t in members if t != "NSE:MISSING"}
+        eng.idx_data = {"IDX:X": {"mem": members, "df": object()}}
+        eng.library = SimpleNamespace(sectors={}, industries={})
+        eng.research = SimpleNamespace()
+        view = eng.major_view()
+        self.assertEqual(view.export_symbols, ["NSE:BIG"])
+        self.assertEqual(view.idx_data["IDX:X"]["mem"], ["NSE:BIG", "NSE:EXTRA"])
+        self.assertIs(view.idx_data["IDX:X"]["df"], eng.idx_data["IDX:X"]["df"])
+        self.assertEqual(len(eng.idx_data["IDX:X"]["mem"]), 5)
+
     def test_trust_exclusion_and_business_overrides(self):
         trust = "Investment Trusts/Mutual Funds"
         sample = parse(row("GROWW", 1, label=trust), row("NHIT", 2, label=trust),

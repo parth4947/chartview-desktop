@@ -94,6 +94,16 @@ Pick a card, choose **1M** through **1Y**, then hover over the plot or use the l
 
 **Breadth shifts** compares the latest close with five sessions earlier for stocks with enough history on both dates. Regained counts stocks that ended above the EMA after starting at or below it. Lost counts moves the other way. Click either count to open those stocks. The shifts and setup activity always reflect the latest data.
 
+## After the close
+
+Open **Markets → Tracker** in India or the US. Start with **Today** and **Sectors**. The left table ranks groups and counts rising and falling members. The middle table ranks their stocks. Click a heading to sort. Try **1M** to compare the monthly move against the **Today** column. These are real close-to-close returns using the latest benchmark session. Missing closes show a dash and stay out of the up/down counts. Tracker always uses the latest session, even when Matrix is on a replay date.
+
+Use **← →** for groups, **↑ ↓** for stocks, **D / W / M / Q** for timeframes and **F** for a larger chart. Press **X** to toggle a flag. Right-click a stock or use **Flag / List** to choose a color, save it to a watchlist or record it in the journal. **Open charts** sends the priced stocks in the middle table to the grid.
+
+**Auto AVWAP** previews the volume-weighted price from the daily high of the swing week used by Weekly Cup. It needs enough history and volume. A preview alone says nothing about setup qualification. **+ Draw** then click a bar, or Alt-click directly, to save a pivot or AVWAP. Saved lines are shared with Charts and stay visible with Auto off.
+
+**Major stocks** beside the market switch filters members and breadth while keeping the original group history and full-universe RS ranks. India uses known caps of at least ₹5,000 Cr, with no turnover rule. US uses at least $1B and estimated daily turnover of at least $25M. Orange labels mark smaller stocks with known caps. Each market remembers its setting.
+
 ## Reading the market matrix
 
 Open **Markets → Matrix → Sectors** or **Themes**. Try **1M** and **Emerging first**. Each row shows the group's rank, movement over five sessions, returns over several windows and the stocks behind the selected window. Click a return column to change the window. **Up / priced** counts stocks with positive price returns among those with both closes, even when comparing against a benchmark.
