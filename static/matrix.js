@@ -162,7 +162,7 @@ const MarketMatrix = (() => {
     }
     return {show,clear};
   }
-  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,info,stockQuery,stockLabel,stockMenu,stockMark}){
+  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,info,stockQuery,tradingView,stockLabel,stockMenu,stockMark}){
     const expanded=new Set(),windows=new Map(),groupCharts=chartStrip();
     let cfg, groups=[], visible=[], members, bench, start, end, family, revision=0, wait, restore=0;
     let target, timer, loading=false, previewId=0;
@@ -308,7 +308,7 @@ const MarketMatrix = (() => {
         '<option value="'+id+'" '+(cfg.matrixSort===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
         '<span>'+esc(reference)+' <b class="'+hue(bench)+'">'+signed(bench)+'</b></span>'+
         '<span class="mx-key">−'+limit+unit()+' <i>'+palette.map(c=>'<i style="background:'+c+'"></i>').join('')+'</i> +'+limit+unit()+'</span>'+
-        '<span class="lab-spacer"></span><span class="mx-hint">Right-click for peers, flags or lists</span>'+
+        '<span class="lab-spacer"></span><span class="mx-hint" title="Right-click for peers, flags or lists">Ticker ↗ TradingView · Tile opens Charts</span>'+
         '<div class="seg"><button data-minis="0" class="'+(!cfg.minis?'on':'')+'">Tiles</button>'+
         '<button data-minis="1" class="'+(cfg.minis?'on':'')+'">Mini charts</button></div>'+
         (cfg.minis?'<button class="trace-key" data-mini-avwap title="Toggle AVWAP on stock mini charts">AVWAP</button>':'')+
@@ -445,7 +445,7 @@ const MarketMatrix = (() => {
     }
     function tile(r){
       const label=esc(r.name)+' '+signed(r.value,unit());
-      const body='<span '+color(r.value,cfg.span)+'><b>'+stockLabel(r.tv,r.name)+'</b><span>'+number(r.value)+'</span></span>'+
+      const body='<span '+color(r.value,cfg.span)+'><b>'+tradingView.link(r.tv,r.name,cfg.preview,'c',true)+'</b><span>'+number(r.value)+'</span></span>'+
         (cfg.minis?'<i class="mx-spark">'+(r.local?'…':'No local chart')+'</i>':'');
       return r.local?'<div class="mx-stock"><button class="mx-tile" data-instrument="'+esc(r.tv)+'" aria-label="'+label+'">'+body+'</button>'+
         '<button class="mx-save" aria-label="Flag or watchlist '+esc(r.name)+'" title="Flag, watchlist or Journal">'+stockMark(r.tv)+'</button></div>':
@@ -453,6 +453,7 @@ const MarketMatrix = (() => {
     }
     function timeframe(tf){
       cfg.preview=tf;
+      tradingView.refresh($('market-viz'),tf,'c');
       root.querySelectorAll('[data-preview]').forEach(b=>b.classList.toggle('on',b.dataset.preview===tf));
       save();
       if(cfg.minis && !loading && $('mx-context')){

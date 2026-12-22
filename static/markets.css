@@ -123,6 +123,13 @@
 .member-table button{padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
 .member-table td button{color:var(--accent);font-weight:600}
 .member-table td button:hover{text-decoration:underline}
+.rs-leader>td:nth-child(-n+2){background:#c6efce;border-bottom-color:#b1dfbb}
+.rs-leader:hover>td:nth-child(-n+2){background:#b7eac2}
+.rs-leader:is(.picked,.member-selected)>td:nth-child(-n+2){background:#a2e2b1}
+.rs-leader.member-selected>td:first-child{box-shadow:inset 3px 0 var(--accent)}
+.rs-leader .cv-tv,.rs-leader td:nth-child(2){color:#075a2c;font-weight:700}
+/* Keep the orange lower-cap marker and background under the green name. */
+.rs-leader .cv-tv .caution-cap{color:#075f32!important}
 .member-table tr:hover,#setup-tbody tr[data-setup-tv]:hover{background:#f1f6ff;cursor:pointer}
 .member-table tr.member-selected,#setup-tbody tr.selected{background:#e5f1ff;box-shadow:inset 3px 0 var(--accent)}
 .member-table tr,.perf-table tr,.p-table tr,#rrg-tbody tr,#rad-body tr,#setup-tbody tr{scroll-margin-top:38px}

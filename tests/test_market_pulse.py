@@ -51,6 +51,36 @@ class ParticipationTests(unittest.TestCase):
 
 
 class RankTests(unittest.TestCase):
+    def test_replay_scores_match_each_session_computed_in_isolation(self):
+        from chartview import ChartviewEngine
+        rng = np.random.default_rng(7)
+        series = {str(i): prices(100*np.exp(rng.normal(0,.02,330).cumsum())).iloc[i*17:]
+                  for i in range(16)}
+        series["late"] = prices([10.]*330).iloc[-25:]
+        def db():
+            conn = sqlite3.connect(":memory:")
+            conn.execute("CREATE TABLE daily(sym TEXT, d TEXT, c REAL, PRIMARY KEY(sym,d))")
+            for tv, frame in series.items():
+                conn.executemany("INSERT INTO daily VALUES (?,?,?)",
+                    [(tv,d.date().isoformat(),v) for d,v in frame.c.items()])
+            return conn
+        eng = SimpleNamespace(summaries={t:{} for t in series}, lock=RLock(), chart_generation=0,
+            market_asof="2029-01-01", open_db=db, read_adjustments=lambda:{}, auto_adjust_on=lambda:False,
+            extra_symbols=set(), verified_prices={})
+        cache = TrackerRanks()
+        for pos in (300, 282, 328, 300):
+            day = series["0"].index[pos].date()
+            expected = {}
+            for tv, frame in series.items():
+                history = frame.loc[:str(day)]
+                if len(history) < 22:
+                    continue
+                _, expected[tv] = compute_symbol(history, "NSE:"+tv, "", day, cached_setups={})
+            snapshot = SimpleNamespace(summaries=expected, lock=RLock(), market_asof=str(day))
+            ChartviewEngine._compute_universe_rs_ratings(snapshot)
+            self.assertEqual(cache.get(eng,str(day)),
+                {t:(s["rs"],s["rs3m"],s["rs1m"]) for t,s in expected.items()})
+
     def test_trailing_weights_and_short_history(self):
         closes = [100.] * 253
         closes[0], closes[63], closes[126], closes[189], closes[252] = 25, 50, 80, 125, 100

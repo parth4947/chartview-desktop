@@ -1,6 +1,18 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {build,compare,sessionIndex}=require('../static/tracker.js');
+const {build,compare,sessionIndex,leaderClass}=require('../static/tracker.js');
+
+test('RS colour follows the selected dated rank even in return order',()=>{
+  const daily={members:{g:['A','B','C']},prices:{A:[10,11,99],B:[10,9,1],C:[10,10,98]},
+    ranks:{A:[79,80,95],B:[80,79,50]}};
+  const [g]=build({groups:[{tv:'g',values:[100,102]}]},daily,daily,1);
+  g.stocks.sort(compare(['today',-1]));
+  const highlighted=i=>g.stocks.filter(s=>leaderClass(s.ranks[i])).map(s=>s.tv);
+  assert.deepEqual(highlighted(0),['B']);
+  assert.deepEqual(highlighted(1),['A']);
+  assert.deepEqual(highlighted(2),['A']);
+  assert.equal(leaderClass(null),'');
+});
 
 test('rank by period and keep daily changes, flats and unpriced members separate',()=>{
   const data={groups:[{tv:'sector',name:'Sector',values:[100,120,110]}]};

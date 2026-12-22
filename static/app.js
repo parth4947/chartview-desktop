@@ -37,7 +37,6 @@ function chartRequest(url,options={}){
   const HD_LINE = 'rgba(0,0,0,0.5)', HD_SMA = 'rgba(255,82,82,0.5)';
   const HD_ZERO_UP = 'rgba(8,153,129,0.9)', HD_ZERO_DN = 'rgba(242,54,69,0.9)', HD_ZERO_R = 2; // colored zero-line dots (change radius 1-3)
   const HD_BLUE = 'rgba(41,98,255,0.30)', HD_RED = 'rgba(255,82,82,0.30)';
-  const TV_LAYOUT = 'CdG6RFvg';
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const ATHOPT = [
     ['b35', '-35% to 0'], ['b30', '-30% to 0'], ['b25', '-25% to 0'], ['b20', '-20% to 0'],
@@ -140,6 +139,7 @@ function chartRequest(url,options={}){
     const value=META.market==='us'?'$'+cap+'M':'₹'+cap.toLocaleString('en-IN')+' Cr';
     return '<span class="caution-cap" title="Lower market cap · '+value+'">'+esc(text)+'</span>';
   }
+  const tradingView=createTradingViewLink({stockLabel,settings:()=>state,toast});
   function switchTab(tabName) {
     if(tabName!=='setups')setupCharts.clear();
     if (tabName !== 'rrg') { stopRrgPlay(); rotationCharts.clear(); }
@@ -807,7 +807,7 @@ function chartRequest(url,options={}){
     if (!s) { c.h1.innerHTML = ''; c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const tf = tfOf(c);
     if (c.tracker) {
-      c.h1.innerHTML = '<b>'+stockLabel(s.tv,s.s)+'</b><span class="tf-tag">'+TFNAME[tf]+'</span><span class="hv"></span><span class="meta">'+esc(s.last_day)+'</span>';
+      c.h1.innerHTML = '<b>'+tradingView.link(s.tv,s.s,tf,chartType(c))+'</b><span class="tf-tag">'+TFNAME[tf]+'</span><span class="hv"></span><span class="meta">'+esc(s.last_day)+'</span>';
       return;
     }
     if (replay) {
@@ -816,7 +816,6 @@ function chartRequest(url,options={}){
       c.h1.innerHTML = '<b>'+esc(s.s)+'</b><span class="tf-tag">'+TFNAME[tf]+'</span><span class="meta">'+esc(s.last_day)+'</span><span class="hv"></span>'+record;
       return;
     }
-    const url = 'https://in.tradingview.com/chart/' + (TV_LAYOUT ? TV_LAYOUT + '/' : '') + '?symbol=' + encodeURIComponent(s.tv) + '&interval=' + ({ D: 'D', W: 'W', M: 'M', Q: '3M' })[tf];
     const fl = flags[s.tv], il = inLists(s.tv), ix = s.k === 'idx';
     const un = evOf(s.tv).filter(e => !e.seen), wait = alOf(s.tv).filter(a => !isDone(a));
     let bCol = '#9aa0ad', bFill = false, bTip = 'Set alert (key A)';
@@ -859,7 +858,7 @@ function chartRequest(url,options={}){
     c.h1.innerHTML =
       (ix
         ? '<span class="idxn" data-list="' + esc(s.list) + '"' + (['ind','ref'].includes(s.g) ? ' data-mem="' + esc(s.tv) + '"' : '') + ' title="Open ' + s.n + ' member stocks">' + esc(s.s) + '</span>'
-        : '<a href="' + url + '" data-tv="' + esc(s.tv) + '" target="_blank" title="Click: switch TradingView chart / copy symbol. Ctrl+click: open new tab">' + stockLabel(s.tv,s.s) + '</a>') +
+        : tradingView.link(s.tv,s.s,tf,chartType(c))) +
       (s.link ? '<a class="ref-link" href="https://www.tradingview.com/chart/?symbol='+encodeURIComponent(s.link)+'" target="_blank" rel="noopener" title="TradingView / '+esc(s.link)+'">'+esc(s.link.split(':')[1])+' &#8599;</a>' : '') +
       (ix ? '<span class="meta">' + (s.g==='ref' ? fraction(s.available,s.n)+' local' : s.n + ' stocks') + '</span>' :
        '<button class="stock-info" data-company="'+esc(s.tv)+'" aria-label="Memberships for '+esc(s.s)+'" title="Sector, industry and memberships (Shift+I)">'+esc(s.ex)+'<span> &#8964;</span></button>') +
@@ -2001,7 +2000,7 @@ function chartRequest(url,options={}){
       const trace=minis?'<i class="cv-trace" data-trace="'+esc(n.tv)+'" data-period-start="'+n.activeTail.at(-1)[0]+'"'+
         (inMembers?'':' data-group-name="'+esc(n.name)+'"')+'>'+
         MarketMatrix.sparkline(n.series.slice(Math.max(0,n.endIdx-59),n.endIdx+1).map(pt=>pt[3]),null,true)+'</i>':'';
-      const name='<b>'+stockLabel(n.tv,n.name)+'</b>'+(inMembers?'':' <span class="muted">('+n.n+')'+
+      const name='<b>'+(inMembers?tradingView.link(n.tv,n.name,state.rrgTf,minis?'c':null):stockLabel(n.tv,n.name))+'</b>'+(inMembers?'':' <span class="muted">('+n.n+')'+
         (state.rrgGroup==='all'?' · '+groupSource(n.g):'')+'</span>');
       return '<tr tabindex="-1" class="' + rowCls + '" data-rrg-tv="' + esc(n.tv) + '">' +
         '<td><div class="rrg-identity"><span>'+name+'</span>'+trace+'</div></td>' +
@@ -2727,7 +2726,7 @@ function chartRequest(url,options={}){
     $('setup-tbody').innerHTML = list.map(r => {
       const fl = flags[r.tv];
       return '<tr tabindex="-1" data-setup-tv="'+esc(r.tv)+'" class="' + (r.dismissed ? 'dismissed' : '') + '">' +
-        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" aria-label="Open chart for '+esc(r.tv)+'">'+stockLabel(r.tv,r.s)+
+        '<td><button class="stock-link" data-sc-chart="'+esc(r.tv)+'" aria-label="Open chart for '+esc(r.tv)+'">'+tradingView.link(r.tv,r.s,tf,tf?'c':null,true)+
           (tf?'<i class="cv-trace" aria-hidden="true" data-trace="'+esc(r.tv)+'"></i>':'')+'</button></td>' +
         membershipCells(r.tv) +
         '<td title="'+esc(r.note||'')+'"><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
@@ -3672,12 +3671,6 @@ function chartRequest(url,options={}){
       runQuery(true);
       return;
     }
-    const a = e.target.closest('.cell-head a[data-tv]');
-    if (a && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      e.preventDefault(); e.stopPropagation();
-      navigator.clipboard.writeText(a.dataset.tv).then(() => toast(a.dataset.tv + ' copied for TradingView.')).catch(() => window.open(a.href, '_blank'));
-      return;
-    }
     const ix = e.target.closest('.idxn');
     if (ix) {
       e.stopPropagation();
@@ -4175,7 +4168,12 @@ function chartRequest(url,options={}){
   $('key-list').innerHTML = Object.entries(shortcuts).map(([title,rows]) =>
     '<section><h4>' + title + '</h4>' + rows.map(([keys,action]) =>
       '<div><span>' + action + '</span><kbd>' + keys + '</kbd></div>').join('') + '</section>').join('');
-  $('keys').onclick = () => $('shortcuts').showModal();
+  $('keys').onclick = () => {
+    $('tv-link-status').textContent=document.documentElement.dataset.cvLinked==='yes'
+      ? 'TradingView Link enabled · Click a ticker to switch charts. Shift-click keeps Chartview in front. Alt-click copies the symbol.'
+      : 'TradingView · Click a ticker to open a chart. For existing tabs, load the tradingview-link extension and refresh Chartview.';
+    $('shortcuts').showModal();
+  };
   $('keys-close').onclick = () => $('shortcuts').close();
 
   // Small inline icons stay available without a network connection.
@@ -4224,7 +4222,7 @@ function chartRequest(url,options={}){
       if (flags[tv]) delete flags[tv]; else flags[tv] = state.dc;
       saveFlags(); refreshStock(tv);
     },
-    stockLabel,stockMenu,stockMark,info:tv=>refine.info(tv),groupTitles,
+    tradingView,stockLabel,stockMenu,stockMark,info:tv=>refine.info(tv),groupTitles,
     $,esc,fmt,fpct,fraction,toast,downloadTxt,cap,switchTab,openParentInRrg,setup:tv=>openGroupInSetups(tv,"ref"),
     context:()=>({meta:META,tab:state.tab,setupMiniTf:state.setupMiniTf}),
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
@@ -4245,7 +4243,7 @@ function chartRequest(url,options={}){
     runQuery(true);
   };
   const lab = window.createResearch({
-    stockLabel,
+    stockLabel,tradingView,
     $, esc, priceText, fpct, fmt, cap, toast, downloadTxt, scopeOptions, icon, switchTab,
     strength:markets.strength,
     info:tv=>refine.info(tv),membershipCells,

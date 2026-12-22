@@ -163,7 +163,7 @@ window.createMarkets = function createMarkets(host) {
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
   const tracker=MarketTracker.create(host,root,shortName,tv=>{active=tv;});
-  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,info:host.info,stockQuery,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
+  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,info:host.info,stockQuery,tradingView:host.tradingView,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
@@ -443,8 +443,8 @@ window.createMarkets = function createMarkets(host) {
       $('member-count').innerHTML='<b class="up">↑ '+up+'</b> &nbsp; <b class="dn">↓ '+down+'</b> &nbsp; '+fraction(g.covered,g.n)+' local';
       const cols=[['name','Stock'],['rs','RS now'],['value',relative?'vs bench':(shortDates[spans.indexOf(cfg.span)]||cfg.span+'D')]];
       grid.innerHTML='<table class="member-table"><thead><tr>'+cols.map(([k,t])=>'<th><button data-member-sort="'+k+'">'+t+(order===k?(direction===1?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr></thead><tbody>'+
-        rows.map(r=>'<tr data-member="'+esc(r.tv)+'" title="'+esc(r.tv)+(r.local?r.value==null?' · Missing window endpoint':'':' · No local chart')+'"><td>'+
-        (r.local?'<button data-stock="'+esc(r.tv)+'">'+host.stockLabel(r.tv,r.name)+'</button>':esc(r.name))+'</td><td>'+(r.rs??'—')+'</td><td class="'+hue(r.value)+'">'+(r.value==null?'—':signed(r.value,unit))+'</td></tr>').join('')+'</tbody></table>';
+        rows.map(r=>'<tr data-member="'+esc(r.tv)+'"'+MarketTracker.leaderClass(r.rs)+' title="'+esc(r.tv)+(r.local?r.value==null?' · Missing window endpoint':'':' · No local chart')+'"><td>'+
+        (r.local?'<button data-stock="'+esc(r.tv)+'">'+host.tradingView.link(r.tv,r.name,null,null,true)+'</button>':host.tradingView.link(r.tv,r.name))+'</td><td>'+(r.rs??'—')+'</td><td class="'+hue(r.value)+'">'+(r.value==null?'—':signed(r.value,unit))+'</td></tr>').join('')+'</tbody></table>';
       grid.scrollTop=0;
       if(rows.some(r=>r.value==null))grid.insertAdjacentHTML('afterbegin','<div class="m-caption">— '+(g.covered?'Missing start or end price':'No local prices')+'</div>');
       grid.querySelector('thead').onclick=e=>{

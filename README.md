@@ -66,6 +66,23 @@ Chartview uses [TradingView sectors](https://in.tradingview.com/markets/stocks-u
 
 The US screen uses the TradingView scanner. Stock and US index history use Yahoo Finance. External endpoints, coverage and availability can change. Check prices and corporate actions independently. Alerts run on price checks only.
 
+## Using an existing TradingView chart
+
+Load the optional **Chartview TradingView Link** extension once per browser profile. In Brave open `brave://extensions` or in Chrome open `chrome://extensions`. Turn on **Developer mode**, choose **Load unpacked** and select the [tradingview-link](tradingview-link) folder containing `manifest.json`. Keep the folder in place. Refresh Chartview and open **Shortcuts** to check the link status. After changing extension files, reload the extension on that page and refresh Chartview again.
+
+Open TradingView and Chartview in the same profile. **Click a stock name** to switch to the most recently used TradingView chart. **Shift-click** changes the chart in the background. **Alt-click** copies the exchange-qualified symbol. **Ctrl-click** or **Cmd-click** deliberately opens a separate tab. Arrow keys, hovering and scrolling stay local.
+
+| Where you click | Settings sent to TradingView |
+|---|---|
+| Charts, Focus, Tracker or Radar | The corresponding chart's interval and style |
+| Matrix or a Setup with mini charts | The candle preview interval |
+| Bars or Table members, Setups without mini charts | The main Charts settings |
+| Rotation stock rows | The rotation interval, with the preview's candles when mini charts are on |
+
+For example, in Tracker select **W** and **HA** and click a ticker to request weekly Heikin Ashi. Click a percentage to review locally. Matrix returns and mini charts still open local charts. In the market member table, use the arrow keys and **Enter** for local charts. A TradingView link opens current data even during historical review. It does not transfer drawings or replay dates.
+
+The extension listens for ticker clicks on localhost or 127.0.0.1 at ports 8765 and 8766. It only targets chart pages on www.tradingview.com, in.tradingview.com and tradingview.com. If no such chart is open, it opens one. The in-place controls depend on TradingView's web interface and can change. If unavailable, the extension can reload the same layout using a chart URL. Without the extension, Chartview requests a named browser tab. Direct links alone cannot guarantee tab reuse or chart style.
+
 ## Replaying a page of charts
 
 Use **Charts → Replay** on a grid or in Focus. Each replay opens at the latest available session for the selection. Choose an earlier date or drag the slider, then use **Play**, **Space** or the arrow keys. Non-trading dates use the preceding available session. Double-click a grid chart to follow it on daily, weekly, monthly and quarterly panels. **Esc** restores the original page.
@@ -112,11 +129,13 @@ Chartview ranks eligible stocks with a close on the same date across the full lo
 
 In Tracker, use the **RS 12M** menu above the stocks to sort by **RS 3M** or **RS 1M**. These rank returns over 63 or 21 stock sessions respectively. Hover over an RS value to compare all three. For example, use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** elsewhere measures the change in the weighted rank over 21 sessions.
 
+Green fill across the stock name and RS cells marks **RS ≥ 80** for the selected period, even when sorted by return. The Bars and Table member lists use current 12M RS. A group can have no green stocks. Percentage colours still show the direction of price moves.
+
 ### Replaying Tracker
 
 **Replay** opens at the latest benchmark session independently of Matrix. Choose a date, drag the slider or press **Shift + ← / →** to step through sessions. Weekends and holidays use the preceding available session. **Play** follows the selected stock as both lists reorder. **Today** refers to the displayed session. If there is too little benchmark history for the selected period, Tracker switches to **Today**. **Latest** jumps to the end and **Exit replay** or **Esc** returns to normal review.
 
-Prices, breadth, stock ranks, developing candles and swing AVWAP use data through the selected session. The first historical rank calculation may take a few seconds. Membership, size filters, flags and watchlists reflect the current market and your current choices. This can bias historical comparisons. Saved lines are read-only in Tracker replay. Flags and list changes still save, journal notes use the displayed session and **Open latest charts** opens full history.
+Prices, breadth, stock ranks, developing candles and swing AVWAP use data through the selected session. The first historical rank calculation may take a few seconds. RS is reconstructed using today's local universe and available price history. Stocks since removed can be missing, introducing survivorship bias. Membership, size filters, flags and watchlists reflect the current market and your current choices. Saved lines are read-only in Tracker replay. Flags and list changes still save, journal notes use the displayed session and **Open latest charts** opens full history.
 
 ## Reading the market matrix
 
@@ -132,7 +151,7 @@ Choose **Mini charts** for up to 60 real closes per group and stock, or **Tiles*
 
 Hover for candles, volume, EMA 10 and EMA 20 calculated on the chosen timeframe. The dashed red stock AVWAP starts on the highest day of the Rising Cup reference week. This uses the highest weekly high in the last 24 weeks excluding the two most recent weeks, with at least 14 weeks of history and usable volume. It uses daily OHLC4 and volume even on weekly and monthly charts. It is a visual reference only and does not qualify a setup or affect ranks.
 
-**← / →** step through sessions. Replay uses current membership and cuts both chart types off at the chosen date. Click a name to open the full charts with the latest available history. **Back to Markets** returns to the matrix.
+**← / →** step through sessions. Replay uses current membership and cuts both chart types off at the chosen date. Click the ticker for TradingView or the rest of the tile to open local charts with the latest available history. **Back to Markets** returns to the matrix.
 
 Use **AVWAP** to show or hide the dashed line on stock mini charts. Chartview remembers this choice across Matrix, Setups and Strength in the same browser and market. Sector, index and theme mini charts show prices only. Hover previews keep their indicators even if you hide the line on mini charts.
 

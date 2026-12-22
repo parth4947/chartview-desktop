@@ -43,8 +43,8 @@
 #tr-groups td:nth-child(2){font-size:11px;color:#8195a9}
 #tr-groups i{display:block;background:linear-gradient(to right,#0aa88a var(--rise),#e3ebf4 var(--rise) calc(100% - var(--fall)),#ec5669 calc(100% - var(--fall)));height:3px;border-radius:2px;margin:2px 0 0}
 #tr-stocks th:nth-child(2){width:38px}
-.tr-rs,.tracker .up{color:#00836c}
-.tr-rs{font-weight:700}
+.tr-seeking :is(.tr-grid,#tr-index){visibility:hidden}
+.tracker .up{color:#00836c}
 .tracker .dn{color:#d53550}
 [data-tr-mark] svg{height:13px;width:13px;vertical-align:middle;margin-right:3px}
 .tr-tools{gap:5px;flex-wrap:wrap;padding:6px 8px;min-height:40px}

@@ -231,7 +231,7 @@ window.createResearch = function createResearch(host) {
     $('rad-body').innerHTML=rows.slice(offset,offset+limit).map((r,i)=>{
       const h=r.main, stale=r.last_day!==context().meta.asof;
       return '<tr tabindex="-1" data-i="'+(i+offset)+'" class="'+(r.tv===current?'chosen':'')+'"><td><input aria-label="Compare '+esc(r.s)+'" type="checkbox" data-check="'+esc(r.tv)+'" '+(selected.includes(r.tv)?'checked':'')+'></td>'+
-        '<td><b>'+host.stockLabel(r.tv,r.s)+'</b><small title="'+esc(r.group)+'">'+esc(stale?'As of '+r.last_day:expanded?r.tv.split(':')[0]:r.group || r.tv.split(':')[0])+'</small></td>'+
+        '<td><b>'+host.tradingView.link(r.tv,r.s,detailTF,detailType)+'</b><small title="'+esc(r.group)+'">'+esc(stale?'As of '+r.last_day:expanded?r.tv.split(':')[0]:r.group || r.tv.split(':')[0])+'</small></td>'+
         '<td>'+money(r.last)+'</td><td class="'+color(r.chg)+'">'+fpct(r.chg)+'</td><td><b class="'+(r.rs>=80?'strong-rs':'')+'">'+(r.rs??'-')+'</b></td><td>'+(r.rs3m??'-')+'</td><td class="'+color(r.rs_chg)+'">'+sign(r.rs_chg)+'</td><td>'+lights(r)+'</td><td>'+fmt(r.tight)+'</td>'+
         '<td>'+(h?'<span class="hit-label">'+esc(label(h.id))+'</span>'+(r.count>1?' <b class="more-hits">+'+(r.count-1)+'</b>':'')+'<small class="stage-'+esc(h.stage)+'">'+(changed(h)?esc(cap(h.previous))+' &rarr; ':'')+esc(cap(h.stage))+'</small>':'-')+
         '</td><td class="'+color(h?.dist)+'">'+fpct(h?.dist)+'</td>'+(expanded?host.membershipCells(r.tv):'')+'</tr>';
@@ -378,6 +378,7 @@ window.createResearch = function createResearch(host) {
       '<div class="detail-body"><div class="eyebrow">Active setups &nbsp; / &nbsp; '+r.count+'</div>'+hitList(h?[h,...r.all.filter(x=>x!==h)]:r.all)+'</div>';
     $('rad-type').onchange=e=>{
       detailType=e.target.value;
+      host.tradingView.refresh($('rad-body'),detailTF,detailType);
       write('radarType',detailType);
       if(detailPlot)detailPlot.update(previews.get(r.tv),detailType);
     };
@@ -427,7 +428,7 @@ window.createResearch = function createResearch(host) {
       filters.direction=d.sort===filters.sort?-filters.direction:(['s','tight','proximity','sector','industry'].includes(d.sort)?1:-1);
       filters.sort=d.sort; current='';refresh();return;
     }
-    if(d.preview) {detailTF=d.preview; inspect();return;}
+    if(d.preview) {detailTF=d.preview;host.tradingView.refresh($('rad-body'),detailTF,detailType);inspect();return;}
     if(d.pick) {
       const ids=filters.ids;
       filters.ids=ids.includes(d.pick)?ids.filter(k=>k!==d.pick):ids.concat(d.pick);

@@ -99,6 +99,19 @@ Radar
   the highest preceding close in that window. Relative change is in
   percentage points vs the stored market index or equal-weight fallback.
 
+TradingView Link
+  In Brave or Chrome, open Extensions, enable Developer mode and choose
+  Load unpacked. Select the tradingview-link folder and refresh Chartview.
+  Open Shortcuts to check the connection. Keep TradingView in the same
+  browser profile. Click a stock name for TradingView, Shift-click for a
+  background update or Alt-click to copy the ticker. Use Ctrl-click for
+  a separate tab. Arrow keys, scrolling and mouse hover stay local.
+  Matrix percentages and mini charts open local charts. In Tracker,
+  click the return or RS to select a stock without changing TradingView.
+  The link sends the current chart interval and type. Replay dates and
+  drawings stay local. Without the extension, direct chart links may
+  open another tab and may use TradingView's default chart style.
+
 Charts and Tracker replay
   Grid and Focus replay open at the latest session every time. Pick a
   date or drag the slider back to start. The selection stays fixed.
@@ -107,7 +120,10 @@ Charts and Tracker replay
   groups and stocks reorder. Replay uses current membership and filters.
   Today stays visible beside the selected period in both tables.
   The RS menu switches between weighted 12M and simple 3M or 1M ranks
-  across the market as of the displayed session.
+  using prices through the displayed session within today's universe.
+  Removed stocks may be missing, which can bias historical tests.
+  Green fill in the stock name and RS cells marks RS 80 or higher for
+  the selected period. Percentage columns keep their price colours.
 
 Research replay
   By default, Replay starts 63 sessions back when available. Use a date,
