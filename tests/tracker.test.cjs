@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {build,compare,sessionIndex,leaderClass}=require('../static/tracker.js');
+const {build,compare,sessionIndex,leaderClass,rankView}=require('../static/tracker.js');
 const rs=require('../static/rs.js');
 
 test('every fresh RS picker defaults to 3M without changing the annual or monthly fields',()=>{
@@ -22,6 +22,17 @@ test('RS colour follows the selected dated rank even in return order',()=>{
   assert.deepEqual(highlighted(1),['A']);
   assert.deepEqual(highlighted(2),['A']);
   assert.equal(leaderClass(null),'');
+});
+
+test('Tracker keeps RS periods in order, hides comparisons independently and marks each rank above 80',()=>{
+  const view=rankView(rs.initial,[],['rs',-1]);
+  assert.match(view.cells(),/>12M<.*>3M ↓<.*>1M</);
+  assert.match(view.cells([80,77,94]),/tr-side">80<.*tr-main">77<.*tr-side tr-strong">94</);
+  assert.match(rankView(0,[2],['move',1]).cells([91,null,84]),/tr-main tr-strong">91<.*tr-side">—<\/span><\/span>$/);
+  assert.doesNotMatch(rankView(1,[0],['rs',1]).cells(),/12M/);
+  const single=rankView(2,[0,1,2],['rs',1]);
+  assert.equal(single.extra,0);
+  assert.match(single.cells(),/tr-main">1M ↑</);
 });
 
 test('rank by period and keep daily changes, flats and unpriced members separate',()=>{
@@ -52,6 +63,7 @@ test('replay uses the same cut-off for group moves and dated ranks, never the li
   assert.equal(groups[0].move.toFixed(1),'5.0');
   assert.equal(groups[0].today.toFixed(1),'-4.5');
   assert.deepEqual(groups[0].stocks[0].ranks,[45,73,86]);
+  assert.match(rankView(1,[],['rs',-1]).cells(groups[0].stocks[0].ranks),/>45<.*>73<.*tr-side tr-strong">86</);
   assert.equal(groups[0].stocks[0].rs,73);
   assert.equal(groups[1].stocks[0].rs,undefined);
   assert.equal(groups.sort(compare(['today',-1]))[0].tv,'B');

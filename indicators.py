@@ -334,7 +334,7 @@ def avwap_daily(df: pd.DataFrame, i0: int) -> np.ndarray:
     return av
 
 
-def avwap_rows(df: pd.DataFrame, i0: int) -> dict:
+def avwap_rows(df: pd.DataFrame, i0: int, limits=None) -> dict:
     av = avwap_daily(df, i0)
     nd = _px_decimals(float(df["c"].iat[-1]))
     out = {}
@@ -344,7 +344,7 @@ def avwap_rows(df: pd.DataFrame, i0: int) -> dict:
         else:
             _, st, en = period_rows(df.index, tf)
             t, val, ok = df.index[st], av[en], en >= i0
-        n = CANDLES_TF[tf] + 1
+        n = (limits or CANDLES_TF)[tf] + 1
         t, val, ok = t[-n:], val[-n:], ok[-n:]
         out[tf] = [
             [t[j].strftime("%Y-%m-%d"), round(float(val[j]), nd)]
@@ -1235,7 +1235,7 @@ def rs_ranks(scores):
     return ranks
 
 
-def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_anchors=None, idx_meta=None, need_chart: bool = True, cached_setups=None):
+def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_anchors=None, idx_meta=None, need_chart: bool = True, cached_setups=None, limits=None):
     ex, name = tv.split(":", 1)
     c_daily = df["c"].to_numpy(dtype=np.float64)
     h_daily = df["h"].to_numpy(dtype=np.float64)
@@ -1328,7 +1328,7 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
     ha_full_by_tf = {}
     for tf in timeframes:
         fr, forming, st, en, _ = res[tf]
-        cnt = CANDLES_TF[tf]
+        cnt = (limits or CANDLES_TF)[tf]
         fo = fr["o"].to_numpy(dtype=np.float64)
         fh = fr["h"].to_numpy(dtype=np.float64)
         fl = fr["l"].to_numpy(dtype=np.float64)
@@ -1427,7 +1427,7 @@ def compute_symbol(df: pd.DataFrame, tv: str, yf_sym: str, today: date, av_ancho
         for a_ in av_anchors:
             i0 = avwap_anchor(df, "D", a_["d"], "day")
             if i0 is not None:
-                av_out[a_["d"]] = avwap_rows(df, i0)
+                av_out[a_["d"]] = avwap_rows(df, i0, limits)
         if av_out:
             chart["av"] = av_out
 

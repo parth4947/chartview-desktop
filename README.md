@@ -85,6 +85,8 @@ The extension listens for ticker clicks on localhost or 127.0.0.1 at ports 8765 
 
 ## Replaying a page of charts
 
+**Forward** in Grid, Focus and Tracker replay reveals later candles, volume, indicators and anchored VWAP through the latest stored session. The dashed divider separates the solid replay chart from the faded outcome. If the selected week, month or quarter was still forming, its later result appears beside the partial candle, dated at the last available session of that period. The legend, RS and drawing tools stay on the replay side. Forward starts off for each new replay.
+
 Use **Charts → Replay** on a grid or in Focus. Each replay opens at the latest available session for the selection. Choose an earlier date or drag the slider, then use **Play**, **Space** or the arrow keys. Non-trading dates use the preceding available session. Double-click a grid chart to follow it on daily, weekly, monthly and quarterly panels. **Esc** restores the original page.
 
 Use **C** for candles, **H** for Heikin Ashi and **L** for a closing-price line. Grid replay also supports **D**, **W**, **M** and **Q**. Changing these controls keeps the replay date and leaves your usual chart settings alone.
@@ -129,7 +131,9 @@ Use **← →** for groups, **↑ ↓** for stocks, **D / W / M / Q** for timefr
 
 Chartview ranks eligible stocks with a close on the same date across the full local market. The scale runs from 1 to 99, with ties sharing their average rank. An RS of 90 is roughly the top tenth of that market. It says nothing about the size of a stock's gain or its next move.
 
-In Tracker, hover over an RS value to compare all three periods. Use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** still measures the change in the weighted 12M rank over 21 sessions. Radar and Setups show 3M first. Use **Columns** in Setups to show 1M. New Journal entries record 3M RS for the observation date. Older recorded ranks retain their 12M label.
+Tracker shows **12M / 3M / 1M** side by side, including in Replay. The selected period controls RS sorting and the green cell fill at 80 or higher. Each rank above 80 appears in green text. The two small buttons beside the RS selector show or hide comparisons independently. Tracker remembers these choices in your browser.
+
+Use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** still measures the change in the weighted 12M rank over 21 sessions. Radar and Setups show 3M first. Use **Columns** in Setups to show 1M. New Journal entries record 3M RS for the observation date. Older recorded ranks retain their 12M label.
 
 Green fill across the stock name and RS cells marks **RS ≥ 80** for the selected period, even when sorted by return. Bars, Table and Rotation show current ranks. Use Tracker replay for historical ranks. A group can have no green stocks. Percentage colours still show the direction of price moves.
 

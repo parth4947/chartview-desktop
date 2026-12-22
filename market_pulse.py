@@ -182,6 +182,29 @@ class TrackerRanks:
             return {tv: tuple(r.get(tv) for r in ranks) for tv in month}
 
 
+def forward_bars(full, start, tv, group, anchors):
+    """Compute on complete history. Pack only periods ending after the replay cut."""
+    limits = {"D": len(full) - start - 1}
+    closing_days = {}
+    for tf in "WMQ":
+        _, starts, ends = period_rows(full.index, tf)
+        first = int(np.searchsorted(ends, start))
+        limits[tf] = len(ends) - first - 1
+        if starts[first] < start:
+            # Keep the solid developing candle. Date its later outcome at the
+            # last session of that period so both fit on a single time axis.
+            closing_days[tf] = full.index[ends[first]].date().isoformat()
+    chart, _ = compute_symbol(full, tv, "", full.index[-1].date(), idx_meta=group,
+                              av_anchors=anchors, cached_setups={}, limits=limits)
+    for tf, stamp in closing_days.items():
+        for kind in ("c", "h"):
+            chart[tf][kind][0][0] = stamp
+        for av in chart.get("av", {}).values():
+            if av[tf]:
+                av[tf][0][0] = stamp
+    return {key: chart[key] for key in ("D", "W", "M", "Q", "av") if key in chart}
+
+
 def grid_frame(eng, body):
     """Use a fixed page and its requested daily anchors without running a scan."""
     symbols = body.get("symbols")
@@ -221,11 +244,13 @@ def grid_frame(eng, body):
         for tv in symbols:
             # Corrections can depend on a later corporate action. Apply those
             # on the chart basis, then cut before calculating any indicators.
-            through = None if auto or tv in adj else day.isoformat()
+            forward = body.get("forward") is True
+            through = None if forward or auto or tv in adj else day.isoformat()
             frame, _ = eng.load_prices_df(db, tv, adj, auto, through=through)
             if frame is None:
                 continue
-            frame = frame.loc[:day.isoformat()]
+            full = frame
+            frame = full.loc[:day.isoformat()]
             if frame.empty:
                 continue
             group = eng.idx_data.get(tv)
@@ -239,6 +264,9 @@ def grid_frame(eng, body):
                 peak = eng.library.swing_anchor(frame)
                 if peak is not None:
                     chart["preview_av"] = dict(d=frame.index[peak].date().isoformat(), rows=avwap_rows(frame, peak))
+                    requested.append({"d": chart["preview_av"]["d"]})
+            if forward and len(full) > len(frame):
+                chart["forward"] = forward_bars(full, len(frame), tv, group, requested)
             for key in ("br", "mem", "setups"):
                 chart.pop(key, None)
             charts[tv] = chart

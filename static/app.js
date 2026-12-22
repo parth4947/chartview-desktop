@@ -594,7 +594,10 @@ function chartRequest(url,options={}){
     const cwrap = document.createElement('div'); cwrap.className = 'chart-wrap';
     const el = document.createElement('div'); el.className = 'chart';
     const h2 = document.createElement('div'); h2.className = 'hover-legend';
-    cwrap.appendChild(el);
+    const shade = document.createElement('div');
+    shade.className = 'forward-shade';
+    shade.hidden = true;
+    cwrap.append(el,shade);
     cell.appendChild(h1); cell.appendChild(h2); cell.appendChild(cwrap);
     container.appendChild(cell);
 
@@ -636,11 +639,14 @@ function chartRequest(url,options={}){
     }));
 
     c = {
-      tracker, i, cell, el, h1, h2, chart, candle, ln, avS, prevAvS, vol, vsma, emaS,
+      tracker, i, cell, el, shade, h1, h2, chart, candle, ln, avS, prevAvS, vol, vsma, emaS,
       rs: null, hd: null, ind: '', sym: null, bars: [], ema: {}, r: [], rl: [], pc: [], ad: [], hdv: [], hsv: [], tr: [],
       hi: null, pls: [], pvl: [], pvs: null
     };
 
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (c.future) positionShade(c);
+    });
     if (!tracker) cell.addEventListener('mouseenter', () => { hov = c; });
     cell.addEventListener('mouseleave', () => { if (hov === c) hov = null; });
     chart.subscribeCrosshairMove(p => {
@@ -750,11 +756,25 @@ function chartRequest(url,options={}){
     for (let k = 1; k < p.length; k++) p[k].setStretchFactor(h);
   }
 
+  function positionShade(c) {
+    const scale = c.chart.timeScale();
+    // Lightweight Charts accepts integer bar indices. Place the divider
+    // halfway between the last replay candle and the first revealed one.
+    const left = scale.logicalToCoordinate(c.bars.length - 1);
+    const right = scale.logicalToCoordinate(c.bars.length);
+    if (left == null || right == null) return;
+    const edge = (left + right) / 2;
+    c.shade.style.left = Math.max(0, Math.min(scale.width(), edge)) + 'px';
+    c.shade.style.width = Math.max(0, scale.width() - Math.max(0,edge)) + 'px';
+    c.shade.style.bottom = scale.height() + 'px';
+  }
+
   function applyRange(c) {
     const n = c.bars.length;
     if (!n) return;
     const N = c.tracker ? Math.min(n, NTF[tfOf(c)] || 80) : NTF[tfOf(c)] || 52;
-    c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + 2 });
+    c.chart.timeScale().setVisibleLogicalRange({ from: n - N - 1, to: n + c.future + 2 });
+    if (c.future) requestAnimationFrame(() => { if(c.future) positionShade(c); });
   }
 
   function applyLayout() {
@@ -921,8 +941,7 @@ function chartRequest(url,options={}){
     }
   }
 
-  function sliceSeries(s, tf, c) {
-    const N = NTF[tf] || 52;
+  function sliceSeries(s, tf, c, N = NTF[tf] || 52) {
     const x = s[tf];
     const key = chartType(c) === 'ha' ? 'h' : 'c';
     const rc = x.c.map(q => q[4]);
@@ -967,6 +986,8 @@ function chartRequest(url,options={}){
       return;
     }
     const lc = s.D.c[s.D.c.length - 1][4];
+    if (c.future) c.pls.push(c.candle.createPriceLine({price:c.bars.at(-1)[4], color:'#416ca5',
+      lineWidth:1, lineStyle:LW.LineStyle.Dotted, axisLabelVisible:true, title:''}));
     const rows = [];
     const marks = c.tracker?.replaying ? {pivots:pvOf(s.tv), av:avOf(s.tv).slice(0,AV_MAX)} : replay?.marks[s.tv];
     (marks ? marks.pivots.filter(p => pivotAvailable(p,s)) : pvOf(s.tv)).forEach(p => {
@@ -983,6 +1004,8 @@ function chartRequest(url,options={}){
     }
     const list = marks ? marks.av : (c.tracker || state.av) ? avOf(s.tv).slice(0, AV_MAX) : [];
     const tf = tfOf(c), have = new Set(c.bars.map(b => b[0]));
+    const avPoints = (rows,day) => (rows[tf] || []).filter(p => have.has(p[0]))
+      .concat(s.forward?.av?.[day]?.[tf] || []).map(([time,value]) => ({time,value}));
     c.avS.forEach((ser, k) => {
       const a = list[k], key = a ? a.tv + '|' + a.d : '';
       // Replay series must never read or populate the live chart cache.
@@ -992,7 +1015,7 @@ function chartRequest(url,options={}){
         avPend.add(key);
         fetchAv(a.tv, 'D', a.d, 'day').then(() => renderVisible()).catch(() => {}).finally(() => avPend.delete(key));
       }
-      const pts = avRows ? (avRows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] })) : [];
+      const pts = avRows ? avPoints(avRows,a.d) : [];
       // Show even a single developing bar. Use purple for practice anchors.
       const style = (a?.local ? 'practice' : 'saved') + (pts.length === 1 ? '-point' : '');
       c.avStyles ??= [];
@@ -1008,7 +1031,7 @@ function chartRequest(url,options={}){
     // Automatic dashed Swing-High AVWAP preview (skip if AVWAP toggle is off OR saved AVWAP already exists on same anchor day)
     const preview = marks && !c.tracker ? {d:marks.preview,rows:s.av?.[marks.preview]} : s.preview_av;
     if ((c.tracker ? c.tracker.auto : state.av) && preview?.rows && !list.some(a => a.d === preview.d)) {
-      const pPts = (preview.rows[tf] || []).filter(p => have.has(p[0])).map(p => ({ time: p[0], value: p[1] }));
+      const pPts = avPoints(preview.rows,preview.d);
       setOverlay(c.prevAvS, pPts);
       pPts.forEach(p => c.pvl.push(p.value));
     } else {
@@ -1075,9 +1098,19 @@ function chartRequest(url,options={}){
       return;
     }
     const tf = tfOf(c);
-    const d = sliceSeries(s, tf, c);
+    let d = sliceSeries(s, tf, c);
     c.bars = d.b; c.ema = d.e; c.r = d.r; c.rl = d.rl; c.pc = d.pc; c.ad = d.ad; c.hdv = d.hd; c.hsv = d.hs; c.tr = d.t;
+    // Only plotted points extend past the cutoff. Hover, drawings, notes
+    // and the legend keep their original historical arrays.
     const last = d.b.length - 1, isLn = chartType(c) === 'l';
+    c.future = s.forward?.[tf].c.length || 0;
+    c.shade.hidden = !c.future;
+    if (c.future) {
+      const tail = sliceSeries(s.forward, tf, c, c.future);
+      d = {...d, e:{...d.e}};
+      for (const key of ['b','v','r','rl','vs','hd','hs','ib']) d[key] = d[key].concat(tail[key]);
+      for (const n of EMAS) d.e[n] = d.e[n].concat(tail.e[n]);
+    }
     const precision = s.last > 0 && s.last < 1 ? 4 : 2;
     if (c.precision !== precision) {
       const priceFormat = {type: 'price', precision, minMove: 10 ** -precision};
@@ -1095,9 +1128,11 @@ function chartRequest(url,options={}){
       return p;
     }));
     setOverlay(c.ln, isLn ? d.b.map(r => ({ time: r[0], value: r[4] })) : []);
-    if (c.lineMode !== isLn) {
-      c.candle.applyOptions({ lastValueVisible: !isLn, priceLineVisible: !isLn });
-      c.ln.applyOptions({ lastValueVisible: isLn, priceLineVisible: isLn });
+    if (c.lineMode !== isLn || c.revealed !== !!c.future) {
+      c.revealed = !!c.future;
+      c.candle.applyOptions({ lastValueVisible: !isLn && !c.future, priceLineVisible: !isLn && !c.future });
+      c.ln.applyOptions({ lastValueVisible: isLn && !c.future, priceLineVisible: isLn && !c.future });
+      for (const line of [...c.avS,c.prevAvS]) line.applyOptions({lastValueVisible:!c.future});
       c.lineMode = isLn;
     }
 
@@ -1131,7 +1166,7 @@ function chartRequest(url,options={}){
     drawPivotsAndAvwap(c, s);
     applyRange(c);
     paintHead(c);
-    paintRow(c, d.b.length - 1);
+    paintRow(c, last);
   }
 
   // Local-Only Page Fetching + Silent Prefetch
@@ -1392,7 +1427,7 @@ function chartRequest(url,options={}){
     if (r.cache.has(day)) return r.cache.get(day);
     const job = chartRequest('/api/grid-replay', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({symbols:r.symbols,day,anchors:replayAnchors(r)})
+      body:JSON.stringify({symbols:r.symbols,day,forward:r.forward,anchors:replayAnchors(r)})
     }).then(async response => {
       const frame = await response.json();
       if (!response.ok) throw Error(frame.error || 'Replay unavailable');
@@ -1487,6 +1522,7 @@ function chartRequest(url,options={}){
     $('rp-date').disabled = $('rp-seek').disabled = true;
     $('rp-date').value = '';
     $('rp-grid').hidden = true;
+    $('rp-forward').setAttribute('aria-pressed','false');
     $('rp-title').textContent = 'Replay';
     $('rp-tip').textContent = '';
     $('replay-stage').append(gridEl);
@@ -1497,6 +1533,13 @@ function chartRequest(url,options={}){
   $('rp-grid').onclick = () => replayFocus(null);
   $('rp-prev').onclick = () => seekReplay(replay.index - 1);
   $('rp-next').onclick = () => seekReplay(replay.index + 1);
+  $('rp-forward').onclick = () => {
+    if (!replay.frame) return;
+    replay.forward = !replay.forward;
+    $('rp-forward').setAttribute('aria-pressed',String(replay.forward));
+    replay.cache.clear();
+    seekReplay(replay.index);
+  };
   $('rp-play').onclick = playReplay;
   $('rp-end').onclick = () => seekReplay(replay.days.length-1);
   $('rp-seek').oninput = e => seekReplay(+e.target.value, false, true);
@@ -4237,11 +4280,11 @@ function chartRequest(url,options={}){
     trackerPlot, anyPopOpen,
     trackerPeek:tv=>chartCache.get(chartCacheKey(tv,'swing')),
     trackerLoad:syms=>loadPageFromLocal(syms,'swing'),
-    async trackerFrame(tv,day,signal){
+    async trackerFrame(tv,day,signal,forward){
       const anchors = {[tv]:avOf(tv).slice(0,AV_MAX).map(a=>a.d)};
       const response = await chartRequest('/api/grid-replay',{
         method:'POST',signal,headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({symbols:[tv],day,anchors,swing_preview:true})
+        body:JSON.stringify({symbols:[tv],day,anchors,forward,swing_preview:true})
       });
       if(!response.ok)throw Error('Replay unavailable');
       const frame=await response.json();

@@ -151,6 +151,27 @@ class GridTests(unittest.TestCase):
                 self.assertEqual(bar[4],130)
         self.assertEqual(self.engine.load_prices_df.call_args.kwargs["through"], day)
 
+    def test_forward_is_separate_and_includes_the_forming_week_outcome(self):
+        body = dict(symbols=["NSE:X"], day="2024-01-11", anchors={"NSE:X":["2024-01-01"]})
+        def chart(**options):
+            return grid_frame(self.engine, dict(body, **options))["charts"]["NSE:X"]
+        original = chart()
+        replay = chart(forward=True)
+        future = replay.pop("forward")
+        self.assertEqual(replay, original)
+        self.assertEqual([r[4] for r in future["D"]["c"]], [900, 1000])
+        self.assertEqual(future["W"]["c"][0][0], "2024-01-12")
+        latest = chart(day="2024-01-15", forward=True)
+        self.assertNotIn("forward", latest)
+        for tf in "DWMQ":
+            count = len(future[tf]["c"])
+            for field in ("c", "h", "v", "hd", "hs", "r", "ib"):
+                self.assertEqual(len(future[tf][field]), count)
+            self.assertEqual(future[tf]["e"]["10"], latest[tf]["e"]["10"][-count:])
+            points = future["av"]["2024-01-01"][tf]
+            self.assertEqual([p[0] for p in points], [b[0] for b in future[tf]["c"]])
+            self.assertEqual(points[-1][1], latest["av"]["2024-01-01"][tf][-1][1])
+
     def test_missing_history_and_first_trading_day(self):
         self.engine.load_prices_df.side_effect=[(self.frame,[]),(None,[])]
         result = grid_frame(self.engine, {"day":"2024-01-01","symbols":["NSE:X","NSE:Y"]})
