@@ -173,21 +173,48 @@ const MarketTracker = (() => {
       playing=false;
       if(box)button('play').textContent='Play';
     }
+    // Stage prices, ranks and the chart together. Keep the displayed date
+    // unchanged until the whole session can be painted in one pass.
+    let pendingStep=null;
+    async function prepare(at){
+      const n=span>at?1:span;
+      const [daily,period]=await Promise.all([snapshot(1,at),snapshot(n,at),loadFrame(stock.tv,data.dates[at])]);
+      if(!daily.ranks)throw Error('Missing historical ranks');
+      return build(data,daily,period,n,at);
+    }
+    async function step(delta){
+      pause();
+      if(!model||!stock)return seek(index+delta);
+      const next=Math.max(1,Math.min(data.dates.length-1,(pendingStep??index)+delta));
+      if(pendingStep!=null){pendingStep=next;return;}
+      const ticket=selection;
+      pendingStep=next;
+      try{
+        while(ticket===selection&&pendingStep!==index){
+          const at=pendingStep,ready=await prepare(at);
+          if(ticket===selection&&at===pendingStep)return seek(at,false,false,ready);
+        }
+      }catch{
+        if(ticket===selection)host.toast('Could not load that session. Try again.');
+      }finally{
+        if(ticket===selection)pendingStep=null;
+      }
+    }
     async function schedule(){
       clearTimeout(timer);
       if(!playing||!stock)return;
       const ticket=selection,next=index+1,start=performance.now();
-      // Keep the current session visible until both lists and the chart are ready.
+      let ready;
       try{
-        await Promise.all([snapshot(1,next),snapshot(span,next),stock.covered&&loadFrame(stock.tv,data.dates[next])]);
+        ready=await prepare(next);
       }catch{
         if(ticket===selection){pause();host.toast('Could not load the next session. Try Play again.');}
         return;
       }
       if(playing&&ticket===selection)
-        timer=setTimeout(()=>seek(next,true),Math.max(0,500-(performance.now()-start)));
+        timer=setTimeout(()=>seek(next,true,false,ready),Math.max(0,500-(performance.now()-start)));
     }
-    function seek(i,automatic=false,drag=false){
+    function seek(i,automatic=false,drag=false,ready=null){
       clearTimeout(debounce);
       const last=data.dates.length-1;
       if(!automatic||i>=last)pause();
@@ -195,7 +222,7 @@ const MarketTracker = (() => {
       day=i==null?null:data.dates[index];
       if(span>index)span=1;
       keepStock=stock?.tv||keepStock;
-      model=null;
+      model=ready;
       ++revision;
       cancelChart();
       opts.drawing=false;
@@ -370,10 +397,11 @@ const MarketTracker = (() => {
       highlight('tr-groups',groups.indexOf(group));
       stocks=[...(g?.matches||g?.stocks||[])];
       stockTable();
-      $('tr-stocks').scrollTop=0;
+      if(!day||!keep)$('tr-stocks').scrollTop=0;
       selectStock(stocks.find(r=>r.tv===keep)||stocks[0]);
     }
     function cancelChart(){
+      pendingStep=null;
       ++selection;
       clearTimeout(chartTimer);clearTimeout(warm);clearTimeout(timer);
     }
@@ -473,10 +501,11 @@ const MarketTracker = (() => {
         return selectStock(stock);
       }
       if(tr==='replay')return seek(day?null:data.dates.length-1);
-      if(tr==='prev'||tr==='next')return seek(index+(tr==='next'?1:-1));
+      if(tr==='prev'||tr==='next')return step(tr==='next'?1:-1);
       if(tr==='latest')return seek(data.dates.length-1);
       if(tr==='play'){
         if(playing)return pause();
+        if(pendingStep!=null)return;
         playing=true;timeline();schedule();return;
       }
       if(tg!=null)return selectGroup(groups[+tg]);
@@ -520,7 +549,7 @@ const MarketTracker = (() => {
       if(k==='escape'&&opts.drawing)disarm();
       else if(k==='f'||(k==='escape'&&box.classList.contains('tr-full')))expand();
       else if(day&&k==='escape')seek(null);
-      else if(day&&e.shiftKey&&['arrowleft','arrowright'].includes(k))seek(index+(k==='arrowright'?1:-1),false,e.repeat);
+      else if(day&&e.shiftKey&&['arrowleft','arrowright'].includes(k))step(k==='arrowright'?1:-1);
       else if(k==='x'&&stock){if(!e.repeat)host.trackerFlag(stock.tv);}
       else if(['arrowleft','arrowright'].includes(k)){
         const g=groups[groups.indexOf(group)+(k==='arrowright'?1:-1)];

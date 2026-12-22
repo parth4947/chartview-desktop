@@ -968,13 +968,14 @@ function chartRequest(url,options={}){
   // Even clearing an empty series makes Lightweight Charts rebuild its time
   // scale. Clear only on the transition from populated to empty.
   const populated = new WeakSet();
-  function setOverlay(series, points) {
+  function updateSeries(c, series, points) {
     if (points.length) populated.add(series);
     else if (!populated.delete(series)) return;
-    replaySeries(series,points,!!replay);
+    replaySeries(series,points,!!replay || !!c.tracker?.replaying);
   }
 
   function drawPivotsAndAvwap(c, s) {
+    const setOverlay = (series, points) => updateSeries(c, series, points);
     (c.pls || []).forEach(pl => c.candle.removePriceLine(pl));
     c.pls = []; c.pvl = [];
     if (!c.pvs) { c.pvs = new PvSeg(); try { c.candle.attachPrimitive(c.pvs); } catch (_) {} }
@@ -1088,6 +1089,7 @@ function chartRequest(url,options={}){
   }
 
   function renderCell(c, s) {
+    const setOverlay = (series, points) => updateSeries(c, series, points);
     ensurePanes(c);
     c.cell.style.visibility = s ? 'visible' : 'hidden';
     c.sym = s || null;
