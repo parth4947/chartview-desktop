@@ -1808,6 +1808,7 @@ function chartRequest(url,options={}){
     const mktName = rrgData.market_bench_name || META.bench_name || (META.market === 'us' ? 'S&P 500' : 'NIFTY 50');
     const effBench = rrgData.bench || state.rrgBench;
 
+    $('rrg-adr').hidden=!inMembers;
     $('rrg-group').style.display = inMembers ? 'none' : '';
     $('rrg-crumb').style.display = inMembers ? 'inline-flex' : 'none';
     $('b-rrg-open-cv').style.display = inMembers ? '' : 'none';
@@ -1952,6 +1953,7 @@ function chartRequest(url,options={}){
       if (endIdx < 1) return;
       const tail = ser.slice(Math.max(0, endIdx - tailN + 1), endIdx + 1);
       const head = tail[tail.length - 1];
+      if(n.g==='stock' && !adrFilter.accepts(head[4]))return;
       const startPt = tail[0];
       const cx = head[1], cy = head[2];
       const tchg = (head[3] != null && startPt[3] != null && startPt[3] > 0)
@@ -2023,10 +2025,11 @@ function chartRequest(url,options={}){
     $('rrg-date-pill').textContent = activeDate ? (activeDate + (isLatest ? ' (Latest)' : '')) : 'No data';
     $('rrg-slider').value = String(rrgCurIdx);
     const list = activeRrgSnapshots();
-    if($('rrg-search').value.trim()){
+    if($('rrg-search').value.trim() || adrFilter.active){
       for(const tv of rrgFocus)if(!list.some(n=>n.tv===tv))rrgFocus.delete(tv);
     }
     syncRrgToolbar();
+    $('b-rrg-open-cv').disabled=!!adrFilter.active&&!list.length;
     $('rrg-match-count').textContent = list.length + ' shown';
     rrgLastList = list;
     drawBenchmarkStrip();
@@ -2410,6 +2413,7 @@ function chartRequest(url,options={}){
   $('b-rrg-open-cv').onclick = () => {
     if (!rrgData.parent) return;
     const p = rrgData.parent;
+    if(adrFilter.active)return lab.charts(rrgLastList,null,p.name+' · '+adrFilter.label);
     if (p.g === 'wl') openGroupInChartView(p.tv, 'idx', p.list);
     else openGroupInChartView(p.tv, p.g, p.list);
   };
@@ -2618,6 +2622,7 @@ function chartRequest(url,options={}){
       id: state.setupId,
       stage: state.setupStage,
       scope: state.setupScope || 'all',
+      ...adrFilter.params,
       show_dismissed: state.showDismissed ? '1' : '0'
     });
     let d;
@@ -4278,7 +4283,56 @@ function chartRequest(url,options={}){
 
 
   let gridBase=[], queue = {symbols:[], patterns:{}};
+  // Shared for this tab only. The Charts drawer has its own configurable ADR length.
+  const adrFilter = {
+    params:{},
+    get key(){return new URLSearchParams(this.params).toString();},
+    accepts(value){
+      return !this.active || (value!=null && value>=(this.params.adrMin??0) && value<=(this.params.adrMax??Infinity));
+    },
+    bind(button,refresh){
+      button.onclick=e=>{
+        e.stopPropagation();
+        const dialog=$('adr-range'), low=$('adr-low'), high=$('adr-high');
+        low.value=this.params.adrMin??'';
+        high.value=this.params.adrMax??'';
+        high.setCustomValidity('');
+        low.oninput=high.oninput=()=>high.setCustomValidity('');
+        $('adr-note').textContent=state.tab==='rrg'?'Applies to the current member page at the selected point in time.':
+          state.tab==='markets'?'Uses the selected date. Group returns and RS ranks stay unchanged.':'Uses the latest daily ADR shown in Setups.';
+        dialog.onkeydown=event=>event.stopPropagation();
+        $('adr-cancel').onclick=()=>dialog.close();
+        const apply=()=>{
+          const a=low.value,b=high.value;
+          if(a && b && +a>+b){
+            high.setCustomValidity('Maximum must be at least the minimum.');
+            high.reportValidity();return;
+          }
+          this.params={};
+          if(a)this.params.adrMin=+a;
+          if(b)this.params.adrMax=+b;
+          this.active=!!(a||b);
+          this.label=this.active?'ADR '+(a&&b?+a+'–'+(+b):a?'≥'+(+a):'≤'+(+b))+'%':'ADR %';
+          document.querySelectorAll('.adr-filter').forEach(btn=>this.paint(btn));
+          dialog.close();
+          refresh();
+        };
+        dialog.querySelector('form').onsubmit=event=>{event.preventDefault();apply();};
+        $('adr-reset').onclick=()=>{low.value=high.value='';apply();};
+        dialog.showModal();
+      };
+      this.paint(button);
+    },
+    paint(button){
+      button.title='Filter stocks by 20-session ADR %';
+      button.textContent=this.label||'ADR %';
+      button.classList.toggle('active',!!this.active);
+    }
+  };
+  adrFilter.bind($('setup-adr'),()=>loadSetups());
+  adrFilter.bind($('rrg-adr'),()=>renderRrgFrame());
   const markets=window.createMarkets({
+    adrFilter,
     trackerPlot, anyPopOpen,
     trackerPeek:tv=>chartCache.get(chartCacheKey(tv,'swing')),
     trackerLoad:syms=>loadPageFromLocal(syms,'swing'),
@@ -4302,7 +4356,7 @@ function chartRequest(url,options={}){
     rotation:group=>{state.rrgGroup=group;state.rrgParent='';state.rrgQuad='all';state.rrgBench='auto';rrgFocus.clear();$('rrg-search').value='';switchTab('rrg');},
     charts:(rows,focus,title)=>lab.charts(rows,focus,title)
   });
-  $('setup-pockets').onclick=()=>markets.strength(activeResults.map(tv=>({tv,main:{id:state.setupId}})),{scope:state.setupScope,stage:state.setupStage,setup:$('setup-search').value.trim()?null:state.setupId},'Setups / '+(SETUP_CATALOG.find(m=>m.id===state.setupId)?.name||'')+' / '+setupScopeLabel);
+  $('setup-pockets').onclick=()=>markets.strength(activeResults.map(tv=>({tv,main:{id:state.setupId}})),{scope:state.setupScope,stage:state.setupStage,setup:adrFilter.active||$('setup-search').value.trim()?null:state.setupId},'Setups / '+(SETUP_CATALOG.find(m=>m.id===state.setupId)?.name||'')+' / '+setupScopeLabel);
   $('grid-pockets').onclick=()=>{
     if(gridBusy())return;
     const fromSetup=state.view==='setup';

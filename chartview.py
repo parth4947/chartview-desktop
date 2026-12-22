@@ -60,6 +60,7 @@ from indicators import (
     avwap_rows,
     bar_final,
     compute_jdk_rrg_series,
+    daily_adr,
     compute_symbol,
     ema_array,
     find_events,
@@ -1835,6 +1836,7 @@ class ChartviewEngine:
         bench_series = [[idx.strftime("%Y-%m-%d"), round(float(val), 2)] for idx, val in b_tail.items() if math.isfinite(val)]
 
         raw_series_items = []
+        member_adr = {}
         if mode == "groups":
             for tv, meta in idx_map.items():
                 if not in_set(meta,group):
@@ -1856,7 +1858,10 @@ class ChartviewEngine:
                     df_s, _ = self.load_prices_df(con, s_tv, adj, auto)
                     if df_s is None or len(df_s) < 60:
                         continue
-                    g_close = resample_ohlcv(df_s, tf, today)[0]["c"]
+                    bars, _, _, ends, _ = resample_ohlcv(df_s, tf, today)
+                    g_close = bars["c"]
+                    adr = daily_adr(df_s)
+                    member_adr[s_tv] = dict(zip(bars.index, adr if tf == "D" else adr[ends]))
                     sm = self.summaries.get(s_tv) or {}
                     raw_series_items.append((
                         s_tv, sm.get("s") or s_tv.split(":", 1)[-1], "stock", "",
@@ -1876,6 +1881,10 @@ class ChartviewEngine:
                 [idx.strftime("%Y-%m-%d"), round(float(r.x), 2), round(float(r.y), 2), round(float(r.c), 2)]
                 for idx, r in sub.iterrows()
             ]
+            if tv in member_adr:
+                for pt, idx in zip(series, sub.index):
+                    value = member_adr[tv].get(idx)
+                    pt.append(round(float(value), 2) if value is not None and math.isfinite(value) else None)
             for pt in series:
                 date_set.add(pt[0])
             cx, cy = series[-1][1], series[-1][2]
@@ -2038,9 +2047,11 @@ class ChartviewEngine:
             univ = [self.summaries[tv] for tv in self.export_symbols if tv in self.summaries and not tv.startswith(("IDX:", "BENCH:"))]
             return univ, "Major stocks" if self.major_only else "Full Universe"
 
-    def query_setups(self, setup_id: str, stage: str = "all", show_dismissed: bool = False, scope: str = "all") -> dict:
+    def query_setups(self, setup_id: str, stage: str = "all", show_dismissed: bool = False, scope: str = "all", adr=None) -> dict:
         dismissed = self.read_dismissed()
         univ, scope_label = self._resolve_setup_scope(scope)
+        if adr:
+            univ = [s for s in univ if s.get("adr20") is not None and adr[0] <= s["adr20"] <= adr[1]]
 
         # Live active match count per setup inside the chosen scope (instant: ~1ms)
         catalog_counts = {}
@@ -2760,6 +2771,14 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/bootstrap", "/api/components", "/api/matrix", "/api/overview", "/api/rrg",
                 "/api/setups", "/api/performance", "/api/memberships", "/api/breadth"):
             eng = eng.major_view()
+        adr = None
+        if "adrMin" in qs or "adrMax" in qs:
+            try:
+                adr = (float(qs.get("adrMin", 0)), float(qs.get("adrMax", "inf")))
+                if not 0 <= adr[0] <= adr[1]:
+                    raise ValueError
+            except ValueError:
+                return self._send_json(400, {"error": "Invalid ADR range"})
         if path == "/api/bootstrap":
             with eng.save_lock:
                 flags = eng.read_flags()
@@ -2839,13 +2858,13 @@ class Handler(BaseHTTPRequestHandler):
                 except (KeyError, ValueError):
                     return self._send_json(400, {"error": "Invalid window"})
                 if matrix:
-                    result = eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat())
+                    result = eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat(), adr)
                     if qs.get("tracker") == "1":
                         # Rank the full market even when eng is a filtered request view.
                         ranks = ENGINE.tracker_ranks.get(ENGINE, end.isoformat())
                         result["ranks"] = {tv: ranks[tv] for tv in result["prices"] if tv in ranks}
                     return self._send_json(200, result)
-                return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat()))
+                return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat(), adr))
             return self._send_json(200,eng.library.members(tv))
 
         if path == "/api/breadth":
@@ -2875,7 +2894,7 @@ class Handler(BaseHTTPRequestHandler):
                     setup_id=qs.get("id", "rising_cup"),
                     stage=qs.get("stage", "all"),
                     show_dismissed=qs.get("show_dismissed") == "1",
-                    scope=qs.get("scope", "all"),
+                    scope=qs.get("scope", "all"), adr=adr,
                 ),
             )
 

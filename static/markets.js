@@ -163,7 +163,7 @@ window.createMarkets = function createMarkets(host) {
   const storeKey=()=>'chartview.v16_2.performance.'+(context().meta.market||'in');
   const save=()=>{try{localStorage.setItem(storeKey(),JSON.stringify({...cfg,day:null,q:''}));}catch{}};
   const tracker=MarketTracker.create(host,root,shortName,tv=>{active=tv;});
-  const matrix=MarketMatrix.create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,info:host.info,stockQuery,tradingView:host.tradingView,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
+  const matrix=MarketMatrix.create({adrFilter:host.adrFilter,root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,info:host.info,stockQuery,tradingView:host.tradingView,stockLabel:host.stockLabel,stockMenu:host.stockMenu,stockMark:host.stockMark,
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
@@ -200,7 +200,7 @@ window.createMarkets = function createMarkets(host) {
         tabs('mode',{bars:'Bars',table:'Table',matrix:'Matrix',tracker:'Tracker'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
         '<div class="m-families">'+['major','Broad','Sector','Theme','ind','ref','idx'].map(k=>'<button data-family="'+k+'" class="'+(cfg.group===k?'active':'')+'">'+types[k]+'</button>').join('')+familyHint()+
         '<span class="lab-spacer"></span>'+button('perf-favs','&#9733; Pinned',cfg.only?'on':'','Pinned series in this group')+
-        '<input type="search" placeholder="Find name or ticker" value="'+esc(cfg.q)+'" id="perf-find"></div>'+
+        '<button id="perf-adr" class="btn btn-sm adr-filter">ADR %</button><input type="search" placeholder="Find name or ticker" value="'+esc(cfg.q)+'" id="perf-find"></div>'+
         '<div class="lab-tools m-period"><div class="seg">'+spans.map((n,i)=>'<button data-window="'+n+'">'+shortDates[i]+'</button>').join('')+'</div>'+
         '<label><input type="number" id="perf-span" min="1" max="'+(data.dates.length-1)+'" value="'+cfg.span+'"> sessions</label>'+
         '<span class="lab-spacer"></span>'+tabs('measure',{return:'Price return',relative:'vs '+data.reference.name},cfg.rank)+
@@ -208,6 +208,11 @@ window.createMarkets = function createMarkets(host) {
         '<div class="market-main"><div class="market-left"><div class="market-summary" id="perf-stats"></div><div class="rank-guide" id="market-guide" hidden>'+esc(marketRules)+'</div><div id="bar-tools"><div id="focus-line" hidden></div><label>Color by <select id="perf-colors"><option value="series">Series</option><option value="sign">Gain / loss</option></select></label></div><div id="market-viz" tabindex="0" aria-label="Market groups"></div>'+
         '<div class="m-time">'+button('perf-play',paused)+button('perf-left','&larr;','','One session earlier')+
         '<input aria-label="End session" id="perf-slider" type="range">'+button('perf-right','&rarr;','','One session later')+button('perf-last','Latest')+'</div></div><aside id="market-detail" tabindex="0" aria-label="Constituents"></aside></div>';
+      host.adrFilter.bind($('perf-adr'),()=>{
+        stop();components.clear();
+        if(cfg.mode==='tracker')tracker.refilter();
+        draw();
+      });
       $('perf-colors').value=cfg.colors;
       $('perf-colors').onchange=e=>{cfg.colors=e.target.value;draw();e.target.blur();};
       $('perf-find').oninput=e=>{cfg.q=e.target.value;active='';if(cfg.mode==='matrix')$('market-viz').scrollTop=0;draw();};
@@ -424,10 +429,14 @@ window.createMarkets = function createMarkets(host) {
       grid.scrollTop=oldScroll;
       $('member-count').textContent='Updating returns…';
     }
-    const key=[g.tv,start,end].join('|');
+    const key=[g.tv,start,end,host.adrFilter.key].join('|');
     function paint(m){
       if(!root.contains(grid) || token!==ticket)return;
-      if(!m.symbols.length){grid.textContent='No constituents in this group.';return;}
+      $('local-members').disabled=!m.covered.length;
+      if(!m.symbols.length){
+        $('member-count').textContent='0 stocks';
+        grid.textContent=host.adrFilter.active?'No stocks match this ADR range.':'No constituents in this group.';return;
+      }
       const rows=m.symbols.map(tv=>{
         const [a,b]=m.prices[tv]||[];
         const rs=m.ranks?.[tv]?.[memberRank];
@@ -441,7 +450,7 @@ window.createMarkets = function createMarkets(host) {
         return direction*(typeof x==='string'?x.localeCompare(y):x-y);
       });
       const up=rows.filter(r=>r.ret>0).length, down=rows.filter(r=>r.ret<0).length;
-      $('member-count').innerHTML='<b class="up">↑ '+up+'</b> &nbsp; <b class="dn">↓ '+down+'</b> &nbsp; '+fraction(g.covered,g.n)+' local';
+      $('member-count').innerHTML='<b class="up">↑ '+up+'</b> &nbsp; <b class="dn">↓ '+down+'</b> &nbsp; '+fraction(m.covered.length,g.n)+' local';
       const cols=[['name','Stock'],['rs','RS now'],['value',relative?'vs bench':(shortDates[spans.indexOf(cfg.span)]||cfg.span+'D')]];
       grid.innerHTML='<table class="member-table"><thead><tr>'+cols.map(([k,t])=>'<th><button data-member-sort="'+k+'">'+t+(order===k?(direction===1?' ↑':' ↓'):'')+'</button></th>').join('')+'</tr></thead><tbody>'+
         rows.map(r=>'<tr data-member="'+esc(r.tv)+'"'+MarketTracker.leaderClass(r.rs)+' title="'+esc(r.tv)+(r.local?r.value==null?' · Missing window endpoint':'':' · No local chart')+'"><td>'+
@@ -460,7 +469,7 @@ window.createMarkets = function createMarkets(host) {
     function request(){
       let job=windows.get(key);
       if(!job){
-        job=chartRequest('/api/components?'+new URLSearchParams({tv:g.tv,start,end}))
+        job=chartRequest('/api/components?'+new URLSearchParams({tv:g.tv,start,end,...host.adrFilter.params}))
           .then(res=>{if(!res.ok)throw Error();return res.json();});
         if(windows.size>=40)windows.delete(windows.keys().next().value);
         windows.set(key,job);
@@ -480,6 +489,12 @@ window.createMarkets = function createMarkets(host) {
     else memberTimer=setTimeout(request,hover?125:35);
   }
   async function members(g){
+    if(host.adrFilter.active){
+      const j=endIndex(), query=new URLSearchParams({tv:g.tv,start:data.dates[j-cfg.span],end:data.dates[j],...host.adrFilter.params});
+      const r=await chartRequest('/api/components?'+query);
+      if(!r.ok)throw Error('Unavailable components');
+      return r.json();
+    }
     if(!components.has(g.tv))components.set(g.tv,(async()=>{
       const r=await chartRequest('/api/components?tv='+encodeURIComponent(g.tv));
       if(!r.ok)throw Error('Unavailable components');

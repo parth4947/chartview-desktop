@@ -14,7 +14,7 @@ class MatrixTests(unittest.TestCase):
         self.lib = MarketLibrary.__new__(MarketLibrary)
         self.eng = self.lib.engine = SimpleNamespace(
             idx_data={
-                "X": {"g": "ref", "category": "Sector", "mem": ["A", "B", "MISSING"]},
+                "X": {"name": "Example", "g": "ref", "category": "Sector", "mem": ["A", "B", "MISSING"]},
                 "Y": {"g": "ref", "category": "Sector", "mem": ["A"]},
                 "Z": {"g": "ref", "category": "Theme", "mem": ["C"]},
             },
@@ -35,6 +35,24 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(result["members"], {"X": ["A", "B", "MISSING"], "Y": ["A"]})
         self.assertEqual(result["prices"], {"A": [11, 12, None], "B": [11, 12, None]})
         self.assertEqual(self.eng.load_prices_df.call_count, 2)
+
+    def test_adr_filters_use_selected_end_and_preserve_the_group(self):
+        dates = pd.bdate_range("2026-01-01", periods=21).strftime("%Y-%m-%d").tolist()
+        def prices():
+            db = sqlite3.connect(":memory:")
+            db.execute("CREATE TABLE daily(sym TEXT, d TEXT, h REAL, l REAL, c REAL)")
+            db.executemany("INSERT INTO daily VALUES (?,?,?,?,?)",
+                           [(s,d,104 if i<20 else 204,100,101)
+                            for s in ("A","B") for i,d in enumerate(dates) if s=="A" or i>0])
+            return db
+        self.eng.open_db = prices
+        self.eng.summaries["A"].update(last_day=dates[-1], adr20=9, rs=88)
+        old = self.lib.matrix("Sector", dates[0], dates[-2], (4,4))
+        self.assertEqual(old["members"], {"X":["A"], "Y":["A"]})
+        self.assertEqual(old["prices"]["A"][2], 88)
+        self.assertEqual(self.lib.member_window("X", dates[0], dates[-2], (4,4))["symbols"], ["A"])
+        self.assertEqual(self.lib.matrix("Sector", dates[0], dates[-1], (0,4))["members"]["X"], [])
+        self.assertEqual(self.lib.members("X")["symbols"], ["A","B","MISSING"])
 
     def test_adjustment_boundary_respects_chart_history(self):
         def prices():

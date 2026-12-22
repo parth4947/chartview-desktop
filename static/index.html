@@ -280,6 +280,7 @@
             <button data-g="idx">My IDX</button>
             <button data-g="ind">Industries</button>
           </div>
+          <button id="rrg-adr" class="btn btn-sm adr-filter" hidden>ADR %</button>
           <select class="sel" id="member-page" aria-label="Members shown on rotation chart" hidden></select>
           <select class="sel sel-sm" id="rrg-wl-sel" title="Inspect any Watchlist in RRG format">
             <option value="">Watchlist in RRG...</option>
@@ -438,6 +439,7 @@
               <span id="lbl-hidden-cnt">Show hidden (0)</span>
             </label>
             <input type="search" id="setup-search" class="inp-sm" placeholder="Stock, sector or group" aria-label="Search stocks and memberships">
+            <button id="setup-adr" class="btn btn-sm adr-filter">ADR %</button>
             <button class="btn" id="setup-columns">Columns &#8964;</button>
           </div>
         </div>
@@ -616,6 +618,17 @@
 <script src="/static/refine.js"></script>
 <script src="/static/pulse.js"></script>
 <script src="/static/tradingview.js"></script>
+<dialog id="adr-range" aria-labelledby="adr-heading">
+  <form>
+    <strong id="adr-heading">Average daily range · 20 sessions</strong>
+    <p>Filter stocks in Markets, Rotation and Setups. Leave either limit blank for no limit.</p>
+    <div><label>Minimum %<input id="adr-low" type="number" min="0" step="any" placeholder="Any" autofocus></label>
+    <label>Maximum %<input id="adr-high" type="number" min="0" step="any" placeholder="Any"></label></div>
+    <p id="adr-note"></p>
+    <div><button class="btn" type="button" id="adr-reset">Clear</button><span class="lab-spacer"></span>
+    <button class="btn" type="button" id="adr-cancel">Cancel</button><button class="btn btn-primary">Apply</button></div>
+  </form>
+</dialog>
 <script src="/static/app.js"></script>
 </body>
 </html>

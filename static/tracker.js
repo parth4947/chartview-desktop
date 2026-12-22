@@ -251,9 +251,9 @@ const MarketTracker = (() => {
       groups=stocks=[];
     }
     function snapshot(n,at=index){
-      const key=at+':'+n;
+      const key=at+':'+n+':'+host.adrFilter.key;
       if(!windows.has(key)){
-        const query=new URLSearchParams({group:cfg.group,start:data.dates[at-n],end:data.dates[at]});
+        const query=new URLSearchParams({group:cfg.group,start:data.dates[at-n],end:data.dates[at],...(n===1?host.adrFilter.params:{})});
         if(n===1)query.set('tracker','1');
         const job=chartRequest('/api/matrix?'+query,{signal:controller.signal}).then(r=>{
           if(!r.ok)throw Error('Could not read member prices');
@@ -420,7 +420,7 @@ const MarketTracker = (() => {
       disarm();
       const i=stocks.indexOf(row);
       highlight('tr-stocks',i);
-      if(!row){pause();return message('No matching stocks. Try another group or clear the filters.');}
+      if(!row){pause();return message(host.adrFilter.active?'No matching stocks. Try another group or change ADR %.':'No matching stocks. Try another group or clear the filters.');}
       const current=selection;
       function plot(chart){
         if(current!==selection)return;
@@ -562,7 +562,13 @@ const MarketTracker = (() => {
       e.preventDefault();
       return true;
     }
-    return {render,hide,key,open,remember};
+    function refilter(){
+      pause();
+      clearTimeout(debounce);
+      keepStock=stock?.tv;
+      model=null;
+    }
+    return {render,hide,key,open,remember,refilter};
   }
   return {create,build,compare,sessionIndex,leaderClass,rankView};
 })();

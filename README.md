@@ -83,6 +83,12 @@ For example, in Tracker select **W** and **HA** and click a ticker to request we
 
 The extension listens for ticker clicks on localhost or 127.0.0.1 at ports 8765 and 8766. It only targets chart pages on www.tradingview.com, in.tradingview.com and tradingview.com. If no such chart is open, it opens one. The in-place controls depend on TradingView's web interface and can change. If unavailable, the extension can reload the same layout using a chart URL. Without the extension, Chartview requests a named browser tab. Direct links alone cannot guarantee tab reuse or chart style.
 
+### Filtering stocks by ADR %
+
+Use **ADR %** in Markets, Rotation member charts or Setups. Enter a minimum, a maximum or both. For example, a minimum of 3 includes stocks with a 20-session average daily range of at least 3%. The limits are inclusive and shared across these views until you clear them or refresh. Stocks without a full reading are excluded while a limit is active.
+
+Markets uses the selected end session, including in Tracker replay. Rotation filters the current member page at the selected point, using the last trading day of each weekly bar. Setups uses the latest reading. Group returns and market-wide RS ranks stay unchanged.
+
 ## Replaying a page of charts
 
 **Forward** in Grid, Focus and Tracker replay reveals later candles, volume, indicators and anchored VWAP through the latest stored session. The dashed divider separates the solid replay chart from the faded outcome. If the selected week, month or quarter was still forming, its later result appears beside the partial candle, dated at the last available session of that period. The legend, RS and drawing tools stay on the replay side. Forward starts off for each new replay.

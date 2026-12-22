@@ -9,7 +9,7 @@ import hashlib
 import sqlite3
 import json
 
-from indicators import (avwap_anchor, avwap_daily, compute_symbol, ema_array,
+from indicators import (ADR_LEN, daily_adr, avwap_anchor, avwap_daily, compute_symbol, ema_array,
                         period_rows, resample_ohlcv, weekly_swing_high)
 from market_sources import read_book, refresh_prices
 from markets import us as usa, us_groups
@@ -212,19 +212,57 @@ class MarketLibrary:
         return {"name":g["name"],"symbols":syms,"covered":[t for t in syms if t in self.engine.summaries],
                 "source":g.get("source","Local equal-weight basket"),"checked":g.get("checked","")}
 
-    def member_window(self, tv, start, end):
+    def adr_members(self, symbols, end, bounds):
+        """Match the chart's daily ADR at the selected session, before rounding returns."""
+        eng = self.engine
+        lo, hi = bounds
+        matches = set()
+        adj = eng.read_adjustments()
+        for extra in (False, True):
+            batch = [s for s in symbols if (s in eng.extra_symbols) == extra]
+            if not batch:
+                continue
+            owner = eng.supplement if extra else eng
+            auto = owner.auto_adjust_on()
+            with closing(owner.open_db()) as db:
+                for tv in batch:
+                    sm = eng.summaries[tv]
+                    if sm.get("last_day") == end:
+                        value = sm.get("adr20")
+                    elif auto or tv in adj or owner.verified_prices.get(tv):
+                        frame, _ = owner.load_prices_df(db, tv, adj, auto)
+                        if frame is None or end not in frame.index:
+                            continue
+                        value = round(float(daily_adr(frame.loc[:end])[-1]), 2)
+                    else:
+                        rows = db.execute("SELECT d,h,l FROM daily WHERE sym=? AND d<=? ORDER BY d DESC LIMIT ?",
+                                          (tv, end, ADR_LEN)).fetchall()
+                        if len(rows) < ADR_LEN or rows[0][0] != end or any(not h or not l or l <= 0 for _,h,l in rows):
+                            continue
+                        value = round(100 * (sum(h/l for _,h,l in rows) / ADR_LEN - 1), 2)
+                    if value is not None and lo <= value <= hi:
+                        matches.add(tv)
+        return matches
+
+    def member_window(self, tv, start, end, adr=None):
         """Exact session closes on the chart price basis. Never substitute nearby dates."""
         result = self.members(tv)
+        if adr:
+            matches = self.adr_members(result["covered"], end, adr)
+            result["symbols"] = result["covered"] = [s for s in result["covered"] if s in matches]
         result["prices"] = self._window_prices(result["covered"], start, end)
         result["ranks"] = {t: [self.engine.summaries[t].get(k) for k in ("rs", "rs3m", "rs1m")]
                            for t in result["covered"]}
         return result
 
-    def matrix(self, group, start, end):
+    def matrix(self, group, start, end, adr=None):
         """Read overlapping constituents just once for the entire category."""
         eng = self.engine
         groups = {tv: g["mem"] for tv, g in eng.idx_data.items() if in_set(g, group)}
         covered = dict.fromkeys(s for members in groups.values() for s in members if s in eng.summaries)
+        if adr:
+            covered = self.adr_members(covered, end, adr)
+            groups = {tv: [s for s in members if s in covered] for tv, members in groups.items()}
         return {"members": groups, "prices": self._window_prices(covered, start, end)}
 
     def _window_prices(self, covered, start, end):

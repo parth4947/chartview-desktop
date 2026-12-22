@@ -162,7 +162,7 @@ const MarketMatrix = (() => {
     }
     return {show,clear};
   }
-  function create({root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,info,stockQuery,tradingView,stockLabel,stockMenu,stockMark}){
+  function create({adrFilter,root,$,esc,fmt,signed,hue,shortName,badge,draw,save,stop,charts,period,info,stockQuery,tradingView,stockLabel,stockMenu,stockMark}){
     const expanded=new Set(),windows=new Map(),groupCharts=chartStrip();
     let cfg, groups=[], visible=[], members, bench, start, end, family, revision=0, wait, restore=0;
     let target, timer, loading=false, previewId=0;
@@ -327,7 +327,7 @@ const MarketMatrix = (() => {
       }
       const viz=$('market-viz'), ticket=revision;
       toolbar(reference);
-      const key=[family,start,end].join('|');
+      const key=[family,start,end,adrFilter.key].join('|');
       if(windows.has(key) && !switching){
         members=windows.get(key);
         paint();
@@ -343,7 +343,7 @@ const MarketMatrix = (() => {
         try{
           let payload=windows.get(key);
           if(!payload){
-            const res=await chartRequest('/api/matrix?'+new URLSearchParams({group:family,start,end}));
+            const res=await chartRequest('/api/matrix?'+new URLSearchParams({group:family,start,end,...adrFilter.params}));
             if(!res.ok)throw Error(res.status===404?'Restart the local Chartview server to enable Matrix.':'Could not read the matrix.');
             payload=await res.json();
             if(ticket!==revision)return;
@@ -435,7 +435,7 @@ const MarketMatrix = (() => {
           '<div class="mx-tiles">'+
           (open && !match && (filtered.length>limit || priced<rows.length)?'<button class="mx-more" data-expand>Show less</button>':'')+
           tiles.map(r=>r?tile(r):'<button class="mx-more" data-expand aria-label="Show all '+filtered.length+' members">+'+hidden+(priced===0?' unpriced':'')+'</button>').join('')+
-          (match?'<small>'+filtered.length+(filtered.length===1?' match':' matches')+'</small>':'')+(!rows.length?'<small>No constituents</small>':'')+'</div></div>';
+          (match?'<small>'+filtered.length+(filtered.length===1?' match':' matches')+'</small>':'')+(!rows.length?'<small>'+(adrFilter.active?'No ADR matches':'No constituents')+'</small>':'')+'</div></div>';
       }).join(''));
       viz.scrollTop=restore||scroll;
       restore=0;
