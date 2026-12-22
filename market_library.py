@@ -15,6 +15,15 @@ from market_sources import read_book, refresh_prices
 from markets import us as usa, us_groups
 
 
+def member_ranks(stocks):
+    """Median of full-market stock ranks for each horizon, excluding missing ranks."""
+    result = {}
+    for key in ("rs", "rs3m", "rs1m"):
+        scores = [s[key] for s in stocks if s.get(key) is not None]
+        result[key] = round(median(scores)) if scores else None
+    return result
+
+
 def in_set(meta, group):
     kind = meta["g"]
     if group == "all":
@@ -151,17 +160,15 @@ class MarketLibrary:
             members=usa.roster(item, eng.export_symbols) if self.us else list(dict.fromkeys(item["mem"]))
             covered=[t for t in members if t in eng.summaries]
             stocks=[eng.summaries[t] for t in covered]
-            rs=[s["rs"] for s in stocks if s.get("rs") is not None]
             meta={k:item[k] for k in ("category","major","name","kind","link","source")}
             if self.us:
                 meta["source"] += " · screened members, original index prices"
             meta.update(g="ref",list="",df=df,n=len(members),mem=members,covered=covered,
                         checked=item.get("checked",self.book["member_date"]),
-                        med_rs=int(median(rs)) if rs else None,
                         br=[sum(bool(s.get("breadth",{}).get("w10")) for s in stocks),len(covered)])
             out[tv]=meta
             sm=self.summary(db,tv,meta,date.today())
-            sm.update(s=item["name"],rs=meta["med_rs"])
+            sm.update(s=item["name"])
             eng.summaries[tv]=sm
 
     def memberships(self):
@@ -209,6 +216,8 @@ class MarketLibrary:
         """Exact session closes on the chart price basis. Never substitute nearby dates."""
         result = self.members(tv)
         result["prices"] = self._window_prices(result["covered"], start, end)
+        result["ranks"] = {t: [self.engine.summaries[t].get(k) for k in ("rs", "rs3m", "rs1m")]
+                           for t in result["covered"]}
         return result
 
     def matrix(self, group, start, end):

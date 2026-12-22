@@ -6,7 +6,8 @@
 .tr-bar,.tr-tools,.tr-title,#tr-foot{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--border)}
 .tr-bar{background:#f6f9fd;white-space:nowrap}
 .tr-bar>button,#tr-time button,#tr-rank,#tr-date{font:600 12px "Segoe UI",sans-serif;cursor:pointer;border:1px solid #cad9ed;border-radius:5px;background:white;padding:4px 8px;color:#244e83}
-#tr-rank{font-size:11px;padding:3px 2px;flex-shrink:0}
+.rs-period,#tr-rank{font:600 11px "Segoe UI",sans-serif;padding:3px 2px;flex-shrink:0;border:1px solid #cad9ed;border-radius:5px;background:white;color:#244e83;cursor:pointer}
+#chart-rank-slot{float:right}
 .tr-bar>button:hover,#tr-time button:enabled:hover,.tr-replay .tr-bar>button{color:var(--accent);border-color:#8db6f4;background:#edf5ff}
 .tr-bar button:disabled{opacity:.45;cursor:default}
 .tr-replay .tr-keys,.tr-replay [data-tr="draw"]{display:none}

@@ -384,7 +384,7 @@ window.createMarkets = function createMarkets(host) {
     return '<svg viewBox="0 0 300 116" class="spark '+hue(g.ret)+'" aria-label="Closing prices for the selected interval"><path d="'+path+'L300 115H0Z" fill="currentColor" opacity=".07"/>'+
       '<path d="M0 '+y(vals[0])+'h300" stroke="#889cb1" stroke-dasharray="3 4"/><path d="'+path+'" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
   }
-  let memberTv='', ownerTv='', memberTimer, order='value', direction=-1;
+  let memberTv='', ownerTv='', memberTimer, order='value', direction=-1, memberRank=StockRS.initial;
   const windows=new Map();
   function selectRow(row, focus=true){
     if(!row)return;
@@ -406,7 +406,7 @@ window.createMarkets = function createMarkets(host) {
     const i=j-cfg.span, start=data.dates[i], end=data.dates[j], relative=cfg.rank==='relative';
     const unit=relative?' pp':'%', bench=spanPct(data.reference,i,j);
     side.innerHTML='<div class="m-sheet"><div class="m-kicker">'+esc(g.kind || (g.g==='idx'?'My IDX':'Industry'))+' &nbsp; / &nbsp; '+tvLink(g)+
-      '<button id="pin-series" title="Toggle pinned" aria-label="Pin series">'+(cfg.favorites.includes(g.tv)?'&#9733;':'&#9734;')+'</button></div>'+
+      StockRS.picker('member-rank',memberRank)+'<button id="pin-series" title="Toggle pinned" aria-label="Pin series">'+(cfg.favorites.includes(g.tv)?'&#9733;':'&#9734;')+'</button></div>'+
       '<h2>'+dot(g)+esc(g.name)+'</h2><div class="m-price">'+fmt(g.values[j])+' <strong class="'+hue(g.period)+'">'+signed(g.period,unit)+'</strong></div>'+
       '<div class="m-dates">'+start+' &rarr; '+end+'<span>'+cfg.span+' sessions</span></div>'+
       '<div class="m-roster"><b>Members ('+g.n+')</b><span id="member-count">'+fraction(g.covered,g.n)+' local</span></div>'+
@@ -429,7 +429,8 @@ window.createMarkets = function createMarkets(host) {
       if(!root.contains(grid) || token!==ticket)return;
       if(!m.symbols.length){grid.textContent='No constituents in this group.';return;}
       const rows=m.symbols.map(tv=>{
-        const [a,b,rs]=m.prices[tv]||[];
+        const [a,b]=m.prices[tv]||[];
+        const rs=m.ranks?.[tv]?.[memberRank];
         const ret=a>0&&b>0?(b/a-1)*100:null;
         const value=relative?(ret==null||bench==null?null:ret-bench):ret;
         return {tv,name:tv.split(':').pop(),rs,value,ret,local:!!m.prices[tv]};
@@ -469,6 +470,12 @@ window.createMarkets = function createMarkets(host) {
         if(grid.isConnected)grid.innerHTML='Could not load returns. '+button('member-retry','Retry');
       });
     }
+    $('member-rank').onchange=e=>{
+      memberRank=+e.target.value;
+      e.target.blur();
+      stop();
+      request();
+    };
     if(windows.has(key))request();
     else memberTimer=setTimeout(request,hover?125:35);
   }
@@ -558,7 +565,7 @@ window.createMarkets = function createMarkets(host) {
     }
   };
   function key(e){
-    if(!data || !$('perf-slider') || e.target.tagName==='INPUT')return false;
+    if(!data || !$('perf-slider') || e.target.matches('input,select'))return false;
     if(cfg.mode==='tracker')return tracker.key(e);
     if(cfg.mode==='matrix' && matrix.key(e))return true;
     const side=$('market-detail'),viz=$('market-viz');

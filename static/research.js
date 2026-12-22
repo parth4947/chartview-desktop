@@ -58,8 +58,8 @@ window.createResearch = function createResearch(host) {
     if (!r.ok) throw Error(obj.error || 'Local data request failed.');
     return obj;
   }
-  const empty = () => ({scope:'all',lens:'matches',closed:false,rs:'',delta:'',tight:'',adr:'',
-    rsi:'',ha:'',stage:'',min:'',hide:false,ids:[],mode:'any',q:'',sort:'rs',direction:-1});
+  const empty = () => ({scope:'all',lens:'matches',closed:false,rs3m:'',rs:'',rs1m:'',delta:'',tight:'',adr:'',
+    rsi:'',ha:'',stage:'',min:'',hide:false,ids:[],mode:'any',q:'',sort:'rs3m',direction:-1});
   let filters, previous, source=[], rows=[], current='', offset=0, seq=0, selected=[], view='', peek=0, detailTF='D';
   let detailType='h';
   const radarTypes=[['c','Candles'],['h','HA'],['l','Line']];
@@ -69,7 +69,7 @@ window.createResearch = function createResearch(host) {
   const examples=[
     ['HA coils near pivot',{lens:'pivot',ids:['ha_coil_w','ha_coil_m','ha_coil_q'],sort:'proximity',direction:1}],
     ['Weekly trend, daily turn',{lens:'all',ha:'W',rsi:'turn'}],
-    ['Tight RS leaders',{lens:'matches',rs:'80',tight:'0.8',ha:'WM',sort:'tight',direction:1}],
+    ['Tight RS leaders',{lens:'matches',rs3m:'80',tight:'0.8',ha:'WM',sort:'tight',direction:1}],
     ['Emerging strength',{lens:'all',delta:'15',rsi:'W',sort:'rs_chg'}],
     ['Breakout with overlap',{lens:'break',min:'2',sort:'count'}]
   ];
@@ -87,7 +87,7 @@ window.createResearch = function createResearch(host) {
   const passes = (r,f) => {
     if (f.hide && context().seen.has(r.tv)) return false;
     if (f.q && !(r.tv+' '+r.group+' '+host.info(r.tv).search).toLowerCase().includes(f.q.toLowerCase().trim())) return false;
-    for (const [key,val] of [['rs',f.rs],['rs_chg',f.delta],['adr20',f.adr]]) {
+    for (const [key,val] of [['rs3m',f.rs3m],['rs',f.rs],['rs1m',f.rs1m],['rs_chg',f.delta],['adr20',f.adr]]) {
       if (val!=='' && (r[key]==null || r[key]<+val)) return false;
     }
     if (f.tight!=='' && (r.tight==null || r.tight>+f.tight)) return false;
@@ -117,7 +117,7 @@ window.createResearch = function createResearch(host) {
         k==='sector'||k==='industry'?host.info(r.tv)[k]||null:r[k];
       const x=value(a),y=value(b);
       if (x==null || y==null) return (x==null)-(y==null);
-      return d*(typeof x==='string'?x.localeCompare(y):x-y) || (b.rs||0)-(a.rs||0) || a.tv.localeCompare(b.tv);
+      return d*(typeof x==='string'?x.localeCompare(y):x-y) || (b.rs3m||0)-(a.rs3m||0) || a.tv.localeCompare(b.tv);
     });
   }
   const indicators=[['','Any'],['W','Weekly'],['DW','D + W'],['WM','W + M'],['DWM','D + W + M'],['DWMQ','All four']];
@@ -139,7 +139,8 @@ window.createResearch = function createResearch(host) {
       '<label><input type="checkbox" id="rad-groups" '+(read('membershipColumns',false)?'checked':'')+'> Memberships</label>'+
       '<span class="lab-spacer"></span><span id="sel-list"></span>'+btn('compare','Compare')+'</div>'+
       '<div id="rad-filter" hidden><div class="rule-fields">'+
-      field('rs','12M RS min',0,'min="1" max="99"')+field('delta','1M RS change min',0)+field('tight','Tightness max',0,'step="0.05" min="0"')+
+      field('rs3m','3M RS min',0,'min="1" max="99"')+field('rs','12M RS min',0,'min="1" max="99"')+field('rs1m','1M RS min',0,'min="1" max="99"')+
+      field('delta','12M RS Δ over 1M',0)+field('tight','Tightness max',0,'step="0.05" min="0"')+
       field('adr','ADR % min',0,'step="0.1" min="0"')+field('min','Setups min',0,'min="1" max="13"')+
       field('stage','Setup stage',[['','Any'],['forming','Forming'],['breakout','Breakout'],['climbing','Climbing']])+
       field('ha','Green HA',indicators)+field('rsi','Positive RSI spread',[...indicators,['turn','D crosses up, W positive']])+
@@ -152,6 +153,7 @@ window.createResearch = function createResearch(host) {
     const token=++seq;
     if (!filters) {
       filters={...empty(),...read('lastRadar',{})}; selected=read('compare',[]);
+      if(StockRS.fields.includes(filters.sort))filters.sort='rs3m';
       const type=read('radarType','h');
       if(radarTypes.some(([v])=>v===type))detailType=type;
     }
@@ -204,7 +206,7 @@ window.createResearch = function createResearch(host) {
       if(l===active) rows=found;
       return '<button data-lens="'+l[0]+'" class="'+(l===active?'on':'')+'" title="'+l[2]+'">'+l[1]+' <b>'+found.length+'</b></button>';
     }).join('');
-    const n=['rs','delta','tight','adr','ha','rsi','stage','min'].filter(k=>filters[k]!=='').length+filters.ids.length;
+    const n=[...StockRS.fields,'delta','tight','adr','ha','rsi','stage','min'].filter(k=>filters[k]!=='').length+filters.ids.length;
     $('rad-rules').innerHTML=icon('sliders')+' Filters'+(n?' ('+n+')':'');
     $('rad-rules').classList.toggle('on',!!n || !$('rad-filter').hidden);
     $('rad-sub').textContent=source.length.toLocaleString('en-US')+' stocks  /  '+context().meta.asof+(previous?'  /  vs '+previous:'');
@@ -215,8 +217,8 @@ window.createResearch = function createResearch(host) {
     write('lastRadar',filters);
     paint();
   }
-  const columns=[['s','Stock'],['last','Close'],['chg','Day %'],['rs','RS'],['rs3m','3M'],['rs_chg','1M +/-'],['','D W M Q'],['tight','Tight'],['count','Setups'],['proximity','Pivot %']];
-  const tips=['Stock and industry','Last real close','Daily change','12-month weighted rank','3-month rank','Change in RS rank over one month','Top half is HA close minus open. Bottom half is RSI(5) minus RSI(14).','ADR(5) / ADR(20)','All active matches. Label shows closest qualifying pivot.','Real close vs displayed pivot. Sort by absolute distance.'];
+  const columns=[['s','Stock'],['last','Close'],['chg','Day %'],['rs3m','RS 3M'],['rs','12M'],['rs1m','1M'],['rs_chg','Δ 12M'],['','D W M Q'],['tight','Tight'],['count','Setups'],['proximity','Pivot %']];
+  const tips=['Stock and industry','Last real close','Daily change','3-month rank','12-month weighted rank','1-month rank','Change in weighted 12M RS over one month','Top half is HA close minus open. Bottom half is RSI(5) minus RSI(14).','ADR(5) / ADR(20)','All active matches. Label shows closest qualifying pivot.','Real close vs displayed pivot. Sort by absolute distance.'];
   function lights(r) {
     const part=v=>v==null || !v?'#cbd5e1':v>0?'#139782':'#df5870';
     return '<div class="tf-lights">'+tfs.map(tf=>{
@@ -232,10 +234,10 @@ window.createResearch = function createResearch(host) {
       const h=r.main, stale=r.last_day!==context().meta.asof;
       return '<tr tabindex="-1" data-i="'+(i+offset)+'" class="'+(r.tv===current?'chosen':'')+'"><td><input aria-label="Compare '+esc(r.s)+'" type="checkbox" data-check="'+esc(r.tv)+'" '+(selected.includes(r.tv)?'checked':'')+'></td>'+
         '<td><b>'+host.tradingView.link(r.tv,r.s,detailTF,detailType)+'</b><small title="'+esc(r.group)+'">'+esc(stale?'As of '+r.last_day:expanded?r.tv.split(':')[0]:r.group || r.tv.split(':')[0])+'</small></td>'+
-        '<td>'+money(r.last)+'</td><td class="'+color(r.chg)+'">'+fpct(r.chg)+'</td><td><b class="'+(r.rs>=80?'strong-rs':'')+'">'+(r.rs??'-')+'</b></td><td>'+(r.rs3m??'-')+'</td><td class="'+color(r.rs_chg)+'">'+sign(r.rs_chg)+'</td><td>'+lights(r)+'</td><td>'+fmt(r.tight)+'</td>'+
+        '<td>'+money(r.last)+'</td><td class="'+color(r.chg)+'">'+fpct(r.chg)+'</td><td title="'+StockRS.tip(StockRS.values(r))+'"><b class="'+(r.rs3m>=80?'strong-rs':'')+'">'+(r.rs3m??'-')+'</b></td><td>'+(r.rs??'-')+'</td><td>'+(r.rs1m??'-')+'</td><td class="'+color(r.rs_chg)+'">'+sign(r.rs_chg)+'</td><td>'+lights(r)+'</td><td>'+fmt(r.tight)+'</td>'+
         '<td>'+(h?'<span class="hit-label">'+esc(label(h.id))+'</span>'+(r.count>1?' <b class="more-hits">+'+(r.count-1)+'</b>':'')+'<small class="stage-'+esc(h.stage)+'">'+(changed(h)?esc(cap(h.previous))+' &rarr; ':'')+esc(cap(h.stage))+'</small>':'-')+
         '</td><td class="'+color(h?.dist)+'">'+fpct(h?.dist)+'</td>'+(expanded?host.membershipCells(r.tv):'')+'</tr>';
-    }).join('') || '<tr><td colspan="11">'+hint(filters.lens==='new'&&!previous?'Baseline recorded. Changes appear after a different market date is loaded.':'No matching stocks. Try a different scope or reset the screen.')+'</td></tr>';
+    }).join('') || '<tr><td colspan="12">'+hint(filters.lens==='new'&&!previous?'Baseline recorded. Changes appear after a different market date is loaded.':'No matching stocks. Try a different scope or reset the screen.')+'</td></tr>';
     $('rad-total').textContent=rows.length?(offset+1)+' - '+Math.min(offset+limit,rows.length)+' of '+rows.length:'No results';
     $('rad-prev').disabled=offset===0;
     $('rad-next').disabled=offset+limit>=rows.length;
@@ -682,12 +684,12 @@ window.createResearch = function createResearch(host) {
     }catch(err){if(!writer.open||token!==editSeq)return;writer.innerHTML=hint(err.message)+btn('note-fail','Close');$('note-fail').onclick=()=>writer.close();}
   }
   function exportJournal() {
-    const fields=['Symbol','Session','Source','Decision','Recorded close','Recorded RS','Setups','Sessions since','5D %','10D %','20D %','High %','Low %','Latest %','Through','Observation'];
+    const fields=['Symbol','Session','Source','Decision','Recorded close','Recorded RS','RS period','Setups','Sessions since','5D %','10D %','20D %','High %','Low %','Latest %','Through','Observation'];
     const cell=x=>{
       const v=x==null?'':String(x);
       return '"'+(typeof x==='string' && /^[=+@\-\t\r]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"';
     };
-    const data=journalRows.map(r=>[r.tv,r.day,r.source,r.status,r.price,r.rs,Object.keys(r.setups).map(label).join(' / '),r.age,...(r.forward||[null,null,null]),r.high,r.low,r.change,r.until,r.note]);
+    const data=journalRows.map(r=>[r.tv,r.day,r.source,r.status,r.price,r.rs,r.rs_period||'12M',Object.keys(r.setups).map(label).join(' / '),r.age,...(r.forward||[null,null,null]),r.high,r.low,r.change,r.until,r.note]);
     downloadTxt('Journal_'+context().meta.asof+'.csv',[fields,...data].map(row=>row.map(cell).join(',')).join('\r\n'));
   }
   function outcomes(rows,i){
@@ -765,7 +767,7 @@ window.createResearch = function createResearch(host) {
     $('jr-grid').onclick=()=>charts([...new Set(active.map(r=>r.tv))].map(tv=>({tv})),null,'Journal / '+status);
     $('jr-body').innerHTML=active.map((r,i)=>
       '<tr><td><b>'+esc(symbol(r.tv))+'</b><small>'+money(r.price)+'</small></td><td>'+esc(r.day)+'<small>'+esc(r.source)+'</small></td><td><b>'+esc(r.status)+'</b></td><td><div class="jr-note">'+esc(r.note||'')+'</div><small>'+esc(Object.keys(r.setups).map(label).join(' / ')||'No setup')+'</small></td>'+
-      '<td>'+(r.rs??'-')+'</td><td>'+(r.age??'-')+'</td>'+
+      '<td>'+(r.rs==null?'-':r.rs+'<small>'+esc(r.rs_period||'12M')+'</small>')+'</td><td>'+(r.age??'-')+'</td>'+
       [...(r.forward||[null,null,null]),r.high,r.low,r.change].map(x=>'<td class="'+color(x)+'" title="Through '+esc(r.until)+'">'+fpct(x)+'</td>').join('')+
       '<td><button class="btn" data-edit="'+i+'">Edit</button> <button class="btn" data-play="'+i+'">Replay</button></td></tr>').join('');
     $('jr-empty').innerHTML=active.length?'':hint(journalRows.length?'No observations in this view. Select All or clear the search.':'Press K over a chart or use Record on Radar to start your journal.')+btn('jr-radar','Open Radar','btn-primary');

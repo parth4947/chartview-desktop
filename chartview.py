@@ -44,7 +44,7 @@ import pandas as pd
 from chart_cache import ChartCache
 from research import Research
 from market_pulse import BreadthHistory, TrackerRanks, grid_frame
-from market_library import MarketLibrary, in_set
+from market_library import MarketLibrary, in_set, member_ranks
 from markets import india, us as usa, us_groups
 from market_sources import us_components, store as store_book
 from indicators import (
@@ -484,9 +484,11 @@ class ChartviewEngine:
             for tv, g in self.idx_data.items():
                 members = [t for t in g["mem"] if t in allowed]
                 above = sum(bool(view.summaries[t].get("breadth",{}).get("w10")) for t in members)
-                rs = [view.summaries[t]["rs"] for t in members if view.summaries[t].get("rs") is not None]
+                ranks = member_ranks([view.summaries[t] for t in members])
+                if tv in view.summaries:
+                    view.summaries[tv] = dict(view.summaries[tv], **ranks)
                 view.idx_data[tv] = dict(g, mem=members, covered=members, n=len(members),
-                                         br=[above, len(members)], med_rs=int(np.median(rs)) if rs else None)
+                                         br=[above, len(members)], med_rs=ranks["rs3m"])
             view.library = copy(self.library)
             view.library.engine = view
             for field in ("sectors", "industries"):
@@ -1481,7 +1483,7 @@ class ChartviewEngine:
         if idx_meta and idx_meta.get("g")=="ref":
             chart.update(g="ref",link=idx_meta["link"],kind=idx_meta["kind"],available=len(idx_meta["covered"]))
         if old_s:
-            for field in ("rs", "rs3m", "rs_chg", "setups"):
+            for field in ("rs", "rs3m", "rs1m", "rs_chg", "setups"):
                 chart[field] = old_s.get(field)
 
         # These are mutable and must never be baked into the disk cache.
@@ -1614,12 +1616,8 @@ class ChartviewEngine:
                         meta = json.loads(hit[1])
                         df = self._unpack_df_blob(hit[2])
                         meta["df"] = df
-                        # Refresh median RS dynamically from current universe rankings
-                        rs_vals = [self.summaries[s]["rs"] for s in meta.get("mem", []) if s in self.summaries and self.summaries[s].get("rs") is not None]
-                        meta["med_rs"] = int(round(float(np.median(rs_vals)))) if rs_vals else meta.get("med_rs")
                         out[tv] = meta
                         summary = self.library.summary(local,tv,meta,today)
-                        summary["rs"] = meta["med_rs"]
                         with self.lock:
                             self.summaries[tv] = summary
                         continue
@@ -1669,26 +1667,20 @@ class ChartviewEngine:
                 if df is None:
                     continue
                 above = 0
-                rs_vals = []
                 for s, d in mem.items():
                     if s not in b10:
                         w = resample_ohlcv(d, "W", today)[0]["c"]
                         b10[s] = int(w.iat[-1] > w.ewm(span=10, adjust=False).mean().iat[-1])
                     above += b10[s]
-                    sm = self.summaries.get(s)
-                    if sm and sm.get("rs") is not None:
-                        rs_vals.append(sm["rs"])
-                med_rs = int(round(float(np.median(rs_vals)))) if rs_vals else None
                 meta_disk = {
                     "name": name, "list": l["name"], "n": len(mem),
-                    "br": [above, len(mem)], "g": grp, "mem": list(mem), "med_rs": med_rs,
+                    "br": [above, len(mem)], "g": grp, "mem": list(mem),
                 }
                 cache_writes.append((tv, sig, json.dumps(meta_disk, separators=(",", ":")), self._pack_df_blob(df)))
                 meta = dict(meta_disk)
                 meta["df"] = df
                 out[tv] = meta
                 summary = self.library.summary(local,tv,meta,today)
-                summary["rs"] = med_rs
                 with self.lock:
                     self.summaries[tv] = summary
                     self.chart_lru.pop(tv + "|", None)
@@ -1716,6 +1708,11 @@ class ChartviewEngine:
             self.library.populate(out,local)
             local.commit()
             with self.lock:
+                # Refresh every horizon even for cached groups and reference indices.
+                for tv, meta in out.items():
+                    ranks = member_ranks([self.summaries[t] for t in meta["mem"] if t in self.summaries])
+                    meta["med_rs"] = ranks["rs3m"]
+                    self.summaries[tv].update(ranks)
                 self.idx_data = out
                 self.invalidate_all_charts()
             return notes
@@ -1863,7 +1860,7 @@ class ChartviewEngine:
                     sm = self.summaries.get(s_tv) or {}
                     raw_series_items.append((
                         s_tv, sm.get("s") or s_tv.split(":", 1)[-1], "stock", "",
-                        1, [1 if (sm.get("breadth") or {}).get("w10") else 0, 1], sm.get("rs"), g_close
+                        1, [1 if (sm.get("breadth") or {}).get("w10") else 0, 1], sm.get("rs3m"), g_close
                     ))
             finally:
                 con.close()
@@ -1901,6 +1898,7 @@ class ChartviewEngine:
                 "series": series, "tail": series[-tail_len:],
                 "chg": sm.get("chg"), "p1w": perf[0], "p1m": perf[1], "p3m": perf[2],
                 "br": br, "br_pct": br_pct, "med_rs": med_rs,
+                "ranks": [sm.get(k) for k in ("rs", "rs3m", "rs1m")],
             })
 
         nodes.sort(key=lambda z: (z["x"], z["y"]), reverse=True)
@@ -1966,7 +1964,7 @@ class ChartviewEngine:
                     c_brk += 1
                 elif st == "climbing":
                     c_clm += 1
-                top_names.append((s.get("rs") or 0, s["s"]))
+                top_names.append((s.get("rs3m") or 0, s["s"]))
             top_names.sort(reverse=True)
             setup_cards.append({
                 "id": sid,
@@ -2089,6 +2087,7 @@ class ChartviewEngine:
                 "adr": s.get("adr20"),
                 "rs": s.get("rs"),
                 "rs3m": s.get("rs3m"),
+                "rs1m": s.get("rs1m"),
                 "rs_chg": s.get("rs_chg"),
                 "stage": st,
                 "pivot": hit.get("pivot"),
@@ -2100,7 +2099,7 @@ class ChartviewEngine:
             })
 
         stage_order = {"breakout": 0, "forming": 1, "climbing": 2}
-        rows.sort(key=lambda r: (stage_order.get(r["stage"], 9), -(r["rs"] or 0), -(r["p1m"] or -999)))
+        rows.sort(key=lambda r: (stage_order.get(r["stage"], 9), -(r["rs3m"] or 0), -(r["p1m"] or -999)))
 
         return {
             "setup_id": setup_id,
@@ -2461,10 +2460,8 @@ class ChartviewEngine:
                     return None
                 if k == "az":
                     return s["s"].lower()
-                if k == "rs":
-                    return s.get("rs")
-                if k == "rs3m":
-                    return s.get("rs3m")
+                if k in ("rs", "rs3m", "rs1m"):
+                    return s.get(k)
                 if k == "rschg":
                     return s.get("rs_chg")
                 if k == "p1d":

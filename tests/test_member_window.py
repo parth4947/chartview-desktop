@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pandas as pd
 
-from market_library import MarketLibrary
+from market_library import MarketLibrary, member_ranks
 
 
 def prices():
@@ -34,11 +34,18 @@ class WindowTests(unittest.TestCase):
         return self.library.member_window("group", "2026-01-01", "2026-01-03")
 
     def test_exact_dates_and_unpriced_members(self):
+        self.engine.summaries["A"].update(rs3m=75, rs1m=61)
         result = self.window()
+        self.assertEqual(result["ranks"]["A"], [91, 75, 61])
+        self.assertEqual(result["ranks"]["B"], [None, None, None])
         self.assertEqual(result["symbols"], list("ABCD"))
         self.assertEqual(result["prices"]["A"], [10, 11, 91])
         self.assertEqual(result["prices"]["B"], [None, 7, None])
         self.assertNotIn("D", result["prices"])
+
+    def test_group_medians_ignore_unavailable_periods(self):
+        stocks = [{"rs": 88, "rs3m": 76}, {"rs": 92, "rs3m": 54}, {"rs3m": 80}]
+        self.assertEqual(member_ranks(stocks), {"rs": 90, "rs3m": 76, "rs1m": None})
 
     def test_supplement_uses_its_own_adjusted_chart_history(self):
         self.engine.extra_symbols = {"C"}

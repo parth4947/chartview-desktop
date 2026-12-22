@@ -99,7 +99,7 @@
 #tab-radar .matrix .member-col{text-align:left}
 #tab-radar .matrix:has(.member-col) :is(td,th){padding-inline:5px}
 #tab-radar .matrix .member-col span{max-width:95px}
-#tab-radar .matrix:has(.member-col) :is(td,th):is(:nth-child(3),:nth-child(4),:nth-child(7),:nth-child(9)){display:none}
+#tab-radar .matrix:has(.member-col) :is(td,th):is(:nth-child(3),:nth-child(4),:nth-child(8),:nth-child(10)){display:none}
 #tab-radar .matrix:has(.member-col) td:nth-child(2){max-width:110px;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:1200px){#setup-selector{grid-template-columns:repeat(5,minmax(0,1fr))}}
 @media(max-width:850px){#setup-selector{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -115,7 +115,7 @@
 .stock-link .cv-trace{height:32px;width:clamp(92px,8vw,136px);flex-shrink:0}
 @media(max-width:1440px){
   #tab-setups .with-traces .member-col span:not(.sort-ind){max-width:clamp(74px,7.6vw,108px)}
-  #tab-setups .with-traces :is(th,td):nth-child(15){padding-left:6px}
+  #tab-setups .with-traces :is(th,td):nth-child(16){padding-left:6px}
   #tab-setups .with-traces td{font-size:12px}
   #setup-minis{margin-left:3px;gap:5px}
 }

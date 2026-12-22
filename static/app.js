@@ -84,6 +84,11 @@ function chartRequest(url,options={}){
     if (!['chartview', 'overview', 'rrg', 'setups', 'radar', 'journal','markets'].includes(state.tab)) state.tab = 'chartview';
   } catch (_) {}
 
+  // Rank periods belong to the open page. Keep unrelated saved sort preferences.
+  const periodSorts=StockRS.fields.map(key=>key+':-1');
+  if(periodSorts.includes(state.sort))state.sort=periodSorts[StockRS.initial];
+  if(StockRS.fields.includes(state.setupSortKey))state.setupSortKey='rs3m';
+  let chartRank=StockRS.initial, rotationRank=StockRS.initial;
   function saveState() {
     try {
       const copy = Object.assign({}, state, { page: 0, focus: null });
@@ -823,11 +828,11 @@ function chartRequest(url,options={}){
     else if (wait.length) { bCol = '#2962ff'; bFill = true; bTip = wait.length + ' alert(s) waiting'; }
 
     let rsHtml = '';
-    if (state.rsb && !ix && s.rs != null) {
-      const rTip = '12M Weighted RS: ' + s.rs +
-        (s.rs3m != null ? ' | 3M RS: ' + s.rs3m : '') +
-        (s.rs_chg != null ? ' | 1M Delta: ' + (s.rs_chg >= 0 ? '+' : '') + s.rs_chg : '');
-      rsHtml = '<span class="rs-pill' + (s.rs >= 80 ? ' hi' : '') + '" title="' + rTip + '">RS ' + s.rs + '</span>';
+    const rating=s[StockRS.fields[chartRank]];
+    if (state.rsb && !ix && rating != null) {
+      const rTip = StockRS.tip(StockRS.values(s)) +
+        (s.rs_chg != null ? ' · 12M RS change over 1M ' + (s.rs_chg >= 0 ? '+' : '') + s.rs_chg : '');
+      rsHtml = '<span class="rs-pill' + (rating >= 80 ? ' hi' : '') + '" title="' + rTip + '">RS '+StockRS.periods[chartRank]+' ' + rating + '</span>';
     }
     let whHtml = '';
     if ((state.wh || state.flt.won) && s.pct_52wh != null) {
@@ -1676,7 +1681,7 @@ function chartRequest(url,options={}){
     $('ov-setups').innerHTML =
       '<table class="data-table activity"><thead><tr><th>Pattern</th><th>Matches</th><th>Forming</th><th>Breakout</th><th>Climbing</th><th>Total</th></tr></thead><tbody>' +
       cards.map(c => {
-        const sample = c.sample.length ? 'Highest RS: ' + c.sample.join(', ') : 'No active matches';
+        const sample = c.sample.length ? 'Highest 3M RS · ' + c.sample.join(', ') : 'No active matches';
         const stageButton = stage => '<td><button class="stage-count st-' + stage + '" data-stage="' + stage +
           '" title="Open ' + esc(c.name) + ' / ' + stage + '" ' + (!c[stage] ? 'disabled' : '') + '>' + c[stage] + '</button></td>';
         return '<tr data-goto-setup="' + esc(c.id) + '" title="' + esc(sample) + '">' +
@@ -1909,7 +1914,7 @@ function chartRequest(url,options={}){
         : null;
       const quad = cx >= 100 && cy >= 100 ? 'Leading' : (cx >= 100 ? 'Weakening' : (cy < 100 ? 'Lagging' : 'Improving'));
       if (state.rrgQuad !== 'all' && quad !== state.rrgQuad && !rrgFocus.has(n.tv)) return;
-      out.push(Object.assign({}, n, { cx, cy, quad, tchg, activeTail: tail, endIdx }));
+      out.push(Object.assign({}, n, { cx, cy, quad, tchg, activeTail: tail, endIdx, med_rs:n.ranks?.[rotationRank] }));
     });
     return sortRrgList(out);
   }
@@ -2399,6 +2404,13 @@ function chartRequest(url,options={}){
   $('rrg-search').oninput = () => renderRrgFrame();
 
   // Clickable Column Header Sorting (1 click = sort, 2nd click = flip asc/desc)
+  $('rrg-rank-slot').innerHTML=StockRS.picker('rrg-rank');
+  $('rrg-rank').onchange=e=>{
+    rotationRank=+e.target.value;
+    e.target.blur();
+    state.rrgSortKey='rs';state.rrgSortDir=-1;
+    renderRrgFrame(true);
+  };
   $('rrg-thead').addEventListener('click', e => {
     const th = e.target.closest('th.sortable'); if (!th) return;
     const k = th.dataset.rsort;
@@ -2642,17 +2654,17 @@ function chartRequest(url,options={}){
       if (va == null) return 1;
       if (vb == null) return -1;
       if (typeof va === 'string') return va.localeCompare(vb, 'en', { numeric: true, sensitivity: 'base' }) * dir;
-      return (va - vb) * dir || ((b.rs || 0) - (a.rs || 0));
+      return (va - vb) * dir || ((b.rs3m || 0) - (a.rs3m || 0));
     });
     return list;
   }
 
   // Optional columns stay in the original result order and never change the scan.
-  const setupFields=['s','sector','industry','groups','stage','rs','rs3m','last','chg','p1w','p1m','adr','pivot','dist','note','actions'];
+  const setupFields=['s','sector','industry','groups','stage','rs3m','rs','rs1m','last','chg','p1w','p1m','adr','pivot','dist','note','actions'];
   const columnsKey=()=>'chartview.v16_2.columns.'+(META.market||'in');
   const hiddenColumns=()=>{
-    try{return new Set(JSON.parse(localStorage.getItem(columnsKey()))||['p1w','p1m','note']);}
-    catch{return new Set(['p1w','p1m','note']);}
+    try{return new Set(JSON.parse(localStorage.getItem(columnsKey()))||['rs1m','p1w','p1m','note']);}
+    catch{return new Set(['rs1m','p1w','p1m','note']);}
   };
   function applyColumns(){
     const hidden=hiddenColumns();
@@ -2669,7 +2681,7 @@ function chartRequest(url,options={}){
     e.stopPropagation();
     togglePop(e.currentTarget,'column-pop',p=>{
       const hidden=hiddenColumns();
-      const names=['','Sector','Industry','Groups','Stage','12M RS','3M RS','Close','Today %','1W %','1M %','ADR %','Pivot','Distance %','Structure'];
+      const names=['','Sector','Industry','Groups','Stage','3M RS','12M RS','1M RS','Close','Today %','1W %','1M %','ADR %','Pivot','Distance %','Structure'];
       p.innerHTML='<div class="pop-h">Setup columns</div><div class="column-list">'+setupFields.slice(1,-1).map((key,i)=>
         '<label><input type="checkbox" data-field="'+key+'" '+(hidden.has(key)?'':'checked')+'>'+names[i+1]+'</label>').join('')+'</div>';
     });
@@ -2730,9 +2742,10 @@ function chartRequest(url,options={}){
           (tf?'<i class="cv-trace" aria-hidden="true" data-trace="'+esc(r.tv)+'"></i>':'')+'</button></td>' +
         membershipCells(r.tv) +
         '<td title="'+esc(r.note||'')+'"><span class="q-badge st-' + r.stage + '">' + (r.stage === 'breakout' ? 'Fresh Breakout' : cap(r.stage)) + '</span></td>' +
+        '<td title="'+StockRS.tip(StockRS.values(r))+'"><span class="rs-pill' + (r.rs3m >= 80 ? ' hi' : '') + '">' + (r.rs3m ?? '-') + '</span></td>' +
         '<td title="12M RS: ' + (r.rs ?? '-') + ' | 1M Delta: ' + (r.rs_chg != null ? (r.rs_chg >= 0 ? '+' : '') + r.rs_chg : '-') + '"><span class="rs-pill' + ((r.rs || 0) >= 80 ? ' hi' : '') + '">' + (r.rs ?? '-') + '</span>' +
           (r.rs_chg != null ? ' <span class="muted">(' + (r.rs_chg >= 0 ? '+' : '') + r.rs_chg + ')</span>' : '') + '</td>' +
-        '<td><span class="rs-pill' + ((r.rs3m || 0) >= 85 ? ' hi' : '') + '">' + (r.rs3m ?? '-') + '</span></td>' +
+        '<td><span class="rs-pill' + (r.rs1m >= 80 ? ' hi' : '') + '">' + (r.rs1m ?? '-') + '</span></td>' +
         '<td>' + fmt(r.last) + '</td>' +
         '<td class="' + ((r.chg || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.chg) + '</td>' +
         '<td class="' + ((r.p1w || 0) >= 0 ? 'up' : 'down') + '">' + fpct(r.p1w) + '</td>' +
@@ -2748,7 +2761,7 @@ function chartRequest(url,options={}){
             ? '<button class="btn btn-sm" data-sc-restore="' + esc(r.tv) + '">Restore</button>'
             : '<button class="btn btn-sm" data-sc-dismiss="' + esc(r.tv) + '" title="Remove from this screen result">x</button>') +
         '</td></tr>';
-    }).join('') || '<tr><td colspan="16" class="muted">No stocks found for this setup and stage.</td></tr>';
+    }).join('') || '<tr><td colspan="17" class="muted">No stocks found for this setup and stage.</td></tr>';
     applyColumns();
     if(setupCursor)markSetup([...$('setup-tbody').rows].find(row=>row.dataset.setupTv===setupCursor),restore);
     if(state.tab==='setups')setupCharts.show($('setup-tbody').closest('.table-wrap'),tf,META.asof);
@@ -2963,9 +2976,9 @@ function chartRequest(url,options={}){
 
     $('flt-body').innerHTML =
       '<div class="flt-sec">Relative Strength &amp; Trend</div>' +
-      card(f.rskon, 'rskon', '12M RS Rating at least', fNum('rskmin', 'min="1" max="99" step="1"') + '<span>(1-99 weighted 12M)</span>') +
       card(f.rs3mon, 'rs3mon', '3M RS Rating at least', fNum('rs3mmin', 'min="1" max="99" step="1"') + '<span>(1-99 short-term)</span>', 'Catches emerging leaders before 12M RS catches up.') +
-      card(f.rscon, 'rscon', 'RS Surge (1M Delta) >=', fNum('rscmin', 'min="1" max="90" step="1"') + '<span>rank points gained in 1M</span>', 'Spot stocks accelerating fastest in RS rank.') +
+      card(f.rskon, 'rskon', '12M RS Rating at least', fNum('rskmin', 'min="1" max="99" step="1"') + '<span>(1-99 weighted 12M)</span>') +
+      card(f.rscon, 'rscon', '12M RS Surge (1M Delta) >=', fNum('rscmin', 'min="1" max="90" step="1"') + '<span>rank points gained in 1M</span>', 'Spot stocks accelerating fastest in weighted RS rank.') +
       card(f.eon && f.elen.length > 0, 'eon', 'Price above EMA', fEmas('fe', f.elen) + fTf('etf') + fSel('esrc', f.esrc, [['c', 'Close'], ['ha', 'HA close']])) +
       card(f.son && f.slen.length > 1, 'son', 'EMAs stacked', fEmas('fs', f.slen) + fTf('stf') + fSel('sdir', f.sdir, [['up', 'short above long'], ['dn', 'short below long']])) +
       card(f.aton, 'aton', 'All-time high', fSel('atr', f.atr, ATHOPT) + (f.atr[0] === 'b' ? '' : fTf('attf'))) +
@@ -3829,7 +3842,23 @@ function chartRequest(url,options={}){
   $('b-hd').onclick = () => { state.hd = !state.hd; renderVisible(); };
   $('rh').oninput = e => { state.rh = Math.max(10, Math.min(50, +e.target.value)); cells.forEach(applyPaneHeights); syncRh(); saveState(); };
   $('rh').onchange = e => e.target.blur();
-  $('s-sort').onchange = e => { state.sort = e.target.value; e.target.blur(); runQuery(false); };
+  $('chart-rank-slot').innerHTML=StockRS.picker('chart-rank');
+  $('chart-rank').onchange=e=>{
+    chartRank=+e.target.value;
+    e.target.blur();
+    if(periodSorts.includes(state.sort)){
+      state.sort=periodSorts[chartRank];
+      runQuery(false);
+    }else cells.forEach(c=>{if(c.sym)paintHead(c);});
+  };
+  $('s-sort').onchange = e => {
+    state.sort = e.target.value;
+    if(periodSorts.includes(state.sort)){
+      chartRank=periodSorts.indexOf(state.sort);
+      $('chart-rank').value=String(chartRank);
+    }
+    e.target.blur(); runQuery(false);
+  };
   $('b-ib').onclick = () => { state.ib = !state.ib; renderVisible(); };
   $('b-av').onclick = () => { state.av = !state.av; renderVisible(); };
   $('b-pat').onclick = () => { state.pat = !state.pat; renderVisible(); };

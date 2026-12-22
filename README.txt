@@ -84,7 +84,7 @@ Radar
   unavailable. An asterisk marks a forming bar. Closed bars uses completed
   readings for these two signals and their filters. Price, chart preview
   and setup detectors keep their own normal bar rules.
-  Filters combines HA, RSI, 12M RS, 1M rank change, ADR, tightness, stage,
+  Filters combines HA, RSI, 3M/12M/1M RS, 12M rank change, ADR, tightness, stage,
   and any/all of the selected patterns. The daily turn requires a daily
   spread cross above zero with a positive weekly spread. RS ranks are
   computed across the universe before scope filtering. Unreviewed uses the
@@ -119,7 +119,8 @@ Charts and Tracker replay
   Left / Right steps by session. Play follows the selected stock as
   groups and stocks reorder. Replay uses current membership and filters.
   Today stays visible beside the selected period in both tables.
-  The RS menu switches between weighted 12M and simple 3M or 1M ranks
+  The RS menu defaults to 3M (63 sessions) on opening. You can switch
+  to weighted 12M or 1M (21 sessions). Tracker replay ranks stocks
   using prices through the displayed session within today's universe.
   Removed stocks may be missing, which can bias historical tests.
   Green fill in the stock name and RS cells marks RS 80 or higher for
@@ -179,7 +180,8 @@ Charts
   [ and ] resize panes. I toggles inside bars, O pattern outlines, Y 52WH.
   Display contains RS, 52WH, ATH line, Values (S) and pane height.
   Real is the real close for the selected bar. HA marks synthetic OHLC.
-  Hover RS for 3M and 1M change. Hover ADR for tightness. In narrow cells
+  Choose the RS period in Display. Hover RS for all three ranks and the
+  change in weighted RS. Hover ADR for tightness. In narrow cells
   some labels collapse. Use a wider grid cell or Focus to see more detail.
 
 Fast paging

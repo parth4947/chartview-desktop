@@ -123,13 +123,15 @@ Use **← →** for groups, **↑ ↓** for stocks, **D / W / M / Q** for timefr
 
 ### Reading stock RS
 
-**RS 12M** is Chartview's default price-strength rank. The score combines trailing returns ending at the same real close, with 40% on 63 sessions and 20% each on 126, 189 and 252 sessions. These windows overlap. A large advance earlier in the year can keep the score high during a consolidation. Stocks need at least 63 sessions of returns. Until all four windows are available, the longest available window fills each missing longer one.
+**RS 3M** is the default on every fresh page. It ranks the last 63 stock sessions of returns. **RS 1M** ranks the last 21. Use the RS menu in Tracker, Bars, Table or Rotation, or **Charts → Display** for Grid and Focus. Each view keeps its own choice during review. Picking an RS sort in Charts also switches the badge.
+
+**RS 12M** combines trailing returns ending at the same real close, with 40% on 63 sessions and 20% each on 126, 189 and 252 sessions. These windows overlap. A large advance earlier in the year can keep the score high during a consolidation. Stocks need at least 63 sessions of returns. Until all four windows are available, the longest available window fills each missing longer one.
 
 Chartview ranks eligible stocks with a close on the same date across the full local market. The scale runs from 1 to 99, with ties sharing their average rank. An RS of 90 is roughly the top tenth of that market. It says nothing about the size of a stock's gain or its next move.
 
-In Tracker, use the **RS 12M** menu above the stocks to sort by **RS 3M** or **RS 1M**. These rank returns over 63 or 21 stock sessions respectively. Hover over an RS value to compare all three. For example, use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** elsewhere measures the change in the weighted rank over 21 sessions.
+In Tracker, hover over an RS value to compare all three periods. Use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** still measures the change in the weighted 12M rank over 21 sessions. Radar and Setups show 3M first. Use **Columns** in Setups to show 1M. New Journal entries record 3M RS for the observation date. Older recorded ranks retain their 12M label.
 
-Green fill across the stock name and RS cells marks **RS ≥ 80** for the selected period, even when sorted by return. The Bars and Table member lists use current 12M RS. A group can have no green stocks. Percentage colours still show the direction of price moves.
+Green fill across the stock name and RS cells marks **RS ≥ 80** for the selected period, even when sorted by return. Bars, Table and Rotation show current ranks. Use Tracker replay for historical ranks. A group can have no green stocks. Percentage colours still show the direction of price moves.
 
 ### Replaying Tracker
 

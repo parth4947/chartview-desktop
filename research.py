@@ -73,7 +73,7 @@ class Research:
         rows = []
         for s in summaries:
             tv = s["tv"]
-            row = {k: s.get(k) for k in ("tv", "s", "last", "last_day", "chg", "rs", "rs3m",
+            row = {k: s.get(k) for k in ("tv", "s", "last", "last_day", "chg", "rs", "rs3m", "rs1m",
                                          "rs_chg", "adr20", "tight", "pct_52wh")}
             row["group"] = industries.get(tv) or eng.library.industries.get(tv, "")
             row["tf"] = signals(s, body.get("closed"))
@@ -157,11 +157,16 @@ class Research:
                 _, s = compute_symbol(frame, tv, "", frame.index[-1].date(), need_chart=False)
             if s["last_day"] != day:
                 raise ValueError("Choose a trading session.")
+            # Use the same dated market rank as Tracker, including for replay notes.
+            ranks = self.engine.tracker_ranks.get(self.engine, day).get(tv)
             try:
                 with self.store() as db:
-                    db.execute("""INSERT INTO entries(tv,day,price,setups,rs,note,status,source)
-                                  VALUES(?,?,?,?,?,?,?,?)""",
-                               (tv, day, s["last"], json.dumps(hits(s)), s.get("rs"), note, status, origin))
+                    # Existing observations recorded weighted 12M. Never relabel their values.
+                    if "rs_period" not in {c["name"] for c in db.execute("PRAGMA table_info(entries)")}:
+                        db.execute("ALTER TABLE entries ADD COLUMN rs_period TEXT DEFAULT '12M'")
+                    db.execute("""INSERT INTO entries(tv,day,price,setups,rs,rs_period,note,status,source)
+                                  VALUES(?,?,?,?,?,'3M',?,?,?)""",
+                               (tv, day, s["last"], json.dumps(hits(s)), ranks[1] if ranks else None, note, status, origin))
             except sqlite3.IntegrityError:
                 raise ValueError("Already recorded for that session. Edit it in Journal.") from None
         return {"saved": True}

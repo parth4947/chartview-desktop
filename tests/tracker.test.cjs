@@ -1,6 +1,16 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {build,compare,sessionIndex,leaderClass}=require('../static/tracker.js');
+const rs=require('../static/rs.js');
+
+test('every fresh RS picker defaults to 3M without changing the annual or monthly fields',()=>{
+  const ranks=rs.values({rs:92,rs3m:74,rs1m:81});
+  assert.equal(ranks[rs.initial],74);
+  assert.match(rs.picker('test',0),/selected>RS 12M/);
+  assert.match(rs.picker('test',2),/selected>RS 1M/);
+  assert.match(rs.picker('test'),/selected>RS 3M/);
+  assert.equal(rs.values({rs:99})[rs.initial],undefined);
+});
 
 test('RS colour follows the selected dated rank even in return order',()=>{
   const daily={members:{g:['A','B','C']},prices:{A:[10,11,99],B:[10,9,1],C:[10,10,98]},
@@ -42,7 +52,7 @@ test('replay uses the same cut-off for group moves and dated ranks, never the li
   assert.equal(groups[0].move.toFixed(1),'5.0');
   assert.equal(groups[0].today.toFixed(1),'-4.5');
   assert.deepEqual(groups[0].stocks[0].ranks,[45,73,86]);
-  assert.equal(groups[0].stocks[0].rs,45);
+  assert.equal(groups[0].stocks[0].rs,73);
   assert.equal(groups[1].stocks[0].rs,undefined);
   assert.equal(groups.sort(compare(['today',-1]))[0].tv,'B');
   assert.equal(groups.sort(compare(['move',-1]))[0].tv,'A');

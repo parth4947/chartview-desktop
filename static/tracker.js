@@ -11,7 +11,8 @@ const MarketTracker = (() => {
       return dir*(typeof x==='string'?x.localeCompare(y):x-y) || a.name.localeCompare(b.name);
     };
   }
-  const horizons=['12M','3M','1M'];
+  const rs=typeof module!=='undefined'?require('./rs.js'):StockRS;
+  const horizons=rs.periods;
   const leaderMin=80;
   const leaderClass=rs=>rs>=leaderMin?' class="rs-leader"':'';
   function sessionIndex(dates,day){
@@ -22,10 +23,10 @@ const MarketTracker = (() => {
     return data.groups.map(g=>{
       const stocks=(daily.members[g.tv]||[]).map(tv=>{
         if(!rows.has(tv)){
-          const [prev,close,rs]=daily.prices[tv]||[];
+          const [prev,close,annual]=daily.prices[tv]||[];
           const [start,end]=windowData.prices[tv]||[];
-          const ranks=daily.ranks ? daily.ranks[tv]||[] : [rs];
-          rows.set(tv,{tv,name:ticker(tv),close,ranks,rs:ranks[0],covered:!!daily.prices[tv],
+          const ranks=daily.ranks ? daily.ranks[tv]||[] : [annual];
+          rows.set(tv,{tv,name:ticker(tv),close,ranks,rs:ranks[daily.ranks?rs.initial:0],covered:!!daily.prices[tv],
             today:change(prev,close),move:change(start,end)});
         }
         return rows.get(tv);
@@ -42,7 +43,7 @@ const MarketTracker = (() => {
     const orders={groups:['move',-1],stocks:['move',-1]};
     let box,data,cfg,span=1,model,groups=[],stocks=[],group,stock,preferred;
     let controller,revision=0,selection=0,warm,chartTimer;
-    let index,day,playing=false,timer,debounce,shown,rank=0,keepStock,hasRanks;
+    let index,day,playing=false,timer,debounce,shown,rank=rs.initial,keepStock,hasRanks;
     const windows=new Map();
     const frames=new Map();
     const prefKey='chartview.tracker',resumeKey=prefKey+'.resume';
@@ -191,7 +192,7 @@ const MarketTracker = (() => {
       ++revision;
       pause();
       clearTimeout(debounce);
-      if(!preserveDay)day=null;
+      if(!preserveDay){day=null;rank=rs.initial;}
       if($('perf-charts'))$('perf-charts').textContent='Open charts';
       cancelChart();
       controller.abort();
@@ -238,7 +239,7 @@ const MarketTracker = (() => {
             resume=item;
             span=item.span;
             day=item.day;
-            rank=item.rank||0;
+            rank=item.rank??rs.initial;
             Object.assign(orders,item.orders);
           }
         }catch{}
@@ -318,14 +319,13 @@ const MarketTracker = (() => {
       stocks.sort(compare(orders.stocks));
       $('tr-st').innerHTML=group?'<span title="'+esc(group.name)+'">'+esc(group.name)+'</span><small>'+
         (group.matches?stocks.length+' / ':'')+group.stocks.length+(group.stocks.length===1?' stock':' stocks')+'</small>':'Stocks';
-      if(group&&hasRanks)$('tr-st').insertAdjacentHTML('beforeend','<select id="tr-rank" aria-label="Relative strength period" title="Rank across the full market. 12M weights trailing 3/6/9/12M returns 40/20/20/20. 3M and 1M rank the corresponding returns.">'+
-        horizons.map((h,i)=>'<option value="'+i+'"'+(rank===i?' selected':'')+'>RS '+h+'</option>').join('')+'</select>');
+      if(group&&hasRanks)$('tr-st').insertAdjacentHTML('beforeend',rs.picker('tr-rank',rank));
       const rankTip=horizons[rank]+' market rank · '+data.dates[index]+' · Green at RS '+leaderMin+' or higher';
       const cols=[['name','Symbol'],['rs','RS',rankTip],[span===1?'move':'today','Today']];
       if(span!==1)cols.push(['move',periods[span]]);
       table('stocks',cols,stocks.map((r,i)=>'<tr data-ts="'+i+'"'+leaderClass(r.rs)+'><td title="'+esc(r.tv)+' · Right-click to flag or save">'+
         '<span data-tr-mark="'+esc(r.tv)+'">'+stockMark(r.tv)+'</span>'+tradingView.link(r.tv,r.name,opts.tf,opts.type)+'</td>'+
-        '<td title="'+data.dates[index]+' · '+horizons.map((h,i)=>h+' RS '+(r.ranks[i]??'—')).join(' · ')+'">'+(r.rs??'—')+'</td>'+
+        '<td title="'+data.dates[index]+' · '+rs.tip(r.ranks)+'">'+(r.rs??'—')+'</td>'+
         '<td>'+pct(r.today)+'</td>'+(span===1?'':'<td>'+pct(r.move)+'</td>')+'</tr>').join(''));
     }
     function highlight(id,at){

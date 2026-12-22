@@ -114,9 +114,10 @@
         <span class="vdiv"></span>
         <span id="sort-icon"></span><select class="sel" id="s-sort" title="Sort charts in this view">
           <option value="">Export order</option>
-          <option value="rs:-1">RS Rating (12M): high to low</option>
           <option value="rs3m:-1">RS Rating (3M): high to low</option>
-          <option value="rschg:-1">RS Surge (1M Delta): high to low</option>
+          <option value="rs:-1">RS Rating (12M): high to low</option>
+          <option value="rs1m:-1">RS Rating (1M): high to low</option>
+          <option value="rschg:-1">12M RS Surge (1M Delta): high to low</option>
           <option value="az:1">Name: A to Z</option>
           <option value="az:-1">Name: Z to A</option>
           <option value="p1d:-1">Today %: high to low</option>
@@ -359,6 +360,7 @@
             <h3 id="rrg-list-title">Sector &amp; Industry Rankings</h3>
             <span class="muted" id="rrg-match-count"></span>
             <div class="rrg-mini-tools">
+              <span id="rrg-rank-slot"></span>
               <button class="btn btn-sm" id="rrg-minis" aria-pressed="true" title="Show mini charts beside the names. Hover for candles and EMAs.">Mini charts</button>
               <button id="rrg-avwap" class="trace-key" data-mini-avwap hidden title="Toggle swing-high AVWAP on stock mini charts">AVWAP</button>
             </div>
@@ -376,7 +378,7 @@
                   <th class="sortable" data-rsort="p1w">1W % <span class="sort-ind"></span></th>
                   <th class="sortable" data-rsort="p1m">1M % <span class="sort-ind"></span></th>
                   <th class="sortable" data-rsort="br" id="rrg-col-br">&gt;10W <span class="sort-ind"></span></th>
-                  <th class="sortable" data-rsort="rs">RS <span class="sort-ind"></span></th>
+                  <th class="sortable" data-rsort="rs" title="Current market rank or median member rank">RS <span class="sort-ind"></span></th>
                   <th>Action</th>
                 </tr>
               </thead>
@@ -448,8 +450,9 @@
                 <th class="sortable member-col" data-ssort="industry">Industry <span class="sort-ind"></span></th>
                 <th class="sortable member-col" data-ssort="groups" title="Sort by number of group memberships">Groups <span class="sort-ind"></span></th>
                 <th class="sortable on" data-ssort="stage">Stage <span class="sort-ind">^</span></th>
-                <th class="sortable" data-ssort="rs">RS 12M <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="rs3m">RS 3M <span class="sort-ind"></span></th>
+                <th class="sortable" data-ssort="rs">RS 12M <span class="sort-ind"></span></th>
+                <th class="sortable" data-ssort="rs1m">RS 1M <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="last">Close <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="chg">Today % <span class="sort-ind"></span></th>
                 <th class="sortable" data-ssort="p1w">1W % <span class="sort-ind"></span></th>
@@ -532,7 +535,7 @@
   <div class="display-grid overlays"><button class="btn" id="b-ib" title="Highlight inside bars (key I)">Inside Bar</button>
 <button class="btn" id="b-av" title="Toggle AVWAP lines (set via P or Alt+click on a bar)">AVWAP</button>
 <button class="btn" id="b-pat" title="Show setup outlines in scanner charts (key O)">Pattern</button></div>
-  <div class="pop-h">Chart details</div>
+  <div class="pop-h">Chart details <span id="chart-rank-slot"></span></div>
   <div class="display-grid"><button class="btn" id="b-rsb" title="Show 1-99 RS Rating badge in chart header">RS</button>
         <button class="btn" id="b-52" title="Show distance to 52-week high in chart header (key Y)">52WH</button>
         <button class="btn" id="b-athl" title="Draw all-time high line on every chart">ATH line</button>
@@ -600,6 +603,7 @@
 <div id="toast" role="status"></div>
 <dialog class="lab study-dialog" id="study"></dialog>
 <dialog class="lab study-dialog" id="write-note"></dialog>
+<script src="/static/rs.js"></script>
 <script src="/static/research.js"></script>
 <dialog id="pockets" class="lab study-dialog"></dialog>
 <script src="/static/leadership.js"></script>
