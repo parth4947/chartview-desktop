@@ -24,10 +24,11 @@ test('RS colour follows the selected dated rank even in return order',()=>{
   assert.equal(leaderClass(null),'');
 });
 
-test('Tracker keeps RS periods in order, hides comparisons independently and marks each rank above 80',()=>{
+test('Tracker keeps RS periods in order, hides comparisons independently and marks each rank at 80 or higher',()=>{
   const view=rankView(rs.initial,[],['rs',-1]);
   assert.match(view.cells(),/>12M<.*>3M ↓<.*>1M</);
-  assert.match(view.cells([80,77,94]),/tr-side">80<.*tr-main">77<.*tr-side tr-strong">94</);
+  assert.match(view.cells([80,77,94]),/tr-side tr-strong">80<.*tr-main">77<.*tr-side tr-strong">94</);
+  assert.match(view.cells([79,80,80]),/tr-side">79<.*tr-main tr-strong">80<.*tr-side tr-strong">80</);
   assert.match(rankView(0,[2],['move',1]).cells([91,null,84]),/tr-main tr-strong">91<.*tr-side">—<\/span><\/span>$/);
   assert.doesNotMatch(rankView(1,[0],['rs',1]).cells(),/12M/);
   const single=rankView(2,[0,1,2],['rs',1]);

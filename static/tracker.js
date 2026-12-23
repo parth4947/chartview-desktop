@@ -20,7 +20,7 @@ const MarketTracker = (() => {
     const arrow=order[0]==='rs'?(order[1]<0?' ↓':' ↑'):'';
     const cells=values=>'<span class="tr-ranks">'+visible.map(i=>{
       const main=i===primary;
-      const strong=values&&values[i]>leaderMin;
+      const strong=values&&values[i]>=leaderMin;
       const text=values?(values[i]??'—'):horizons[i]+(main?arrow:'');
       return '<span class="'+(main?'tr-main':'tr-side')+(strong?' tr-strong':'')+'">'+text+'</span>';
     }).join('')+'</span>';
@@ -371,7 +371,7 @@ const MarketTracker = (() => {
       if(group&&hasRanks)$('tr-st').insertAdjacentHTML('beforeend',rs.picker('tr-rank',rank)+
         '<div class="tr-compare">'+horizons.map((h,i)=>i===rank?'':'<button data-compare="'+i+
           '" aria-pressed="'+!hiddenRanks.includes(i)+'" title="Show or hide '+h+' RS alongside '+horizons[rank]+'">'+h+'</button>').join('')+'</div>');
-      const rankTip='Sort by '+horizons[rank]+' RS · '+data.dates[index]+' · Green text above '+leaderMin+' · Green fill for '+horizons[rank]+' RS ≥ '+leaderMin;
+      const rankTip='Sort by '+horizons[rank]+' RS · '+data.dates[index]+' · Blue circles for comparison RS ≥ '+leaderMin+' · Green fill for '+horizons[rank]+' RS ≥ '+leaderMin;
       const cols=[['name','Symbol'],['rs',view.cells(),rankTip],[span===1?'move':'today','Today']];
       if(span!==1)cols.push(['move',periods[span]]);
       table('stocks',cols,stocks.map((r,i)=>'<tr data-ts="'+i+'"'+leaderClass(r.rs)+'><td title="'+esc(r.tv)+' · Right-click to flag or save">'+

@@ -141,7 +141,7 @@ Use **← →** for groups, **↑ ↓** for stocks, **D / W / M / Q** for timefr
 
 Chartview ranks eligible stocks with a close on the same date across the full local market. The scale runs from 1 to 99, with ties sharing their average rank. An RS of 90 is roughly the top tenth of that market. It says nothing about the size of a stock's gain or its next move.
 
-Tracker shows **12M / 3M / 1M** side by side, including in Replay. The selected period controls RS sorting and the green cell fill at 80 or higher. Each rank above 80 appears in green text. The two small buttons beside the RS selector show or hide comparisons independently. Tracker remembers these choices in your browser.
+Tracker shows **12M / 3M / 1M** side by side, including in Replay. The selected period controls RS sorting and the green cell fill at 80 or higher. A blue circle marks each comparison rank of 80 or higher. The two small buttons beside the RS selector show or hide comparisons independently. Tracker remembers these choices in your browser.
 
 Use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** still measures the change in the weighted 12M rank over 21 sessions. Radar and Setups show 3M first. Use **Columns** in Setups to show 1M. New Journal entries record 3M RS for the observation date. Older recorded ranks retain their 12M label.
 
