@@ -435,7 +435,7 @@ window.createMarkets = function createMarkets(host) {
       $('local-members').disabled=!m.covered.length;
       if(!m.symbols.length){
         $('member-count').textContent='0 stocks';
-        grid.textContent=host.adrFilter.active?'No stocks match this ADR range.':'No constituents in this group.';return;
+        grid.textContent=host.adrFilter.active?'No stocks match these filters.':'No constituents in this group.';return;
       }
       const rows=m.symbols.map(tv=>{
         const [a,b]=m.prices[tv]||[];

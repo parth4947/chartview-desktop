@@ -420,7 +420,7 @@ const MarketTracker = (() => {
       disarm();
       const i=stocks.indexOf(row);
       highlight('tr-stocks',i);
-      if(!row){pause();return message(host.adrFilter.active?'No matching stocks. Try another group or change ADR %.':'No matching stocks. Try another group or clear the filters.');}
+      if(!row){pause();return message(host.adrFilter.active?'No matching stocks. Try another group or change the filters.':'No matching stocks. Try another group or clear the filters.');}
       const current=selection;
       function plot(chart){
         if(current!==selection)return;
@@ -564,6 +564,7 @@ const MarketTracker = (() => {
     }
     function refilter(){
       pause();
+      if(host.adrFilter.params.spread)opts.rsi=true;
       clearTimeout(debounce);
       keepStock=stock?.tv;
       model=null;

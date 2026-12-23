@@ -4,7 +4,10 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import numpy as np
 import pandas as pd
+
+from indicators import resample_ohlcv, rsi_spread, spread_signals, spread_matches
 
 from market_library import MarketLibrary
 
@@ -53,6 +56,28 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(self.lib.member_window("X", dates[0], dates[-2], (4,4))["symbols"], ["A"])
         self.assertEqual(self.lib.matrix("Sector", dates[0], dates[-1], (0,4))["members"]["X"], [])
         self.assertEqual(self.lib.members("X")["symbols"], ["A","B","MISSING"])
+
+    def test_spread_as_of_each_period_including_partial_bars(self):
+        dates = pd.bdate_range("2016-01-01", periods=2200)
+        close = 100 + np.random.default_rng(42).normal(size=len(dates)).cumsum()
+        frame = pd.DataFrame(dict(o=close,h=close,l=close,c=close,v=1), index=dates)
+        for tf in "DWMQ":
+            codes = spread_signals(frame, tf)
+            for i in [13,14,15,74,302,943,1753,2186,2193,2199]:
+                bars = resample_ohlcv(frame.iloc[:i+1],tf,dates[i].date())[0]
+                values = rsi_spread(bars.c.to_numpy())[-2:]
+                summary = {"tf":{tf:{"r":[round(v,2) if np.isfinite(v) else None for v in values]}}}
+                for condition,allowed in [("positive",(1,2)),("negative",(-1,-2)),("up",(2,)),("down",(-2,))]:
+                    self.assertEqual(spread_matches(summary,(tf,condition)), codes[i] in allowed,(tf,i,condition))
+        self.lib._spread_cache = {}
+        self.eng.chart_generation = 1
+        self.eng.auto_adjust_on = lambda: True
+        self.eng.load_prices_df.return_value = (frame, [])
+        codes = spread_signals(frame, "W")
+        for signal,condition in [(2,"up"),(-2,"down")]:
+            day = dates[np.flatnonzero(codes==signal)[0]].date().isoformat()
+            self.assertEqual(self.lib.stock_matches(["A"],day,None,("W",condition)), {"A"})
+        self.assertEqual(self.eng.load_prices_df.call_count,1)
 
     def test_adjustment_boundary_respects_chart_history(self):
         def prices():

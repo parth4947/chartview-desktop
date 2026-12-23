@@ -187,9 +187,9 @@ def ema_array(close: np.ndarray, span: int) -> np.ndarray:
     return pd.Series(close).ewm(span=span, adjust=False).mean().to_numpy(dtype=np.float64)
 
 
-def rsi_wilder(close: np.ndarray, n: int) -> np.ndarray:
+def rsi_wilder(close: np.ndarray, n: int, running=None) -> np.ndarray:
     c = np.asarray(close, dtype=np.float64)
-    out = np.full(len(c), np.nan, dtype=np.float64)
+    out = np.full(len(c) if running is None else len(running[0]), np.nan, dtype=np.float64)
     if len(c) <= n:
         return out
     d = np.diff(c)
@@ -202,13 +202,60 @@ def rsi_wilder(close: np.ndarray, n: int) -> np.ndarray:
         return pd.Series(y).ewm(alpha=1.0 / n, adjust=False).mean().to_numpy(dtype=np.float64)
 
     u, w = rma(up), rma(dn)
+    target = slice(n, None)
+    if running is not None:
+        # A partial period contributes ONE change from the previous completed
+        # close. Never advance Wilder state on intervening daily observations.
+        daily, codes = running
+        target = codes >= n
+        k = codes[target]
+        delta = daily[target] - c[k-1]
+        def develop(avg, changes, change):
+            prior = avg[np.maximum(k-n-1, 0)]
+            return np.where(k == n, (changes[:n-1].sum()+change)/n,
+                            (1-1/n)*prior + change/n)
+        u = develop(u, up, np.maximum(delta, 0))
+        w = develop(w, dn, np.maximum(-delta, 0))
     with np.errstate(divide="ignore", invalid="ignore"):
-        out[n:] = np.where(w == 0.0, 100.0, np.where(u == 0.0, 0.0, 100.0 - 100.0 / (1.0 + u / w)))
+        out[target] = np.where(w == 0.0, 100.0, np.where(u == 0.0, 0.0, 100.0 - 100.0 / (1.0 + u / w)))
     return out
 
 
 def rsi_spread(close: np.ndarray) -> np.ndarray:
     return rsi_wilder(close, RSI_FAST) - rsi_wilder(close, RSI_SLOW)
+
+
+def spread_signals(frame, tf):
+    """Per-session sign, doubled on a zero cross. Compare to the prior timeframe bar."""
+    close = frame["c"].to_numpy(dtype=np.float64)
+    if tf == "D":
+        current = rsi_spread(close)
+        previous = np.r_[np.nan, current[:-1]]
+    else:
+        _, _, ends = period_rows(frame.index, tf)
+        codes = np.searchsorted(ends, np.arange(len(close)))
+        running = (close, codes)
+        current = (rsi_wilder(close[ends], RSI_FAST, running) -
+                   rsi_wilder(close[ends], RSI_SLOW, running))
+        previous = np.r_[np.nan, current[ends[:-1]]][codes]
+    a, b = np.round(current, 2), np.round(previous, 2)
+    return np.select([(a > 0) & (b <= 0), (a < 0) & (b >= 0), a > 0, a < 0],
+                     [2, -2, 1, -1], default=0).astype(np.int8)
+
+
+def spread_matches(summary, spread):
+    tf, condition = spread
+    values = summary.get("tf", {}).get(tf, {}).get("r", [])
+    if not values or values[-1] is None:
+        return False
+    a = values[-1]
+    if condition == "positive":
+        return a > 0
+    if condition == "negative":
+        return a < 0
+    if len(values) < 2 or values[-2] is None:
+        return False
+    return values[-2] <= 0 < a if condition == "up" else values[-2] >= 0 > a
 
 
 def rail_codes(htf_spread: np.ndarray, htf_periods, ltf_keys) -> np.ndarray:

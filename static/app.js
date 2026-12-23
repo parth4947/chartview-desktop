@@ -62,7 +62,7 @@ function chartRequest(url,options={}){
   const state = {
     tab: 'chartview',
     tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2',
-    rsi: true, rh: 25, vals: true, dc: 'green',
+    rsi: true, crossCircle:true, rh: 25, vals: true, dc: 'green',
     ema: { 10: false, 20: false, 50: true, 200: false },
     hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, rsb: true,
     flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, pat: true, presets: {},
@@ -348,6 +348,34 @@ function chartRequest(url,options={}){
   const PAT_LINE_B = 'rgba(41, 98, 255, 0.68)';    // thin dotted blue trendlines
   const PAT_PIVOT  = 'rgba(8, 153, 129, 0.85)';    // dashed ceiling pivot line
   const PAT_LBL    = 'rgba(15, 118, 110, 0.85)';   // quiet corner label
+
+  // Use the replay series only, even when the chart also draws future bars.
+  class SpreadCircle {
+    setValues(values){
+      const i=values.findLastIndex((v,k)=>v>0 && values[k-1]!=null && values[k-1]<=0);
+      this.point=i>0?{i,a:values[i-1],b:values[i]}:null;
+      this.redraw();
+    }
+    constructor(){
+      this.view={zOrder:()=> 'top',renderer:()=>({draw:target=>this.draw(target)})};
+    }
+    attached({chart,series,requestUpdate}){this.chart=chart;this.series=series;this.redraw=requestUpdate;}
+    paneViews(){return [this.view];}
+    updateAllViews(){}
+    draw(target){
+      if(!state.crossCircle || !this.point)return;
+      const {i,a,b}=this.point, scale=this.chart.timeScale();
+      const right=scale.logicalToCoordinate(i), left=scale.logicalToCoordinate(i-1);
+      const y=this.series.priceToCoordinate(0);
+      if(right==null||left==null||y==null)return;
+      const x=left+(right-left)*(-a/(b-a));
+      target.useMediaCoordinateSpace(({context:ctx})=>{
+        ctx.save();ctx.beginPath();ctx.arc(x,y,10,0,2*Math.PI);
+        ctx.fillStyle='rgba(255,74,86,.16)';ctx.fill();
+        ctx.strokeStyle='#e93449';ctx.lineWidth=1.6;ctx.stroke();ctx.restore();
+      });
+    }
+  }
 
   class PatternOverlay {
     constructor() {
@@ -719,7 +747,9 @@ function chartRequest(url,options={}){
         autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } })
       }, pane);
       rail.priceScale().applyOptions({ scaleMargins: { top: RAIL_TOP, bottom: 0 } });
-      c.rs = { line, rail };
+      const circle=new SpreadCircle();
+      line.attachPrimitive(circle);
+      c.rs = { line, rail, circle };
       pane++;
     }
     if (opts.hd) {
@@ -1151,6 +1181,7 @@ function chartRequest(url,options={}){
     EMAS.forEach((n, k) => setOverlay(c.emaS[k], state.ema[n] ? d.b.map((r, j) => (d.e[n][j] == null ? { time: r[0] } : { time: r[0], value: d.e[n][j] })) : []));
 
     if (c.rs) {
+      c.rs.circle.setValues(c.r);
       setOverlay(c.rs.line, d.b.map((row, j) => {
         const v = d.r[j]; if (v == null) return { time: row[0] };
         const ref = d.r[j + 1] == null ? v : d.r[j + 1];
@@ -1524,6 +1555,8 @@ function chartRequest(url,options={}){
     $('rp-date').disabled = $('rp-seek').disabled = true;
     $('rp-date').value = '';
     $('rp-grid').hidden = true;
+    $('rp-cross').hidden=!state.rsi;
+    $('rp-cross').setAttribute('aria-pressed',String(state.crossCircle));
     $('rp-forward').setAttribute('aria-pressed','false');
     $('rp-title').textContent = 'Replay';
     $('rp-tip').textContent = '';
@@ -1953,7 +1986,7 @@ function chartRequest(url,options={}){
       if (endIdx < 1) return;
       const tail = ser.slice(Math.max(0, endIdx - tailN + 1), endIdx + 1);
       const head = tail[tail.length - 1];
-      if(n.g==='stock' && !adrFilter.accepts(head[4]))return;
+      if(n.g==='stock' && !adrFilter.accepts(head))return;
       const startPt = tail[0];
       const cx = head[1], cy = head[2];
       const tchg = (head[3] != null && startPt[3] != null && startPt[3] > 0)
@@ -3802,6 +3835,7 @@ function chartRequest(url,options={}){
     $('b-52').classList.toggle('on', state.wh);
     $('b-athl').classList.toggle('on', state.athl);
     $('b-vol').classList.toggle('on', state.vc || state.vln);
+    $('b-cross').classList.toggle('on', state.crossCircle);
     $('b-vals').classList.toggle('on', state.vals);
     $('b-focus').classList.toggle('on', !!state.focus);
     $('app').classList.toggle('focus', !!state.focus);
@@ -3915,6 +3949,13 @@ function chartRequest(url,options={}){
   $('b-rsb').onclick = () => { state.rsb = !state.rsb; renderVisible(); };
   $('b-52').onclick = () => { state.wh = !state.wh; renderVisible(); };
   $('b-athl').onclick = () => { state.athl = !state.athl; renderVisible(); };
+  $('rp-cross').onclick=$('b-cross').onclick=()=>{
+    state.crossCircle=!state.crossCircle;
+    $('rp-cross').setAttribute('aria-pressed',String(state.crossCircle));
+    $('b-cross').classList.toggle('on',state.crossCircle);
+    saveState();
+    if(replay)paintReplay();else renderVisible();
+  };
   $('b-vals').onclick = () => { state.vals = !state.vals; renderVisible(); };
   $('b-focus').onclick = () => { if (state.focus) exitFocus(); else enterFocus(hov && hov.sym ? hov.sym.tv : curSyms[state.page * PER]); };
   $('b-prev').onclick = () => { if (state.focus) focusStep(-1); else if (state.page > 0) { state.page--; renderVisible(); } };
@@ -4287,19 +4328,28 @@ function chartRequest(url,options={}){
   const adrFilter = {
     params:{},
     get key(){return new URLSearchParams(this.params).toString();},
-    accepts(value){
-      return !this.active || (value!=null && value>=(this.params.adrMin??0) && value<=(this.params.adrMax??Infinity));
+    accepts(point){
+      const {adrMin,adrMax,spread,spreadTf}=this.params;
+      const adr=point[4];
+      if((adrMin!=null||adrMax!=null) && (adr==null||adr<adrMin||adr>adrMax))return false;
+      if(!spread)return true;
+      const code=point[5+'DWMQ'.indexOf(spreadTf)];
+      return {positive:code>0,negative:code<0,up:code===2,down:code===-2}[spread];
     },
     bind(button,refresh){
       button.onclick=e=>{
         e.stopPropagation();
         const dialog=$('adr-range'), low=$('adr-low'), high=$('adr-high');
+        const rule=$('spread-rule'),tf=$('spread-tf'),circle=$('spread-circle');
+        rule.value=this.params.spread||'';
+        tf.value=this.params.spreadTf||'D';
+        circle.checked=state.crossCircle;
         low.value=this.params.adrMin??'';
         high.value=this.params.adrMax??'';
         high.setCustomValidity('');
         low.oninput=high.oninput=()=>high.setCustomValidity('');
         $('adr-note').textContent=state.tab==='rrg'?'Applies to the current member page at the selected point in time.':
-          state.tab==='markets'?'Uses the selected date. Group returns and RS ranks stay unchanged.':'Uses the latest daily ADR shown in Setups.';
+          state.tab==='markets'?'Uses the selected date. Group returns and RS ranks stay unchanged.':'Uses the latest available session.';
         dialog.onkeydown=event=>event.stopPropagation();
         $('adr-cancel').onclick=()=>dialog.close();
         const apply=()=>{
@@ -4311,21 +4361,31 @@ function chartRequest(url,options={}){
           this.params={};
           if(a)this.params.adrMin=+a;
           if(b)this.params.adrMax=+b;
-          this.active=!!(a||b);
-          this.label=this.active?'ADR '+(a&&b?+a+'–'+(+b):a?'≥'+(+a):'≤'+(+b))+'%':'ADR %';
+          const labels=[];
+          if(a||b)labels.push('ADR '+(a&&b?+a+'–'+(+b):a?'≥'+(+a):'≤'+(+b))+'%');
+          if(rule.value){
+            this.params.spread=rule.value;
+            this.params.spreadTf=tf.value;
+            labels.push(tf.value+' Spread '+({positive:'>0',negative:'<0',up:'↑0',down:'↓0'})[rule.value]);
+          }
+          state.crossCircle=circle.checked;
+          $('b-cross').classList.toggle('on',state.crossCircle);
+          saveState();
+          this.active=!!labels.length;
+          this.label=labels.join(' · ');
           document.querySelectorAll('.adr-filter').forEach(btn=>this.paint(btn));
           dialog.close();
           refresh();
         };
         dialog.querySelector('form').onsubmit=event=>{event.preventDefault();apply();};
-        $('adr-reset').onclick=()=>{low.value=high.value='';apply();};
+        $('adr-reset').onclick=()=>{low.value=high.value=rule.value='';apply();};
         dialog.showModal();
       };
       this.paint(button);
     },
     paint(button){
-      button.title='Filter stocks by 20-session ADR %';
-      button.textContent=this.label||'ADR %';
+      button.title='Filter stocks by ADR % and RSI Spread';
+      button.textContent=this.label||'ADR / RSI';
       button.classList.toggle('active',!!this.active);
     }
   };

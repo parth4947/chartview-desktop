@@ -10,7 +10,7 @@ import sqlite3
 import json
 
 from indicators import (ADR_LEN, daily_adr, avwap_anchor, avwap_daily, compute_symbol, ema_array,
-                        period_rows, resample_ohlcv, weekly_swing_high)
+                        period_rows, resample_ohlcv, spread_matches, spread_signals, weekly_swing_high)
 from market_sources import read_book, refresh_prices
 from markets import us as usa, us_groups
 
@@ -47,6 +47,7 @@ class MarketLibrary:
         self.benchmark="IDX:REF_SPX" if self.us else "IDX:REF_NIFTY"
         self.raw_industry={}
         self.focus_names = {}
+        self._spread_cache = {}
 
     def us_groups(self):
         eng = self.engine
@@ -244,24 +245,66 @@ class MarketLibrary:
                         matches.add(tv)
         return matches
 
-    def member_window(self, tv, start, end, adr=None):
+    def stock_matches(self, symbols, end, adr, spread):
+        eng = self.engine
+        if adr:
+            symbols = self.adr_members(symbols, end, adr)
+        if not spread:
+            return symbols
+        tf, condition = spread
+        allowed = {"up": (2,), "down": (-2,), "positive": (1,2), "negative": (-1,-2)}[condition]
+        found = set()
+        adj, auto = eng.read_adjustments(), eng.auto_adjust_on()
+        stamp = pd.Timestamp(end).to_datetime64()
+        with closing(eng.open_db()) as db:
+            for tv in symbols:
+                summary = eng.summaries[tv]
+                if summary.get("last_day") == end:
+                    if spread_matches(summary, spread):
+                        found.add(tv)
+                    continue
+                # Major and full-universe views share this per-symbol replay cache.
+                key = (eng.chart_generation, tf)
+                cached = self._spread_cache.get(tv)
+                if cached is None or cached[0] != key:
+                    if auto or tv in adj or tv in eng.verified_prices or tv in eng.extra_symbols:
+                        frame, _ = eng.load_prices_df(db, tv, adj, auto)
+                        if frame is None or frame.empty:
+                            continue
+                    else:
+                        # Wilder needs every close, but no OHLCV reconstruction or cliff scan.
+                        rows = db.execute("SELECT d,c FROM daily WHERE sym=? ORDER BY d", (tv,)).fetchall()
+                        if not rows:
+                            continue
+                        days, close = zip(*rows)
+                        frame = pd.DataFrame({"c": np.asarray(close, dtype=float)},
+                                             index=np.asarray(days, dtype="datetime64[ns]"))
+                    cached = (key, frame.index.values, spread_signals(frame, tf))
+                    self._spread_cache[tv] = cached
+                _, dates, signals = cached
+                i = dates.searchsorted(stamp)
+                if i < len(dates) and dates[i] == stamp and signals[i] in allowed:
+                    found.add(tv)
+        return found
+
+    def member_window(self, tv, start, end, adr=None, spread=None):
         """Exact session closes on the chart price basis. Never substitute nearby dates."""
         result = self.members(tv)
-        if adr:
-            matches = self.adr_members(result["covered"], end, adr)
+        if adr or spread:
+            matches = self.stock_matches(result["covered"], end, adr, spread)
             result["symbols"] = result["covered"] = [s for s in result["covered"] if s in matches]
         result["prices"] = self._window_prices(result["covered"], start, end)
         result["ranks"] = {t: [self.engine.summaries[t].get(k) for k in ("rs", "rs3m", "rs1m")]
                            for t in result["covered"]}
         return result
 
-    def matrix(self, group, start, end, adr=None):
+    def matrix(self, group, start, end, adr=None, spread=None):
         """Read overlapping constituents just once for the entire category."""
         eng = self.engine
         groups = {tv: g["mem"] for tv, g in eng.idx_data.items() if in_set(g, group)}
         covered = dict.fromkeys(s for members in groups.values() for s in members if s in eng.summaries)
-        if adr:
-            covered = self.adr_members(covered, end, adr)
+        if adr or spread:
+            covered = self.stock_matches(covered, end, adr, spread)
             groups = {tv: [s for s in members if s in covered] for tv, members in groups.items()}
         return {"members": groups, "prices": self._window_prices(covered, start, end)}
 

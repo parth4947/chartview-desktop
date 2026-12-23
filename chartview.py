@@ -70,6 +70,8 @@ from indicators import (
     resample_ohlcv,
     rs_ranks,
     rsi_spread,
+    spread_matches,
+    spread_signals,
 )
 
 # ----------------------------------------------------------------------------
@@ -1836,7 +1838,7 @@ class ChartviewEngine:
         bench_series = [[idx.strftime("%Y-%m-%d"), round(float(val), 2)] for idx, val in b_tail.items() if math.isfinite(val)]
 
         raw_series_items = []
-        member_adr = {}
+        member_signals = {}
         if mode == "groups":
             for tv, meta in idx_map.items():
                 if not in_set(meta,group):
@@ -1861,7 +1863,9 @@ class ChartviewEngine:
                     bars, _, _, ends, _ = resample_ohlcv(df_s, tf, today)
                     g_close = bars["c"]
                     adr = daily_adr(df_s)
-                    member_adr[s_tv] = dict(zip(bars.index, adr if tf == "D" else adr[ends]))
+                    take = slice(None) if tf == "D" else ends
+                    signals = [spread_signals(df_s, period)[take] for period in "DWMQ"]
+                    member_signals[s_tv] = (bars.index, adr[take], signals)
                     sm = self.summaries.get(s_tv) or {}
                     raw_series_items.append((
                         s_tv, sm.get("s") or s_tv.split(":", 1)[-1], "stock", "",
@@ -1881,10 +1885,12 @@ class ChartviewEngine:
                 [idx.strftime("%Y-%m-%d"), round(float(r.x), 2), round(float(r.y), 2), round(float(r.c), 2)]
                 for idx, r in sub.iterrows()
             ]
-            if tv in member_adr:
-                for pt, idx in zip(series, sub.index):
-                    value = member_adr[tv].get(idx)
-                    pt.append(round(float(value), 2) if value is not None and math.isfinite(value) else None)
+            if tv in member_signals:
+                dates, adr, signals = member_signals[tv]
+                for pt, i in zip(series, dates.get_indexer(sub.index)):
+                    value = adr[i]
+                    pt.append(round(float(value), 2) if math.isfinite(value) else None)
+                    pt.extend(int(signal[i]) for signal in signals)
             for pt in series:
                 date_set.add(pt[0])
             cx, cy = series[-1][1], series[-1][2]
@@ -2047,11 +2053,14 @@ class ChartviewEngine:
             univ = [self.summaries[tv] for tv in self.export_symbols if tv in self.summaries and not tv.startswith(("IDX:", "BENCH:"))]
             return univ, "Major stocks" if self.major_only else "Full Universe"
 
-    def query_setups(self, setup_id: str, stage: str = "all", show_dismissed: bool = False, scope: str = "all", adr=None) -> dict:
+    def query_setups(self, setup_id: str, stage: str = "all", show_dismissed: bool = False, scope: str = "all", adr=None, spread=None) -> dict:
         dismissed = self.read_dismissed()
         univ, scope_label = self._resolve_setup_scope(scope)
         if adr:
             univ = [s for s in univ if s.get("adr20") is not None and adr[0] <= s["adr20"] <= adr[1]]
+
+        if spread:
+            univ = [s for s in univ if spread_matches(s, spread)]
 
         # Live active match count per setup inside the chosen scope (instant: ~1ms)
         catalog_counts = {}
@@ -2771,6 +2780,11 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/bootstrap", "/api/components", "/api/matrix", "/api/overview", "/api/rrg",
                 "/api/setups", "/api/performance", "/api/memberships", "/api/breadth"):
             eng = eng.major_view()
+        spread = None
+        if "spread" in qs:
+            spread = (qs.get("spreadTf", "D"), qs["spread"])
+            if spread[0] not in ("D","W","M","Q") or spread[1] not in ("positive","negative","up","down"):
+                return self._send_json(400, {"error": "Invalid RSI spread filter"})
         adr = None
         if "adrMin" in qs or "adrMax" in qs:
             try:
@@ -2858,13 +2872,13 @@ class Handler(BaseHTTPRequestHandler):
                 except (KeyError, ValueError):
                     return self._send_json(400, {"error": "Invalid window"})
                 if matrix:
-                    result = eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat(), adr)
+                    result = eng.library.matrix(qs.get("group", "major"), start.isoformat(), end.isoformat(), adr, spread)
                     if qs.get("tracker") == "1":
                         # Rank the full market even when eng is a filtered request view.
                         ranks = ENGINE.tracker_ranks.get(ENGINE, end.isoformat())
                         result["ranks"] = {tv: ranks[tv] for tv in result["prices"] if tv in ranks}
                     return self._send_json(200, result)
-                return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat(), adr))
+                return self._send_json(200, eng.library.member_window(tv, start.isoformat(), end.isoformat(), adr, spread))
             return self._send_json(200,eng.library.members(tv))
 
         if path == "/api/breadth":
@@ -2894,7 +2908,7 @@ class Handler(BaseHTTPRequestHandler):
                     setup_id=qs.get("id", "rising_cup"),
                     stage=qs.get("stage", "all"),
                     show_dismissed=qs.get("show_dismissed") == "1",
-                    scope=qs.get("scope", "all"), adr=adr,
+                    scope=qs.get("scope", "all"), adr=adr, spread=spread,
                 ),
             )
 

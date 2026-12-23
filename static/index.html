@@ -199,6 +199,7 @@
       <button class="btn" id="rp-grid" hidden>Back to grid</button>
       <div class="seg" id="rp-type" aria-label="Replay chart type"></div>
       <div class="seg" id="rp-tf" aria-label="Replay timeframe"></div>
+      <button class="btn" id="rp-cross" title="Circle the latest RSI spread cross above zero">◎ RSI</button>
       <button class="btn" id="rp-draw" aria-pressed="false" title="Choose a bar to draw an AVWAP or pivot (P or Alt+click)">Draw</button>
       <input type="date" id="rp-date" aria-label="Replay through date">
       <button class="btn" id="rp-prev" title="Previous session (Left)">←</button>
@@ -542,6 +543,7 @@
   <div class="display-grid"><button class="btn" id="b-rsb" title="Show 1-99 RS Rating badge in chart header">RS</button>
         <button class="btn" id="b-52" title="Show distance to 52-week high in chart header (key Y)">52WH</button>
         <button class="btn" id="b-athl" title="Draw all-time high line on every chart">ATH line</button>
+        <button class="btn" id="b-cross" title="Circle the latest RSI spread cross above zero">◎ RSI</button>
         <button class="btn" id="b-vals" title="Show or hide OHLC, EMA and indicator legend rows (key S)">Values</button></div>
   <span id="rhw" class="rh-pill" title="Height of each indicator pane (keys [ and ])">
           <span class="lbl">Height</span>
@@ -620,10 +622,19 @@
 <script src="/static/tradingview.js"></script>
 <dialog id="adr-range" aria-labelledby="adr-heading">
   <form>
-    <strong id="adr-heading">Average daily range · 20 sessions</strong>
-    <p>Filter stocks in Markets, Rotation and Setups. Leave either limit blank for no limit.</p>
+    <strong id="adr-heading">Stock filters</strong>
+    <p>ADR % · 20 sessions</p>
     <div><label>Minimum %<input id="adr-low" type="number" min="0" step="any" placeholder="Any" autofocus></label>
     <label>Maximum %<input id="adr-high" type="number" min="0" step="any" placeholder="Any"></label></div>
+    <p>RSI Spread · RSI 5 minus RSI 14</p>
+    <div><select id="spread-rule" aria-label="RSI Spread condition">
+      <option value="">Any spread</option><option value="positive">Above 0</option><option value="negative">Below 0</option>
+      <option value="up">Crossed above 0</option><option value="down">Crossed below 0</option>
+    </select><select id="spread-tf" aria-label="Spread timeframe">
+      <option value="D">1D</option><option value="W">1W</option><option value="M">1M</option><option value="Q">1Q</option>
+    </select></div>
+    <p>Includes the running bar. A cross compares it with the previous bar on this timeframe.</p>
+    <label><input id="spread-circle" type="checkbox"> Circle latest upward cross in RSI panes</label>
     <p id="adr-note"></p>
     <div><button class="btn" type="button" id="adr-reset">Clear</button><span class="lab-spacer"></span>
     <button class="btn" type="button" id="adr-cancel">Cancel</button><button class="btn btn-primary">Apply</button></div>

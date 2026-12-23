@@ -435,7 +435,7 @@ const MarketMatrix = (() => {
           '<div class="mx-tiles">'+
           (open && !match && (filtered.length>limit || priced<rows.length)?'<button class="mx-more" data-expand>Show less</button>':'')+
           tiles.map(r=>r?tile(r):'<button class="mx-more" data-expand aria-label="Show all '+filtered.length+' members">+'+hidden+(priced===0?' unpriced':'')+'</button>').join('')+
-          (match?'<small>'+filtered.length+(filtered.length===1?' match':' matches')+'</small>':'')+(!rows.length?'<small>'+(adrFilter.active?'No ADR matches':'No constituents')+'</small>':'')+'</div></div>';
+          (match?'<small>'+filtered.length+(filtered.length===1?' match':' matches')+'</small>':'')+(!rows.length?'<small>'+(adrFilter.active?'No matches':'No constituents')+'</small>':'')+'</div></div>';
       }).join(''));
       viz.scrollTop=restore||scroll;
       restore=0;

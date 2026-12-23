@@ -83,9 +83,13 @@ For example, in Tracker select **W** and **HA** and click a ticker to request we
 
 The extension listens for ticker clicks on localhost or 127.0.0.1 at ports 8765 and 8766. It only targets chart pages on www.tradingview.com, in.tradingview.com and tradingview.com. If no such chart is open, it opens one. The in-place controls depend on TradingView's web interface and can change. If unavailable, the extension can reload the same layout using a chart URL. Without the extension, Chartview requests a named browser tab. Direct links alone cannot guarantee tab reuse or chart style.
 
-### Filtering stocks by ADR %
+### Filtering stocks by ADR % and RSI Spread
 
-Use **ADR %** in Markets, Rotation member charts or Setups. Enter a minimum, a maximum or both. For example, a minimum of 3 includes stocks with a 20-session average daily range of at least 3%. The limits are inclusive and shared across these views until you clear them or refresh. Stocks without a full reading are excluded while a limit is active.
+Use **ADR / RSI** to combine an optional ADR range with one RSI Spread condition on D, W, M or Q. Above and below zero test the current value. Crossed above requires a previous value at or below zero and a positive current value. Crossed below requires a previous value at or above zero and a negative current value. The scan uses the running bar through the selected session and compares it with the prior bar on the selected timeframe.
+
+The circle marks only the latest upward zero crossing in the displayed RSI pane through the replay date. Forward bars cannot move it. The circle follows the chart timeframe, which can differ from the filter timeframe. Toggle it in the filter, Charts → Display or Grid / Focus replay.
+
+Use **ADR / RSI** in Markets, Rotation member charts or Setups. Enter a minimum, a maximum or both. For example, a minimum of 3 includes stocks with a 20-session average daily range of at least 3%. The limits are inclusive and shared across these views until you clear them or refresh. Stocks without a full reading are excluded while a limit is active.
 
 Markets uses the selected end session, including in Tracker replay. Rotation filters the current member page at the selected point, using the last trading day of each weekly bar. Setups uses the latest reading. Group returns and market-wide RS ranks stay unchanged.
 
