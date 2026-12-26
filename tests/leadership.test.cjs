@@ -36,3 +36,30 @@ test('a market comparison only reads the chosen date and earlier endpoints',()=>
   assert.equal(groups[6].entry,false);
   assert.equal(groups[6].rising,false);
 });
+
+const {leaders}=require('../static/leadership.js');
+function series(name,week,month,priorWeek,priorMonth){
+  const values=Array(27).fill(100);
+  values[21]=100/(1+week/100);
+  values[5]=100/(1+month/100);
+  values[16]=values[21]/(1+priorWeek/100);
+  values[0]=values[21]/(1+priorMonth/100);
+  return {name,tv:name,values};
+}
+test('Overview scores both return ranks equally, and movement compares like periods',()=>{
+  const groups=[series('A',10,1,8,8),series('B',9,9,1,1),series('C',2,3,5,5)];
+  assert.equal(leaders(groups,26,'week').top[0].name,'A');
+  const best=leaders(groups,26).top[0];
+  assert.deepEqual([best.name,best.weekRank,best.monthRank,best.was,best.rank],['B',2,1,3,1]);
+  assert.equal(leaders(groups,26,'up').top[0].gain,2);
+  assert.equal(leaders(groups,26,'down').top[0].name,'A');
+});
+test('Overview excludes missing endpoints and suppresses moves with poor overlap',()=>{
+  const groups=Array.from({length:7},(_,i)=>series(String(i),i,i,7-i,7-i));
+  groups[0].values[5]=null;
+  groups[1].values[0]=groups[2].values[0]=null;
+  assert.equal(leaders(groups,26,'week').count,7);
+  assert.equal(leaders(groups,26).count,6);
+  assert.equal(leaders(groups,26).top.length,5);
+  assert.deepEqual(leaders(groups,26,'up').top,[]);
+});

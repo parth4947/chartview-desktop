@@ -233,6 +233,18 @@
         <b>History</b> uses today’s universe and the stocks priced each day. Short histories count in the total but need a full EMA period to count above. Advances and declines compare closes with the previous session. Highs and lows include touches within 0.1% of the 252-session extreme after at least 200 sessions.
       </div>
       <div id="ov-kpis"></div>
+      <section class="panel" id="ov-leaders" hidden>
+        <div class="panel-head">
+          <div class="lead-title"><h3>Group leaders</h3><span id="lead-date"></span></div>
+          <div class="seg" id="lead-mode" aria-label="Group ranking">
+            <button data-mode="combined">Combined</button><button data-mode="week">1 week</button><button data-mode="month">1 month</button>
+            <button data-mode="up">↑ Improving fastest</button><button data-mode="down">↓ Weakening fastest</button>
+          </div>
+          <label><input type="checkbox" id="lead-sectors"> Sectors only</label>
+        </div>
+        <div id="lead-lists"></div>
+        <div id="lead-note"></div>
+      </section>
       <div class="pulse-panels">
         <section class="panel">
           <div class="panel-head"><h3 id="ov-title">Participation over time</h3><div class="seg" id="ov-spans"></div></div>

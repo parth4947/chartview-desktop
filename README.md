@@ -121,6 +121,10 @@ The comparison separates live review and replay. It uses closing prices, without
 
 Pick a card, choose **1M** through **1Y**, then hover over the plot or use the left and right arrow keys. The cards follow the selected trading day. Each percentage is the share of priced stocks above their own EMA. A stock can be above its 10-day EMA and below its 20-day EMA. The history tracks members of today's universe with a price on each date, so it cannot reconstruct past membership.
 
+**Group leaders** shows the latest session independently of the breadth cursor. The left list covers the full Nifty or US library. Choose **Sectors only** to exclude broad indices and themes. Industries rank separately. Click a group to inspect its stocks in Tracker.
+
+**Combined** adds the ranks of 5-session and 21-session price returns, giving each equal weight. Lower sums rank higher. Equal scores share a rank, with weekly rank then name deciding display order within five slots. The small ranks beside each return show which period is driving the result. **Improving fastest** and **Weakening fastest** compare combined rank with five sessions ago. A rising rank can still mean a loss. Missing endpoints are skipped and movement is withheld if fewer than 80% of the larger field have comparable ranks.
+
 **Breadth shifts** compares the latest close with five sessions earlier for stocks with enough history on both dates. Regained counts stocks that ended above the EMA after starting at or below it. Lost counts moves the other way. Click either count to open those stocks. The shifts and setup activity always reflect the latest data.
 
 ## After the close

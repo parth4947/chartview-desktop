@@ -814,5 +814,11 @@ window.createMarkets = function createMarkets(host) {
     cfg.q=search;
     fetchSeries();
   }
-  return {show,key,strength,rememberTracker:tracker.remember,peers:industry=>changeFamily('ind',industry)};
+  function targetTracker(family,tv){
+    load();
+    Object.assign(cfg,{mode:'tracker',group:family,q:'',only:false,day:null});
+    locked=hover='';
+    active=tv;
+  }
+  return {show,key,strength,targetTracker,rememberTracker:tracker.remember,peers:industry=>changeFamily('ind',industry)};
 };

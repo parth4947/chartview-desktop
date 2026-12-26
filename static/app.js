@@ -1729,9 +1729,14 @@ function chartRequest(url,options={}){
   // TAB 2: OVERVIEW / MARKET PULSE
   // =========================================================================
   const pulse = window.createPulse($, (symbols, title) => lab.charts(symbols.map(tv=>({tv})),null,title));
+  const leaders = window.createLeaders($,esc,(family,tv)=>{
+    markets.targetTracker(family,tv);
+    switchTab('markets');
+  });
   let overviewSeq = 0;
   async function loadOverview() {
     const seq = ++overviewSeq;
+    $('ov-leaders').hidden=true;
     $('ov-sub').textContent = 'Updating market breadth…';
     const r = await chartRequest('/api/overview');
     if (seq !== overviewSeq || !r.ok) return;
@@ -1743,6 +1748,7 @@ function chartRequest(url,options={}){
     }
     $('ov-sub').textContent = d.total.toLocaleString('en-US') + ' stocks in the current universe · ' + (d.asof || '');
     pulse.start(d.breadth, d.priced);
+    leaders(META.market==='us');
     chartRequest('/api/breadth').then(r => {
       if (!r.ok) throw Error();
       return r.json();

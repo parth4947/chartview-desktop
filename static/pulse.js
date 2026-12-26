@@ -138,3 +138,71 @@ window.createPulse = function ($, openCharts) {
     },error
   };
 };
+
+// A latest-session snapshot, independent of the breadth chart's hover date.
+window.createLeaders = function($,esc,open){
+  const panel=$('ov-leaders'), lists=$('lead-lists'), sector=$('lead-sectors');
+  let mode='combined', version=0, sources, us;
+  function board(data,family,title){
+    const groups=family==='Sector'?data.groups.filter(g=>g.category==='Sector'):data.groups;
+    const {top,count}=Leadership.leaders(groups,data.dates.length-1,mode);
+    const peak=key=>Math.max(.01,...top.map(r=>Math.abs(r[key]||0)));
+    const scales={week:peak('week'),month:peak('month')};
+    function cell(r,key){
+      const v=r[key];
+      if(v==null)return '<span>—</span>';
+      const width=100*Math.abs(v)/scales[key];
+      return '<span class="lead-return '+key+(v<0?' negative':'')+'">'+
+        (v>0?'+':'')+v.toFixed(2)+'%<i style="width:'+width+'%"></i></span>';
+    }
+    const lines=top.map(r=>{
+      const name=esc(r.name.replace(/^Nifty /,'').replace(/ Index$/,''));
+      const change=r.gain==null?'—':r.gain===0?'• 0':(r.gain>0?'↑ ':'↓ ')+Math.abs(r.gain);
+      const tip=esc(r.name)+' · '+(r.was?'#'+r.was+' → ':'')+'#'+r.rank+' · Open in Tracker';
+      return '<button class="lead-line" data-family="'+family+'" data-tv="'+esc(r.tv)+'" title="'+tip+'">'+
+        '<b>'+r.rank+'</b><span class="lead-name"><strong>'+name+'</strong>'+
+        '<small>1W '+(r.weekRank?'#'+r.weekRank:'—')+' &nbsp; 1M '+(r.monthRank?'#'+r.monthRank:'—')+'</small></span>'+
+        cell(r,'week')+cell(r,'month')+
+        '<span class="lead-shift '+(r.gain>0?'rise':r.gain<0?'fall':'')+'">'+change+'</span></button>';
+    });
+    return '<div class="lead-board"><div class="lead-line lead-head"><strong>'+title+' <small>· '+count+' ranked</small></strong>'+
+      '<span>1W</span><span>1M</span><span>Δ rank</span></div>'+
+      (lines.join('')||'<p>No qualifying groups for this comparison.</p>')+'</div>';
+  }
+  function paint(){
+    if(!sources)return;
+    for(const b of $('lead-mode').children){
+      const on=b.dataset.mode===mode;
+      b.classList.toggle('on',on);
+      b.setAttribute('aria-pressed',String(on));
+    }
+    const [library,industries]=sources;
+    $('lead-date').textContent='Top 5 · '+library.dates.at(-1);
+    lists.innerHTML=board(library,sector.checked?'Sector':'ref',sector.checked?'Sectors':us?'US library':'Nifty Library')+
+      board(industries,'ind','Industries');
+    const basis=mode==='week'?'5-session return':mode==='month'?'21-session return':'Combined = 1W rank + 1M rank. Lowest sum wins.';
+    $('lead-note').textContent=basis+'  ·  Δ rank vs 5 sessions ago  ·  Select a group to open Tracker';
+  }
+  $('lead-mode').onclick=e=>{if(e.target.dataset.mode){mode=e.target.dataset.mode;paint();}};
+  sector.onchange=paint;
+  lists.onclick=e=>{
+    const row=e.target.closest('button[data-tv]');
+    if(row)open(row.dataset.family,row.dataset.tv);
+  };
+  return async isUS=>{
+    const ticket=++version;
+    try{
+      const data=await Promise.all(['ref','ind'].map(async family=>{
+        const response=await chartRequest('/api/performance?group='+family);
+        if(!response.ok)throw Error();
+        return response.json();
+      }));
+      if(ticket!==version)return;
+      if(!data[0].dates.length || data[0].dates.at(-1)!==data[1].dates.at(-1))throw Error();
+      sources=data;us=isUS;
+      paint();panel.hidden=false;
+    }catch{
+      if(ticket===version)panel.hidden=true;
+    }
+  };
+};

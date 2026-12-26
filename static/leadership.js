@@ -59,6 +59,31 @@ const Leadership = (() => {
       g.rising=positive && g.gain>=3 && finite(prev) && g.now-ref>g.before-prev;
     }
   }
-  return {markets,pockets,ranks};
+  // Rank each universe independently. A move compares the same measure on
+  // two dates, never a short-term rank against a longer-term one.
+  function leaders(groups,end,mode='combined'){
+    const field=['week','month'].includes(mode)?mode:'combined';
+    function snapshot(j){
+      const rows=groups.map(({tv,name,values})=>{
+        const move=n=>values[j]>0 && values[j-n]>0 ? +(100*(values[j]/values[j-n]-1)).toFixed(6) : null;
+        return {tv,name,week:move(5),month:move(21)};
+      });
+      const week=ranks(rows,r=>r.week),month=ranks(rows,r=>r.month);
+      for(const r of rows){
+        r.weekRank=week.get(r);
+        r.monthRank=month.get(r);
+        if(r.weekRank && r.monthRank)r.combined=-(r.weekRank+r.monthRank);
+      }
+      return rows;
+    }
+    const rows=snapshot(end), prior=new Map(snapshot(end-5).map(r=>[r.tv,r]));
+    classify(rows,r=>r[field],r=>prior.get(r.tv)[field]);
+    const eligible=rows.filter(r=>r.rank!=null);
+    const direction=mode==='up'?1:mode==='down'?-1:0;
+    const list=eligible.filter(r=>!direction || direction*r.gain>0)
+      .sort((a,b)=>direction*(b.gain-a.gain)||a.rank-b.rank||a.weekRank-b.weekRank||a.name.localeCompare(b.name));
+    return {count:eligible.length,top:list.slice(0,5)};
+  }
+  return {markets,pockets,ranks,leaders};
 })();
 if(typeof module!=='undefined')module.exports=Leadership;
