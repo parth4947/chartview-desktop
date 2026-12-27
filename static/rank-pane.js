@@ -112,12 +112,12 @@ const RankPane = (() => {
       ctx.fillStyle='#e4eaf2';
       ctx.fillRect(0,y(60),width,height-y(60));
       if(this.tracker){
-        ctx.setLineDash([3,4]);ctx.strokeStyle='#a2b2c5';ctx.lineWidth=1;
+        ctx.setLineDash([6,4]);ctx.strokeStyle='#526780';ctx.lineWidth=1.5;
         for(const v of [90,70]){
           ctx.beginPath();ctx.moveTo(0,y(v));ctx.lineTo(width,y(v));ctx.stroke();
         }
       }
-      ctx.setLineDash([4,3]);ctx.strokeStyle='#667c96';ctx.lineWidth=1;
+      ctx.setLineDash(this.tracker?[9,3]:[4,3]);ctx.strokeStyle=this.tracker?'#253e5c':'#667c96';ctx.lineWidth=this.tracker?1.75:1;
       ctx.beginPath();ctx.moveTo(0,y(80));ctx.lineTo(width,y(80));ctx.stroke();
       ctx.setLineDash([]);
       const scale=this.chart.timeScale();
@@ -159,7 +159,7 @@ const RankPane = (() => {
         // Stagger tightly spaced labels when several indicators share the chart.
         const x=width-23-(guide && h<80?20:0);
         ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillRect(x,y(v)-6,guide?17:23,12);
-        ctx.fillStyle=guide?'#637994':'#465c77';ctx.fillText(String(v),x+2,y(v));
+        ctx.fillStyle=this.tracker && (guide||v===80)?'#213c59':'#465c77';ctx.fillText(String(v),x+2,y(v));
       }
       ctx.restore();
       super.draw(p);
