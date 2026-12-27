@@ -62,6 +62,11 @@ const RankPane = (() => {
   }
 
   class Plot extends Readout {
+    constructor(tracker=false){
+      super();
+      this.tracker=tracker;
+      this.points=[];
+    }
     async load(symbol,bars,last){
       const ticket=this.ticket=(this.ticket||0)+1;
       this.points=[];
@@ -106,6 +111,12 @@ const RankPane = (() => {
       ctx.fillRect(0,y(80),width,height-y(80));
       ctx.fillStyle='#e4eaf2';
       ctx.fillRect(0,y(60),width,height-y(60));
+      if(this.tracker){
+        ctx.setLineDash([3,4]);ctx.strokeStyle='#a2b2c5';ctx.lineWidth=1;
+        for(const v of [90,70]){
+          ctx.beginPath();ctx.moveTo(0,y(v));ctx.lineTo(width,y(v));ctx.stroke();
+        }
+      }
       ctx.setLineDash([4,3]);ctx.strokeStyle='#667c96';ctx.lineWidth=1;
       ctx.beginPath();ctx.moveTo(0,y(80));ctx.lineTo(width,y(80));ctx.stroke();
       ctx.setLineDash([]);
@@ -141,9 +152,14 @@ const RankPane = (() => {
       }
       ctx.font='600 10px Segoe UI, sans-serif';
       ctx.textBaseline='middle';
-      for(const v of (h>=60?[100,80,60]:[80])){
-        ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillRect(width-23,y(v)-6,23,12);
-        ctx.fillStyle='#465c77';ctx.fillText(String(v),width-21,y(v));
+      const labels=h>=60?[100,80,60]:[80];
+      if(this.tracker)labels.push(90,70);
+      for(const v of labels){
+        const guide=v===90||v===70;
+        // Stagger tightly spaced labels when several indicators share the chart.
+        const x=width-23-(guide && h<80?20:0);
+        ctx.fillStyle='rgba(255,255,255,.9)';ctx.fillRect(x,y(v)-6,guide?17:23,12);
+        ctx.fillStyle=guide?'#637994':'#465c77';ctx.fillText(String(v),x+2,y(v));
       }
       ctx.restore();
       super.draw(p);

@@ -786,7 +786,7 @@ function chartRequest(url,options={}){
         priceScaleId:'rs-rank',lineVisible:false,lastValueVisible:false,
         priceLineVisible:false,crosshairMarkerVisible:false
       },pane);
-      const plot=new RankPane.Plot();
+      const plot=new RankPane.Plot(!!c.tracker);
       base.attachPrimitive(plot);
       c.ranks={base,plot};
     }
