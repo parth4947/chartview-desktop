@@ -6,6 +6,7 @@ import sqlite3
 from threading import Lock
 
 import numpy as np
+import pandas as pd
 
 from indicators import (HI_LEN, _px_decimals, avwap_rows, compute_symbol, ema_array,
                         period_rows, rs_ranks, weighted_rs)
@@ -138,6 +139,78 @@ class TrackerRanks:
     def __init__(self):
         self.lock = Lock()
         self.key = None
+        self.history_lock = Lock()
+        self.blocks = {}
+        self.history_key = None
+
+    def history(self, eng, tv, start, end):
+        """Daily 3M/1M ranks. Share compact two-year blocks across charts and replay."""
+        with eng.lock:
+            names = tuple(t for t in eng.summaries if not t.startswith(("IDX:", "BENCH:")))
+            if tv not in names:
+                return []
+            key = eng.chart_generation, names
+            latest = eng.market_asof
+            summary = eng.summaries[tv]
+            live = [summary.get("rs3m"), summary.get("rs1m")]
+        rows = []
+        with self.history_lock:
+            if key != self.history_key:
+                self.blocks.clear()
+                self.history_key = key
+            for year in range(start.year - start.year % 2, end.year+1, 2):
+                if year not in self.blocks:
+                    if len(self.blocks) >= 9:
+                        del self.blocks[next(iter(self.blocks))]
+                    self.blocks[year] = self._block(eng, names, year)
+                dates, ranks = self.blocks[year].get(tv, ((), ()))
+                for d, pair in zip(dates, ranks):
+                    if start.isoformat() <= d <= end.isoformat():
+                        a, b = live if d == latest else pair
+                        rows.append([d, int(a) if a else None, int(b) if b else None])
+        return rows
+
+    @staticmethod
+    def _block(eng, names, year):
+        first, stop = f"{year:04}-01-01", f"{year+2:04}-01-01"
+        adj, auto = eng.read_adjustments(), eng.auto_adjust_on()
+        days = {}
+        positions = {}
+        # Each symbol uses its own session lags, including sparse trading histories.
+        scores = np.full((2, 731, len(names)), np.nan)
+        with closing(eng.open_db()) as db:
+            for col, tv in enumerate(names):
+                if auto or tv in adj or tv in eng.verified_prices or tv in eng.extra_symbols:
+                    frame, _ = eng.load_prices_df(db, tv, adj, auto)
+                    if frame is None:
+                        continue
+                    series = frame.c.loc[:f"{year+1:04}-12-31"].tail(731+63)
+                    dates, closes = series.index.strftime("%Y-%m-%d").tolist(), series.tolist()
+                else:
+                    rows = db.execute("SELECT d,c FROM daily WHERE sym=? AND d<? ORDER BY d DESC LIMIT 794",
+                                      (tv, stop)).fetchall()
+                    if not rows:
+                        continue
+                    dates, closes = zip(*reversed(rows))
+                i = bisect_left(dates, first)
+                if i == len(dates):
+                    continue
+                idx = np.array([days.setdefault(d, len(days)) for d in dates[i:]])
+                positions[tv] = (dates[i:], idx, col)
+                for k, lag, scale, decimals in ((0,63,1,5), (1,21,100,2)):
+                    j = max(lag, i)
+                    if j < len(dates):
+                        scores[k, idx[j-i:], col] = [round((closes[n]/closes[n-lag]-1)*scale, decimals)
+                                                       for n in range(j,len(dates))]
+        # Average tied positions and map to 1–99 exactly as rs_ranks. Zero means missing.
+        packed = np.zeros((len(days), len(names), 2), dtype=np.uint8)
+        for k in range(2):
+            frame = pd.DataFrame(scores[k,:len(days)])
+            order = frame.rank(axis=1, method="average").to_numpy()
+            count = frame.count(axis=1).to_numpy()[:,None]
+            values = 1 + 98*(order-1)/np.maximum(count-1, 1)
+            packed[:,:,k] = np.where((count>1) & np.isfinite(order), np.rint(values), 0)
+        return {tv:(dates, packed[idx,col]) for tv,(dates,idx,col) in positions.items()}
 
     def get(self, eng, day):
         with eng.lock:

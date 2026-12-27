@@ -2293,6 +2293,7 @@ class ChartviewEngine:
             or f.get("hson")
             or f.get("rskon")
             or f.get("rs3mon")
+            or f.get("rs1mon")
             or f.get("rscon")
         )
 
@@ -2301,6 +2302,11 @@ class ChartviewEngine:
         if f.get("rskon"):
             rs_val = s.get("rs")
             if rs_val is None or rs_val < int(f.get("rskmin", 70)):
+                return False
+
+        if f.get("rs1mon"):
+            monthly = s.get("rs1m")
+            if monthly is None or monthly < int(f.get("rs1mmin", 80)):
                 return False
 
         if f.get("rs3mon"):
@@ -2770,6 +2776,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_bytes(404, b"Local lightweight-charts not found", "text/plain")
 
         eng = ENGINE
+        if path == "/api/rs-history":
+            try:
+                start, end = date.fromisoformat(qs["start"]), date.fromisoformat(qs["end"])
+                if start > end or end.year - start.year > 30 or start.year < 1900 or end.year > 2200:
+                    raise ValueError
+            except (KeyError, ValueError):
+                return self._send_json(400, {"error": "Invalid RS history window"})
+            return self._send_json(200, eng.tracker_ranks.history(eng, qs.get("tv"), start, end))
         if path == "/api/identity":
             return self._send_json(200, {"app": "Chartview", "market": eng.market})
         if path == "/api/peer":

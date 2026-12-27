@@ -44,7 +44,7 @@ const MarketTracker = (() => {
       });
       const up=stocks.filter(r=>r.move>0).length,down=stocks.filter(r=>r.move<0).length;
       const valid=stocks.filter(r=>r.move!=null).length;
-      return {tv:g.tv,name:g.name,stocks,up,down,valid,breadth:valid?up/valid:null,
+      return {tv:g.tv,name:g.name,values:g.values,stocks,up,down,valid,breadth:valid?up/valid:null,
         today:change(g.values[index-1],g.values[index]),move:change(g.values[index-span],g.values[index])};
     });
   }
@@ -70,10 +70,10 @@ const MarketTracker = (() => {
         sessionStorage.setItem(resumeKey,JSON.stringify({family:cfg.group,group:group.tv,stock:stock?.tv,span,orders,day,rank}));
       }catch{}
     }
-    const opts={tf:'D',type:'c',rsi:false,hd:false,auto:true,drawing:false,expand,disarm};
+    const opts={tf:'D',type:'c',rsi:false,rankPane:false,hd:false,auto:true,drawing:false,expand,disarm};
     try{
       const saved=JSON.parse(localStorage.getItem(prefKey)||'{}');
-      for(const key of ['tf','type','rsi','hd','auto'])if(key in saved)opts[key]=saved[key];
+      for(const key of ['tf','type','rsi','hd','rankPane','auto'])if(key in saved)opts[key]=saved[key];
     }catch{}
     const pct=v=>v==null?'—':'<b class="'+(v>0?'up':v<0?'dn':'')+'" title="'+v.toFixed(2)+'%">'+(v>0?'+':'')+v.toFixed(Math.abs(v)>=1000?0:Math.abs(v)>=100?1:2)+'%</b>';
     const segment=(name,items)=>'<div class="seg">'+Object.entries(items).map(([id,label])=>
@@ -106,6 +106,7 @@ const MarketTracker = (() => {
               ${segment('tf',{D:'D',W:'W',M:'M',Q:'Q'})}
               ${segment('type',{c:'Candle',ha:'HA',l:'Line'})}
               <button data-tr="rsi" title="RSI spread (5 minus 14)">RSI Spread</button>
+              <button data-tr="rankPane" title="Historical 3M and 1M stock ranks · expanded above 80">RS 3M/1M</button>
               <button data-tr="hd" title="Heikin Ashi delta and SMA 3">haDelta</button>
               <button data-tr="auto" title="Preview AVWAP from the weekly swing high where volume is available. Independent of setup qualification.">Auto AVWAP</button>
               <button data-tr="draw" title="Click a bar to manage pivots and AVWAPs. Alt-click works too.">+ Draw</button>
@@ -331,6 +332,8 @@ const MarketTracker = (() => {
         }
       }
       const q=cfg.q.trim().toUpperCase();
+      // Rank before search and pins, using only prices through this replay session.
+      Leadership.markets(model,ref,index,span,(g,i,j)=>change(g.values[i],g.values[j]),cfg.rankLag);
       groups=model.filter(g=>!cfg.only||cfg.favorites.includes(g.tv)).map(g=>{
         if(!q||g.name.toUpperCase().includes(q))return g;
         const matches=g.stocks.filter(s=>(q.includes(':')?s.tv:s.name).includes(q));
@@ -355,11 +358,20 @@ const MarketTracker = (() => {
       $('tr-gt').innerHTML=esc(host.groupTitles[cfg.group])+' <small>'+groups.length+'</small>';
       const cols=[['name','Group'],['breadth','Up / Dn','Sort by share rising over the selected period'],[span===1?'move':'today','Today']];
       if(span!==1)cols.push(['move',periods[span]]);
+      const prior=data.dates[index-cfg.rankLag];
+      cols.push(['gain','Rank Δ','Sort by places gained in '+periods[span]+' return rank over '+cfg.rankLag+' sessions']);
+      function movement(g){
+        const tip=periods[span]+' return rank · '+(g.gain==null?'No comparable ranks':
+          prior+' #'+g.was+' → '+data.dates[index]+' #'+g.rank);
+        const delta=g.gain==null?'–':g.gain===0?'→':(g.gain>0?'↑':'↓')+Math.abs(g.gain);
+        return '<td class="tr-shift" title="'+esc(tip)+'">'+(g.rank==null?'—':'#'+g.rank)+
+          ' <b class="'+(g.gain>0?'up':g.gain<0?'dn':'')+'">'+delta+'</b></td>';
+      }
       table('groups',cols,
         groups.map((g,i)=>'<tr data-tg="'+i+'"><td title="'+esc(g.name)+'">'+esc(shortName(g))+'</td>'+
         '<td title="'+g.up+' up, '+g.down+' down, '+(g.valid-g.up-g.down)+' flat, '+(g.stocks.length-g.valid)+' missing">'+
         (g.valid?'<span class="up">'+g.up+'</span> / <span class="dn">'+g.down+'</span><i style="--rise:'+100*g.breadth+'%;--fall:'+100*g.down/g.valid+'%"></i>':'—')+
-        '</td><td>'+pct(g.today)+'</td>'+(span===1?'':'<td>'+pct(g.move)+'</td>')+'</tr>').join(''));
+        '</td><td>'+pct(g.today)+'</td>'+(span===1?'':'<td>'+pct(g.move)+'</td>')+movement(g)+'</tr>').join(''));
     }
     function stockTable(){
       for(const r of stocks)r.rs=r.ranks[rank];
@@ -534,11 +546,11 @@ const MarketTracker = (() => {
         if(orders.stocks[0]!=='rs')orders.stocks=['move',-1];
         return render(data,cfg,preferred);
       }
-      if(['tf','type','rsi','hd','auto'].includes(tr)){
+      if(['tf','type','rsi','hd','rankPane','auto'].includes(tr)){
         opts[tr]=value||!opts[tr];
-        const {tf,type,rsi,hd,auto}=opts;
+        const {tf,type,rsi,hd,rankPane,auto}=opts;
         if(tr==='tf'||tr==='type')tradingView.refresh($('tr-stocks'),tf,type);
-        try{localStorage.setItem(prefKey,JSON.stringify({tf,type,rsi,hd,auto}));}catch{}
+        try{localStorage.setItem(prefKey,JSON.stringify({tf,type,rsi,hd,rankPane,auto}));}catch{}
         controls();
         if(stock)selectStock(stock);
       }

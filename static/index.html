@@ -89,6 +89,7 @@
         <span class="vdiv"></span>
         <button class="btn" id="b-ema" title="Choose EMAs to draw (keys 1 to 4)">EMA 50</button>
         <button class="btn" id="b-rsi" title="RSI spread pane under every chart (key R)">RSI spread</button>
+        <button class="btn" id="b-rankPane" title="Historical 3M and 1M stock ranks · expanded above 80">RS 3M/1M</button>
         <button class="btn" id="b-hd" title="haDelta (Dan Valcu) pane, Heiken Ashi values only (key T)">haDelta</button>
         <button class="btn" id="b-vol" title="Volume coloring, SMA length and SMA line">Volume</button>
         <button class="btn" id="display" title="Chart overlays, labels and indicator heights">Display</button>
@@ -199,6 +200,7 @@
       <button class="btn" id="rp-grid" hidden>Back to grid</button>
       <div class="seg" id="rp-type" aria-label="Replay chart type"></div>
       <div class="seg" id="rp-tf" aria-label="Replay timeframe"></div>
+      <button class="btn" id="rp-rankPane" title="Historical 3M and 1M stock ranks">RS 3M/1M</button>
       <button class="btn" id="rp-cross" title="Circle the latest RSI spread cross above zero">◎ RSI</button>
       <button class="btn" id="rp-draw" aria-pressed="false" title="Choose a bar to draw an AVWAP or pivot (P or Alt+click)">Draw</button>
       <input type="date" id="rp-date" aria-label="Replay through date">
@@ -621,6 +623,7 @@
 <dialog class="lab study-dialog" id="study"></dialog>
 <dialog class="lab study-dialog" id="write-note"></dialog>
 <script src="/static/rs.js"></script>
+<script src="/static/rank-pane.js"></script>
 <script src="/static/research.js"></script>
 <dialog id="pockets" class="lab study-dialog"></dialog>
 <script src="/static/leadership.js"></script>

@@ -45,12 +45,12 @@ const Leadership = (() => {
     for(const g of groups)g.entry=g.entry && paired.get(g)<=5;
   }
 
-  function markets(groups,benchmark,end,span,ret) {
+  function markets(groups,benchmark,end,span,ret,lag=5) {
     const score=(g,j)=>ret(g,j-span,j);
-    const ref=score(benchmark,end), prev=score(benchmark,end-5);
+    const ref=score(benchmark,end), prev=score(benchmark,end-lag);
     for(const g of groups){
       g.now=score(g,end);
-      g.before=score(g,end-5);
+      g.before=score(g,end-lag);
     }
     classify(groups,g=>g.now,g=>g.before);
     for(const g of groups){

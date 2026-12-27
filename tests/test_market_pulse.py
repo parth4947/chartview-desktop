@@ -51,6 +51,20 @@ class ParticipationTests(unittest.TestCase):
 
 
 class RankTests(unittest.TestCase):
+    def test_monthly_minimum_alone_and_with_longer_ranks(self):
+        from chartview import ChartviewEngine
+        engine = ChartviewEngine.__new__(ChartviewEngine)
+        filters = {"rs1mon": True}
+        self.assertTrue(engine._filter_on(filters))
+        self.assertFalse(engine._passes({}, filters))
+        self.assertFalse(engine._passes({"rs1m": 79}, filters))
+        self.assertTrue(engine._passes({"rs1m": 80}, filters))
+        filters.update(rs1mmin=90, rs3mon=True, rs3mmin=60, rskon=True, rskmin=70)
+        stock = {"rs1m": 90, "rs3m": 60, "rs": 70}
+        self.assertTrue(engine._passes(stock, filters))
+        for field in stock:
+            self.assertFalse(engine._passes({**stock, field: stock[field]-1}, filters))
+
     def test_replay_scores_match_each_session_computed_in_isolation(self):
         from chartview import ChartviewEngine
         rng = np.random.default_rng(7)
@@ -78,6 +92,10 @@ class RankTests(unittest.TestCase):
                 _, expected[tv] = compute_symbol(history, "NSE:"+tv, "", day, cached_setups={})
             snapshot = SimpleNamespace(summaries=expected, lock=RLock(), market_asof=str(day))
             ChartviewEngine._compute_universe_rs_ratings(snapshot)
+            for tv in series:
+                rows = cache.history(eng, tv, day, day)
+                pair = [expected[tv][k] for k in ("rs3m", "rs1m")] if tv in expected else [None,None]
+                self.assertEqual(rows, [[str(day), *pair]] if pd.Timestamp(day) in series[tv].index else [])
             self.assertEqual(cache.get(eng,str(day)),
                 {t:(s["rs"],s["rs3m"],s["rs1m"]) for t,s in expected.items()})
 

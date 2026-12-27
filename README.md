@@ -147,6 +147,10 @@ Chartview ranks eligible stocks with a close on the same date across the full lo
 
 Tracker shows **12M / 3M / 1M** side by side, including in Replay. The selected period controls RS sorting and the green cell fill at 80 or higher. A blue circle marks each comparison rank of 80 or higher. The two small buttons beside the RS selector show or hide comparisons independently. Tracker remembers these choices in your browser.
 
+In **Charts → Filter**, combine **1M RS Rating at least** (default 80) with the 3M and weighted 12M minimums. Each enabled condition must pass. Missing ranks are excluded. The scanner checks the latest data. Grid and Focus replay keep the original selection.
+
+**RS 3M/1M** plots 63-session (blue) and 21-session (orange) return ranks in one pane. Switching D/W/M/Q changes the sampling frequency. Each point uses the last available trading session of the candle, through the replay date for a developing bar. Hover for the date and values. Triangles show transitions across 80 between plotted observations. The 80–100 zone fills half the vertical scale. Compare the numbers when judging the size of a move. History uses the current universe, so historical membership can differ. Check the date in the pane against the Tracker table date when a stock has a newer close than the benchmark.
+
 Use **1M** in the toolbar for monthly percentage gains and **RS 1M** for how those gains rank across the market. **RS Surge** still measures the change in the weighted 12M rank over 21 sessions. Radar and Setups show 3M first. Use **Columns** in Setups to show 1M. New Journal entries record 3M RS for the observation date. Older recorded ranks retain their 12M label.
 
 Green fill across the stock name and RS cells marks **RS ≥ 80** for the selected period, even when sorted by return. Bars, Table and Rotation show current ranks. Use Tracker replay for historical ranks. A group can have no green stocks. Percentage colours still show the direction of price moves.
@@ -159,7 +163,7 @@ Prices, breadth, stock ranks, developing candles and swing AVWAP use data throug
 
 ## Reading the market matrix
 
-Open **Markets → Matrix → Sectors** or **Themes**. Try **1M** and **Emerging first**. Each row shows the group's rank, movement over five sessions, returns over several windows and the stocks behind the selected window. Click a return column to change the window. **Up / priced** counts stocks with positive price returns among those with both closes, even when comparing against a benchmark.
+Open **Markets → Matrix → Sectors** or **Themes**. Try **1M** and **Emerging first**. Each row shows the group's rank, movement over the selected Rank Δ period, returns over several windows and the stocks behind the selected window. Click a return column to change the window. **Up / priced** counts stocks with positive price returns among those with both closes, even when comparing against a benchmark.
 
 Right-click a local stock tile or mini chart, or use its **•••** menu, to set a coloured flag, manage watchlists or record a Journal observation. Only flags appear on the tile. Flags and watchlist changes apply to your current lists. Journal uses the last available stock close through the Matrix date.
 
@@ -202,7 +206,7 @@ For a screen with 133 matches among 832 stocks, suppose 6 of 15 screened Realty 
 
 Compare with an earlier saved market date. Chartview keeps up to 60 setup snapshots, applies current membership, scope and dismissals, and compares stocks observed on both dates. This is a review aid with current classifications, not a historical reconstruction of index membership. Search-filtered results, Radar and chart subsets show current participation only.
 
-For price confirmation open **Markets → Table**, choose a category and window, then click a row. Use Left and Right or Play to move in time. Click again or press Esc to release. Ranks use the selected rolling return across the category. The small line tracks up to 21 rank observations with first place at the top. Price badges compare with five sessions earlier. A new top-five group can still have a negative return. Use **Rank guide** for the price rules.
+For price confirmation open **Markets → Table**, choose a category and window, then click a row. Use Left and Right or Play to move in time. Click again or press Esc to release. Ranks use the selected rolling return across the category. The small line tracks up to 21 rank observations with first place at the top. **Rank Δ** compares the same rolling return rank with 1W (5 sessions, default) or 1M (21 sessions) earlier across Bars, Table, Matrix and Tracker. With 1M returns and 1W Rank Δ, #3 ↑6 means the group ranked ninth on monthly returns a week earlier. Click the Rank Δ column in Tracker to sort by places gained or lost. Hover for dates and ranks. Replay uses the selected session as the endpoint. Search and pins preserve category ranks. A dash means there is insufficient comparable history. A new top-five group can still have a negative return. Use **Rank guide** for the price rules.
 
 ## How it works
 

@@ -84,7 +84,7 @@ window.createMarkets = function createMarkets(host) {
     Object.keys(signalNames).filter(k=>g[k]).map(tag).join(' ');
   const moveText=g=>g.gain==null?'':g.gain===0?' →':g.gain>0?' ↑'+g.gain:' ↓'+(-g.gain);
   const rankLabel=g=>g.rank==null?'—':'#'+g.rank+moveText(g);
-  const marketRules='Ranks use the selected rolling return across the whole category, even when filtered. Arrows compare 5 sessions ago. Leader = top 5, positive and beating the benchmark. New top 5 = up from below fifth, even in a falling market. Emerging = positive, beating the benchmark, up 3+ ranks with improving excess return.';
+  const marketRules='Ranks use the selected rolling return across the whole category, even when filtered. Arrows and badges compare with the selected Rank Δ period (1W = 5 sessions, 1M = 21). Leader = top 5, positive and beating the benchmark. New top 5 = up from below fifth, even in a falling market. Emerging = positive, beating the benchmark, up 3+ ranks with improving excess return.';
   function clearFocus(){
     locked=hover='';
     highlight();
@@ -124,14 +124,14 @@ window.createMarkets = function createMarkets(host) {
     line.hidden=false;
     if(!id)line.innerHTML='<span>'+(cfg.mode==='bars'?'Hover to preview · Click to lock':'Click a row to isolate · Click again to release')+' · ← → step through sessions</span>';
     else if(g){
-      const j=endIndex(), prev=spanPct(g,j-cfg.span-1,j-1);
+      const j=endIndex();
       const ranked=data.groups.filter(x=>x.now!=null);
-      const before=prev==null?null:1+data.groups.filter(s=>(spanPct(s,j-cfg.span-1,j-1)??-Infinity)>prev).length;
+
       const rank=g.period==null?null:g.rank;
-      const change=rank!=null&&before!=null?before-rank:0;
+      const change=g.gain??0;
       line.innerHTML='<strong>'+dot(g)+esc(g.name)+'</strong>'+badge(g)+
         (rank==null?'No data for this window':'<b>Rank '+rank+' / '+ranked.length+'</b> <span class="'+hue(change)+'">'+
-         (cfg.mode==='table'?(g.was==null?'No comparable rank 5 sessions ago':'#'+g.was+' → #'+g.rank+' over 5 sessions'):before==null?'':change===0?'Unchanged':(change>0?'&#9650; ':'&#9660; ')+Math.abs(change)+' vs prior session')+'</span>')+
+         (g.was==null?'No comparable prior rank':'#'+g.was+' → #'+g.rank+' over '+cfg.rankLag+' sessions')+'</span>')+
         (locked?rankTrail(g,j):'')+'<span class="lab-spacer"></span>'+(locked?button('clear-focus','Unlock &nbsp; Esc'):'Click to lock');
     }
     detail(g,endIndex());
@@ -167,7 +167,7 @@ window.createMarkets = function createMarkets(host) {
     period:n=>shortDates[spans.indexOf(n)]||n+'D'});
   const load=()=>{
     if(cfg)return;
-    cfg={colors:'series',group:'major',mode:'bars',rank:'return',span:10,day:null,q:'',sort:'period',dir:-1,favorites:[],only:false,matrixSort:'strong',preview:'D'};
+    cfg={rankLag:5,colors:'series',group:'major',mode:'bars',rank:'return',span:10,day:null,q:'',sort:'period',dir:-1,favorites:[],only:false,matrixSort:'strong',preview:'D'};
     try{Object.assign(cfg,JSON.parse(localStorage.getItem(storeKey())||localStorage.getItem(storeKey().replace("v16_2","v16")))||{});}catch{}
   };
   function stop(){clearInterval(timer);timer=null;if($('perf-play'))$('perf-play').innerHTML=paused;}
@@ -197,6 +197,7 @@ window.createMarkets = function createMarkets(host) {
       const last=result.groups.map(g=>g.last).sort().at(-1);
       if(last && !cfg.day && last<result.dates.at(-1)) cfg.day=last;
       root.innerHTML='<div class="lab-title"><div><h2>Market performance</h2><span id="perf-source"></span></div><div class="lab-spacer"></div>'+
+        '<label title="Compare the same rolling return rank with 5 or 21 trading sessions earlier">Rank Δ <select id="perf-lag"><option value="5">1W</option><option value="21">1M</option></select></label>'+
         tabs('mode',{bars:'Bars',table:'Table',matrix:'Matrix',tracker:'Tracker'},cfg.mode)+button('perf-rotate','Rotation')+button('perf-charts','Open charts','btn-primary')+'</div>'+
         '<div class="m-families">'+['major','Broad','Sector','Theme','ind','ref','idx'].map(k=>'<button data-family="'+k+'" class="'+(cfg.group===k?'active':'')+'">'+types[k]+'</button>').join('')+familyHint()+
         '<span class="lab-spacer"></span>'+button('perf-favs','&#9733; Pinned',cfg.only?'on':'','Pinned series in this group')+
@@ -213,6 +214,8 @@ window.createMarkets = function createMarkets(host) {
         if(cfg.mode==='tracker')tracker.refilter();
         draw();
       });
+      $('perf-lag').value=cfg.rankLag;
+      $('perf-lag').onchange=e=>{cfg.rankLag=+e.target.value;save();draw();e.target.blur();};
       $('perf-colors').value=cfg.colors;
       $('perf-colors').onchange=e=>{cfg.colors=e.target.value;draw();e.target.blur();};
       $('perf-find').oninput=e=>{cfg.q=e.target.value;active='';if(cfg.mode==='matrix')$('market-viz').scrollTop=0;draw();};
@@ -271,7 +274,7 @@ window.createMarkets = function createMarkets(host) {
     $('perf-find').placeholder=isMatrix?'Find group or stock':'Find name or ticker';
     $('perf-find').title=isMatrix?'Enter a full ticker to follow it across tabs. Clear to see every group.':'';
     const list=data.groups.filter(g=>(!cfg.only || cfg.favorites.includes(g.tv)) && (isMatrix || (g.name+' '+(g.link||'')).toLowerCase().includes(cfg.q.toLowerCase().trim())));
-    Leadership.markets(data.groups,data.reference,j,cfg.span,spanPct);
+    Leadership.markets(data.groups,data.reference,j,cfg.span,spanPct,cfg.rankLag);
     for(const g of list){
       g.ret=spanPct(g,i,j);
       g.diff=g.ret==null||bench==null?null:g.ret-bench;
@@ -368,7 +371,7 @@ window.createMarkets = function createMarkets(host) {
       valid.map(g=>{
         const v=g.period,h=Math.abs(y(v)-zero),base=Math.min(y(v),zero);
         const color=cfg.colors==='series'?' style="--bar:'+ink(g)+';color:color-mix(in srgb,'+ink(g)+' 78%,#0e2138)"':'';
-        return '<button data-series="'+esc(g.tv)+'"'+color+' class="p-col '+(active===g.tv?'selected ':'')+(v>=0?'gain':'loss')+'" title="'+esc(g.name)+' / '+signed(v,unit)+'">'+
+        return '<button data-series="'+esc(g.tv)+'"'+color+' class="p-col '+(active===g.tv?'selected ':'')+(v>=0?'gain':'loss')+'" title="'+esc(g.name)+' / '+signed(v,unit)+' · '+rankLabel(g)+' vs '+cfg.rankLag+' sessions ago">'+
           '<i style="top:'+base+'%;height:'+h+'%"></i><b style="top:'+y(v)+'%">'+signed(v,unit)+'</b>'+
           '<span>'+esc(shortName(g))+badge(g,true)+'</span></button>';
       }).join('')+'</div></div>';

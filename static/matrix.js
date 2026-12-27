@@ -405,7 +405,7 @@ const MarketMatrix = (() => {
       }
       viz.style.setProperty('--horizons',spans.length);
       const scroll=viz.scrollTop;
-      viz.innerHTML='<div class="mx-line mx-head"><span>Group · Rank vs 5 sessions ago</span>'+
+      viz.innerHTML='<div class="mx-line mx-head"><span>Group · Rank vs '+cfg.rankLag+' sessions ago</span>'+
         spans.map(n=>'<button data-window="'+n+'" class="'+(n===cfg.span?'chosen':'')+'" title="Rank groups and color stocks by '+n+' sessions">'+period(n)+'</button>').join('')+
         '<span title="Members with positive returns / members with both closes">Up / priced</span>'+
         '<span id="mx-stock-title">'+period(cfg.span)+' return ('+unit().trim()+') · <b id="mx-context">'+

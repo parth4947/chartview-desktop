@@ -45,7 +45,7 @@ function chartRequest(url,options={}){
   ];
 
   const newFlt = () => ({
-    rskon: false, rskmin: 80, rs3mon: false, rs3mmin: 85, rscon: false, rscmin: 15,
+    rskon: false, rskmin: 80, rs3mon: false, rs3mmin: 85, rs1mon: false, rs1mmin: 80, rscon: false, rscmin: 15,
     rson: false, rsd: 'pos', rstf: 'W', rsrun: true,
     hson: false, hsd: 'neg', hstf: 'W',
     son: false, slen: [10, 20], stf: 'D', sdir: 'up',
@@ -62,7 +62,7 @@ function chartRequest(url,options={}){
   const state = {
     tab: 'chartview',
     tf: 'D', type: 'ha', forming: true, page: 0, view: 'list', wl: '', fc: 'all', layout: '2x2',
-    rsi: true, crossCircle:true, rh: 25, vals: true, dc: 'green',
+    rsi: true, rankPane:false, crossCircle:true, rh: 25, vals: true, dc: 'green',
     ema: { 10: false, 20: false, 50: true, 200: false },
     hd: false, vc: true, vl: '20', vln: false, sort: '', ib: false, wh: true, rsb: true,
     flt: newFlt(), alv: 'new', athl: false, focus: null, mem: '', av: true, pat: true, presets: {},
@@ -712,21 +712,22 @@ function chartRequest(url,options={}){
   }
 
   // Panes & Height Slider
-  const indN = () => (state.rsi ? 1 : 0) + (state.hd ? 1 : 0);
-  const rhMax = () => (indN() === 2 ? 35 : 50);
+  const indN = () => Number(state.rsi) + Number(state.hd) + Number(state.rankPane);
+  const rhMax = () => indN()===3 ? 20 : (indN() === 2 ? 35 : 50);
 
   function syncRh() {
     const v = Math.min(state.rh, rhMax());
     const el = $('rh');
     el.max = rhMax(); el.value = v;
     $('rhv').textContent = v + '%';
-    $('rhw').style.display = (state.rsi || state.hd) ? '' : 'none';
+    $('rhw').style.display = indN() ? '' : 'none';
   }
 
   function ensurePanes(c) {
     const opts = c.tracker || state;
-    const sig = (opts.rsi ? 'r' : '') + (opts.hd ? 'h' : '');
+    const sig = (opts.rsi ? 'r' : '') + (opts.hd ? 'h' : '') + (opts.rankPane ? 's' : '');
     if (c.ind === sig) return;
+    if (c.ranks) { c.chart.removeSeries(c.ranks.base); c.ranks=null; }
     if (c.rs) { c.chart.removeSeries(c.rs.line); c.chart.removeSeries(c.rs.rail); c.rs = null; }
     if (c.hd) { c.chart.removeSeries(c.hd.line); c.chart.removeSeries(c.hd.sma); c.chart.removeSeries(c.hd.zero); c.hd = null; }
     if (typeof c.chart.removePane === 'function') {
@@ -749,7 +750,9 @@ function chartRequest(url,options={}){
       rail.priceScale().applyOptions({ scaleMargins: { top: RAIL_TOP, bottom: 0 } });
       const circle=new SpreadCircle();
       line.attachPrimitive(circle);
-      c.rs = { line, rail, circle };
+      const readout=new RankPane.Readout();
+      line.attachPrimitive(readout);
+      c.rs = { line, rail, circle, readout };
       pane++;
     }
     if (opts.hd) {
@@ -773,17 +776,30 @@ function chartRequest(url,options={}){
       }, pane);
       let prim = null;
       try { prim = new HdFill(); line.attachPrimitive(prim); } catch (_) { prim = null; }
-      c.hd = { line, sma, prim, zero };
+      const readout=new RankPane.Readout();
+      line.attachPrimitive(readout);
+      c.hd = { line, sma, prim, zero, readout };
+      pane++;
+    }
+    if(opts.rankPane){
+      const base=c.chart.addSeries(LW.LineSeries,{
+        priceScaleId:'rs-rank',lineVisible:false,lastValueVisible:false,
+        priceLineVisible:false,crosshairMarkerVisible:false
+      },pane);
+      const plot=new RankPane.Plot();
+      base.attachPrimitive(plot);
+      c.ranks={base,plot};
     }
     applyPaneHeights(c);
   }
 
   function applyPaneHeights(c) {
-    const n = c.tracker ? Number(!!c.rs) + Number(!!c.hd) : indN(); if (!n) return;
+    const n = c.tracker ? Number(!!c.rs) + Number(!!c.hd) + Number(!!c.ranks) : indN(); if (!n) return;
     const p = c.chart.panes(); if (p.length < 2) return;
     const h = c.tracker ? 17 : Math.min(state.rh, rhMax());
-    p[0].setStretchFactor(100 - n * h);
-    for (let k = 1; k < p.length; k++) p[k].setStretchFactor(h);
+    const extra=c.tracker && c.ranks ? (n===3?5:10) : 0;
+    p[0].setStretchFactor(100 - n * h - extra);
+    for (let k = 1; k < p.length; k++) p[k].setStretchFactor(h+(k===p.length-1?extra:0));
   }
 
   function positionShade(c) {
@@ -879,7 +895,7 @@ function chartRequest(url,options={}){
 
     let rsHtml = '';
     const rating=s[StockRS.fields[chartRank]];
-    if (state.rsb && !ix && rating != null) {
+    if (state.rsb && !c.ranks && !ix && rating != null) {
       const rTip = StockRS.tip(StockRS.values(s)) +
         (s.rs_chg != null ? ' · 12M RS change over 1M ' + (s.rs_chg >= 0 ? '+' : '') + s.rs_chg : '');
       rsHtml = '<span class="rs-pill' + (rating >= 80 ? ' hi' : '') + '" title="' + rTip + '">RS '+StockRS.periods[chartRank]+' ' + rating + '</span>';
@@ -943,6 +959,18 @@ function chartRequest(url,options={}){
   function paintRow(c, i) {
     if (!c.sym) return;
     c.hi = i; paintHv(c, i);
+    const tone=v=>v==null?'#60738a':v>0?'#007861':'#c8364d';
+    if(c.rs){
+      const v=c.r[i], rail=c.rl[i], name=RAILNAME[tfOf(c)];
+      const parts=[['RSI Spread'],[v==null?'—':(v>0?'+':'')+fmt(v),tone(v)]];
+      if(name && rail)parts.push([name+(rail>0?' up':' down'),tone(rail)]);
+      c.rs.readout.set(parts);
+    }
+    if(c.hd){
+      const v=c.hdv[i], avg=c.hsv[i];
+      c.hd.readout.set([['haDelta'],[v==null?'—':fmtD(v),tone(v)],['SMA3'],[avg==null?'—':fmtD(avg),tone(avg)]]);
+    }
+    c.ranks?.plot.hover(i);
     const b = c.bars[i];
     if (!b || (!c.tracker && !state.vals)) { c.h2.innerHTML = ''; c.h2.dataset.html = ''; return; }
     const cls = b[4] >= b[1] ? 'up' : 'down';
@@ -953,18 +981,6 @@ function chartRequest(url,options={}){
     const ev = EMAS.filter(n => state.ema[n] && c.ema[n] && c.ema[n][i] != null)
       .map(n => '<span style="color:' + ECOL[n] + '"><span class="k">EMA' + n + '</span>' + fmt(c.ema[n][i]) + '</span>').join('');
     if (ev) h += '<div class="row2">' + ev + '</div>';
-    let indRow = '';
-    if (c.rs && c.r[i] != null) {
-      const rl = c.rl[i], nm = RAILNAME[tfOf(c)];
-      indRow += '<span><span class="k">RSI spread</span><span class="' + (c.r[i] > 0 ? 'up' : 'down') + '">' + (c.r[i] > 0 ? '+' : '') + fmt(c.r[i]) + '</span>' +
-        (nm && rl ? ' <span class="k">' + nm + '</span><span class="' + (rl > 0 ? 'up' : 'down') + '">' + (rl > 0 ? 'up' : 'down') + '</span>' : '') + '</span>';
-    }
-    if (c.hd && c.hdv && c.hdv[i] != null) {
-      const dv = c.hdv[i], sv = c.hsv[i];
-      indRow += '<span><span class="k">haDelta</span><span class="' + (dv > 0 ? 'up' : 'down') + '">' + (dv > 0 ? '+' : '') + fmtD(dv) + '</span>' +
-        (sv != null ? ' <span class="k">SMA3</span><span class="' + (sv > 0 ? 'up' : 'down') + '">' + (sv > 0 ? '+' : '') + fmtD(sv) + '</span>' : '') + '</span>';
-    }
-    if (indRow) h += '<div class="row2">' + indRow + '</div>';
     if (c.h2.dataset.html !== h) {
       c.h2.dataset.html = h;
       c.h2.innerHTML = h;
@@ -1196,6 +1212,10 @@ function chartRequest(url,options={}){
       if (c.hd.prim) c.hd.prim.setRows(d.b.map((r, j) => ({ t: r[0], a: d.hd[j], b: d.hs[j] })).filter(q => q.a != null && q.b != null));
     }
 
+    if(c.ranks){
+      setOverlay(c.ranks.base,d.b.map(r=>({time:r[0],value:0})));
+      c.ranks.plot.load(s,d.b,last);
+    }
     drawPivotsAndAvwap(c, s);
     applyRange(c);
     paintHead(c);
@@ -1212,7 +1232,7 @@ function chartRequest(url,options={}){
   const chartCacheKey = (tv, setup = setupKey()) => tv + '|' + (setup === 'swing' ? 'swing' : setup === 'rising_cup' || setup?.[tv] === 'rising_cup' ? 'rising_cup' : '');
   function clearCharts() {
     MarketMatrix.clearPreviews();
-    epoch++; ++renderSeq; ++prefetchSeq; foreground = null; pending.clear(); chartCache.clear();
+    epoch++; ++renderSeq; ++prefetchSeq; foreground = null; pending.clear(); chartCache.clear(); RankPane.clear();
     Object.keys(avc).forEach(key => delete avc[key]);
   }
   function gridBusy() { return loadingPage || loadingQuery; }
@@ -1555,6 +1575,7 @@ function chartRequest(url,options={}){
     $('rp-date').disabled = $('rp-seek').disabled = true;
     $('rp-date').value = '';
     $('rp-grid').hidden = true;
+    $('rp-rankPane').setAttribute('aria-pressed',String(state.rankPane));
     $('rp-cross').hidden=!state.rsi;
     $('rp-cross').setAttribute('aria-pressed',String(state.crossCircle));
     $('rp-forward').setAttribute('aria-pressed','false');
@@ -3036,6 +3057,7 @@ function chartRequest(url,options={}){
     let n = 0;
     if (f.rskon) n++;
     if (f.rs3mon) n++;
+    if (f.rs1mon) n++;
     if (f.rscon) n++;
     if (f.eon && f.elen.length) n++;
     if (f.son && f.slen.length > 1) n++;
@@ -3066,6 +3088,7 @@ function chartRequest(url,options={}){
     $('flt-body').innerHTML =
       '<div class="flt-sec">Relative Strength &amp; Trend</div>' +
       card(f.rs3mon, 'rs3mon', '3M RS Rating at least', fNum('rs3mmin', 'min="1" max="99" step="1"') + '<span>(1-99 short-term)</span>', 'Catches emerging leaders before 12M RS catches up.') +
+      card(f.rs1mon, 'rs1mon', '1M RS Rating at least', fNum('rs1mmin', 'min="1" max="99" step="1"') + '<span>(1-99 · 21 sessions)</span>', 'Ranks the 21-session return across the market.') +
       card(f.rskon, 'rskon', '12M RS Rating at least', fNum('rskmin', 'min="1" max="99" step="1"') + '<span>(1-99 weighted 12M)</span>') +
       card(f.rscon, 'rscon', '12M RS Surge (1M Delta) >=', fNum('rscmin', 'min="1" max="90" step="1"') + '<span>rank points gained in 1M</span>', 'Spot stocks accelerating fastest in weighted RS rank.') +
       card(f.eon && f.elen.length > 0, 'eon', 'Price above EMA', fEmas('fe', f.elen) + fTf('etf') + fSel('esrc', f.esrc, [['c', 'Close'], ['ha', 'HA close']])) +
@@ -3101,6 +3124,7 @@ function chartRequest(url,options={}){
       if (t.type === 'checkbox') f[k] = t.checked;
       else if (t.type === 'number') {
         let v = parseFloat(t.value); if (!(v >= 0)) v = newFlt()[k];
+        if (k === 'rs1mmin') v = Math.max(1, Math.min(99, Math.round(v)));
         f[k] = k === 'alen' ? Math.max(2, Math.min(81, Math.round(v))) : ((k === 'hda' || k === 'rda' || k === 'ida') ? Math.max(0, Math.min(5, Math.round(v))) : v);
         t.value = f[k];
       } else f[k] = t.value;
@@ -3831,6 +3855,7 @@ function chartRequest(url,options={}){
     $('b-ema').textContent = 'EMA ' + (onEmas.length > 2 ? '(' + onEmas.length + ')' : onEmas.join(' ') || 'off');
     $('b-ema').title = 'EMAs (1 to 4) | ' + (onEmas.join(', ') || 'None');
     $('b-ema').classList.toggle('on', onEmas.length > 0);
+    $('b-rankPane').classList.toggle('on',state.rankPane);
     $('b-rsi').classList.toggle('on', state.rsi);
     $('b-hd').classList.toggle('on', state.hd);
     syncRh();
@@ -3927,6 +3952,13 @@ function chartRequest(url,options={}){
     applyLayout(); pages = Math.max(1, Math.ceil(curSyms.length / PER));
     state.page = Math.min(pages - 1, Math.floor(first / PER));
     renderVisible();
+  };
+  $('rp-rankPane').onclick=$('b-rankPane').onclick=()=>{
+    state.rankPane=!state.rankPane;
+    $('rp-rankPane').setAttribute('aria-pressed',String(state.rankPane));
+    $('b-rankPane').classList.toggle('on',state.rankPane);
+    saveState();
+    if(replay)paintReplay();else renderVisible();
   };
   $('b-rsi').onclick = () => { state.rsi = !state.rsi; renderVisible(); };
   $('b-hd').onclick = () => { state.hd = !state.hd; renderVisible(); };

@@ -63,3 +63,20 @@ test('Overview excludes missing endpoints and suppresses moves with poor overlap
   assert.equal(leaders(groups,26).top.length,5);
   assert.deepEqual(leaders(groups,26,'up').top,[]);
 });
+
+test('weekly and monthly shifts use the same rolling window through the replay date',()=>{
+  const a=Array(50).fill(100),b=a.slice();
+  a[24]=110; b[24]=105;
+  a[40]=105; b[40]=110;
+  a[45]=120; b[45]=115;
+  a[49]=1; b[49]=500;
+  const groups=[a,b].map(values=>({values}));
+  const ret=(g,i,j)=>{assert.ok(j<=45);return g.values[i]>0?g.values[j]/g.values[i]-1:null;};
+  markets(groups,groups[0],45,5,ret);
+  assert.deepEqual(groups.map(g=>g.gain),[1,-1]);
+  markets(groups,groups[0],45,5,ret,21);
+  assert.deepEqual(groups.map(g=>g.gain),[0,0]);
+  markets(groups,groups[0],24,5,ret,21);
+  assert.equal(groups[0].rank,1);
+  assert.equal(groups[0].gain,null);
+});
